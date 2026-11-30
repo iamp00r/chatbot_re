@@ -4,6 +4,9 @@
 // - GET  /rest/v1/profiles      : ?id=eq.<uuid> 로 조회
 // - POST /rest/v1/profiles      : 생성 (요청 토큰의 sub와 id가 같아야 함 — RLS 흉내)
 // - GET/POST/PATCH/DELETE /rest/v1/characters : `col=eq.값` 필터, order, select(무시하고 전체 행). 본인 행만(RLS 흉내)
+// - GET/POST/PATCH/DELETE /rest/v1/stories, /rest/v1/story_characters : 작품 소유자만 쓰기(RLS 흉내).
+//   GET stories는 select에 story_characters가 있으면 등장 캐릭터를 끼워 준다(PostgREST 임베드 흉내)
+// - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품만(함수 흉내)
 // - POST   /storage/v1/object/avatars/<경로> : 업로드(첫 폴더가 본인 id여야 함 — 저장소 정책 흉내)
 // - DELETE /storage/v1/object/avatars        : {prefixes:[…]} 삭제
 // - GET    /storage/v1/object/public/avatars/<경로> : 올린 파일이 있으면 1×1 PNG
@@ -19,6 +22,10 @@ const profiles = new Map();
 
 /** @type {Map<string, Record<string, unknown>>} */
 const characters = new Map();
+/** @type {Map<string, Record<string, unknown>>} */
+const stories = new Map();
+/** @type {{story_id: string, character_id: string, position: number}[]} */
+let storyCharacters = [];
 /** @type {Set<string>} */
 const avatarObjects = new Set();
 
@@ -31,8 +38,8 @@ const PNG_1PX = Buffer.from(
 function matchesFilters(row, params) {
   for (const [key, value] of params) {
     if (["select", "order", "limit", "offset", "columns"].includes(key)) continue;
-    if (!value.startsWith("eq.")) continue;
-    if (String(row[key]) !== value.slice(3)) return false;
+    if (value.startsWith("eq.") && String(row[key]) !== value.slice(3)) return false;
+    if (value.startsWith("neq.") && String(row[key]) === value.slice(4)) return false;
   }
   return true;
 }
@@ -110,6 +117,147 @@ async function handleCharacters(req, res, url, claims) {
     for (const row of rows) characters.delete(row.id);
     return returnRows ? sendRows(req, res, rows) : send(res, 204);
   }
+}
+
+const RLS_DENIED = { code: "42501", message: "new row violates row-level security policy" };
+
+function embedStoryCharacters(story, select) {
+  if (!select?.includes("story_characters")) return story;
+  const links = storyCharacters
+    .filter((l) => l.story_id === story.id)
+    .map((l) => {
+      const c = characters.get(l.character_id);
+      return {
+        ...l,
+        characters: c ? { id: c.id, name: c.name, avatar_url: c.avatar_url ?? null } : null,
+      };
+    });
+  return { ...story, story_characters: links };
+}
+
+function sortRows(rows, order) {
+  if (!order) return rows;
+  const [col, dir] = order.split(".");
+  return rows.sort(
+    (a, b) => String(a[col]).localeCompare(String(b[col])) * (dir === "desc" ? -1 : 1),
+  );
+}
+
+/** 글자 수 DB 제약 흉내(제목 50, 인트로 1,500) */
+function violatesStoryChecks(row) {
+  const len = (v) => (typeof v === "string" ? [...v].length : 0);
+  return len(row.title) > 50 || len(row.intro) > 1500 || (row.tags?.length ?? 0) > 5;
+}
+
+async function handleStories(req, res, url, claims) {
+  const own = () =>
+    [...stories.values()].filter(
+      (s) => s.owner_id === claims.sub && matchesFilters(s, url.searchParams),
+    );
+  const returnRows = req.headers.prefer?.includes("return=representation");
+  const select = url.searchParams.get("select");
+
+  if (req.method === "GET") {
+    const rows = sortRows(own(), url.searchParams.get("order"));
+    return sendRows(
+      req,
+      res,
+      rows.map((r) => embedStoryCharacters(r, select)),
+    );
+  }
+  if (req.method === "POST") {
+    const body = await readBody(req);
+    const row = Array.isArray(body) ? body[0] : body;
+    if (!row || row.owner_id !== claims.sub) return send(res, 403, RLS_DENIED);
+    if (violatesStoryChecks(row)) {
+      return send(res, 400, { code: "23514", message: "violates check constraint" });
+    }
+    const now = new Date().toISOString();
+    const saved = { id: randomUUID(), created_at: now, updated_at: now, ...row };
+    stories.set(saved.id, saved);
+    return returnRows ? sendRows(req, res, [saved], 201) : send(res, 201);
+  }
+  if (req.method === "PATCH") {
+    const body = await readBody(req);
+    if (body?.owner_id && body.owner_id !== claims.sub) return send(res, 403, RLS_DENIED);
+    if (violatesStoryChecks(body ?? {})) {
+      return send(res, 400, { code: "23514", message: "violates check constraint" });
+    }
+    const rows = own();
+    for (const row of rows) Object.assign(row, body, { updated_at: new Date().toISOString() });
+    return returnRows ? sendRows(req, res, rows) : send(res, 204);
+  }
+  if (req.method === "DELETE") {
+    const rows = own();
+    for (const row of rows) {
+      stories.delete(row.id);
+      storyCharacters = storyCharacters.filter((l) => l.story_id !== row.id); // cascade
+    }
+    return returnRows ? sendRows(req, res, rows) : send(res, 204);
+  }
+}
+
+async function handleStoryCharacters(req, res, url, claims) {
+  const ownsStory = (id) => stories.get(id)?.owner_id === claims.sub;
+  const ownsCharacter = (id) => characters.get(id)?.owner_id === claims.sub;
+
+  if (req.method === "POST") {
+    const body = await readBody(req);
+    const rows = Array.isArray(body) ? body : [body];
+    const ignoreDup = req.headers.prefer?.includes("resolution=ignore-duplicates");
+    for (const row of rows) {
+      if (!ownsStory(row.story_id) || !ownsCharacter(row.character_id)) {
+        return send(res, 403, RLS_DENIED);
+      }
+      const dup = storyCharacters.some(
+        (l) => l.story_id === row.story_id && l.character_id === row.character_id,
+      );
+      if (dup && !ignoreDup) return send(res, 409, { code: "23505", message: "duplicate key" });
+      if (!dup) storyCharacters.push({ position: 0, ...row });
+    }
+    return send(res, 201);
+  }
+  if (req.method === "DELETE") {
+    storyCharacters = storyCharacters.filter(
+      (l) => !(ownsStory(l.story_id) && matchesFilters(l, url.searchParams)),
+    );
+    return send(res, 204);
+  }
+  if (req.method === "GET") {
+    return sendRows(
+      req,
+      res,
+      storyCharacters.filter((l) => ownsStory(l.story_id) && matchesFilters(l, url.searchParams)),
+    );
+  }
+}
+
+async function handleSharedStory(req, res, claims) {
+  const body = await readBody(req);
+  const s = stories.get(body?.p_story_id);
+  if (!s || (s.owner_id !== claims.sub && s.visibility !== "unlisted")) return send(res, 200, null);
+  const chars = storyCharacters
+    .filter((l) => l.story_id === s.id)
+    .map((l) => characters.get(l.character_id))
+    .filter(Boolean)
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      tagline: c.tagline ?? null,
+      avatar_url: c.avatar_url ?? null,
+    }));
+  return send(res, 200, {
+    id: s.id,
+    title: s.title,
+    description: s.description ?? null,
+    intro: s.intro,
+    intro_speaker_id: s.intro_speaker_id ?? null,
+    tags: s.tags ?? [],
+    visibility: s.visibility,
+    is_owner: s.owner_id === claims.sub,
+    owner_nickname: profiles.get(s.owner_id)?.nickname ?? "",
+    characters: chars,
+  });
 }
 
 async function handleStorage(req, res, url, claims) {
@@ -246,6 +394,19 @@ const server = createServer(async (req, res) => {
     if (!claims) return send(res, 401, { code: "PGRST301", message: "JWT invalid" });
     const handled = await handleCharacters(req, res, url, claims);
     if (handled !== undefined || res.writableEnded) return;
+  }
+
+  if (
+    ["/rest/v1/stories", "/rest/v1/story_characters", "/rest/v1/rpc/shared_story"].includes(
+      url.pathname,
+    )
+  ) {
+    if (!claims) return send(res, 401, { code: "PGRST301", message: "JWT invalid" });
+    if (url.pathname === "/rest/v1/stories") await handleStories(req, res, url, claims);
+    else if (url.pathname === "/rest/v1/story_characters") {
+      await handleStoryCharacters(req, res, url, claims);
+    } else if (req.method === "POST") await handleSharedStory(req, res, claims);
+    if (res.writableEnded) return;
   }
 
   if (url.pathname.startsWith("/storage/v1/")) {

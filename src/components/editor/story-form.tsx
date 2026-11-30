@@ -190,7 +190,10 @@ export function StoryForm({ storyId, initial, characters }: Props) {
                 onChange={() => update("characterId", c.id)}
                 className="sr-only"
               />
-              <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full border bg-muted text-sm text-muted-foreground">
+              <span
+                aria-hidden
+                className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full border bg-muted text-sm text-muted-foreground"
+              >
                 {c.avatarUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={c.avatarUrl} alt="" className="size-full object-cover" />
@@ -284,7 +287,7 @@ export function StoryForm({ storyId, initial, characters }: Props) {
                 checked={values.introSpeaker === "char"}
                 onChange={() => update("introSpeaker", "char")}
               />
-              {selected ? selected.name : "등장 캐릭터"}
+              {selected ? `${selected.name}의 대사` : "등장 캐릭터의 대사"}
             </label>
           </div>
         </fieldset>
