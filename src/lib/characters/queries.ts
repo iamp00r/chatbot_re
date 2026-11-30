@@ -25,7 +25,7 @@ export type CharacterDetail = Record<CharacterFieldKey, string> & {
 };
 
 const DETAIL_COLUMNS =
-  "id, name, tagline, avatar_url, updated_at, appearance, personality, speech_style, background, rules, example_dialogues, pronoun";
+  "id, name, tagline, avatar_url, updated_at, appearance, personality, speech_style, background, rules, example_dialogues";
 
 type DetailRow = {
   id: string;
@@ -39,7 +39,6 @@ type DetailRow = {
   background: string | null;
   rules: string | null;
   example_dialogues: string | null;
-  pronoun: string | null;
 };
 
 export async function listMyCharacters(userId: string): Promise<CharacterSummary[]> {
@@ -82,6 +81,5 @@ export async function getMyCharacter(userId: string, id: string): Promise<Charac
     background: data.background ?? "",
     rules: data.rules ?? "",
     exampleDialogues: data.example_dialogues ?? "",
-    pronoun: data.pronoun ?? "",
   };
 }

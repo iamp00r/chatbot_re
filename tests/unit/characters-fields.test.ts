@@ -16,25 +16,39 @@ function values(overrides: Partial<Record<CharacterFieldKey, string>> = {}) {
     CharacterFieldKey,
     string
   >;
-  return { ...base, name: "리아", speechStyle: "해요체.", ...overrides };
+  return { ...base, name: "리아", exampleDialogues: "{{char}}: 어서 오세요.", ...overrides };
 }
 
 describe("캐릭터 입력 검증", () => {
-  it("이름과 말투만 있으면 통과하고, 빈 칸은 null로 저장한다", () => {
+  it("이름과 예시 대화(캐릭터 대사)만 있으면 통과하고, 빈 칸은 null로 저장한다", () => {
     const r = validateCharacter(values());
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(toCharacterRow(r.data)).toMatchObject({
       name: "리아",
-      speech_style: "해요체.",
+      speech_style: null,
       tagline: null,
-      example_dialogues: null,
+      example_dialogues: "{{char}}: 어서 오세요.",
     });
   });
 
-  it("말투 칸은 필수다(공백만 있어도 안 됨)", () => {
-    const r = validateCharacter(values({ speechStyle: "  \n " }));
-    expect(r).toEqual({ ok: false, errors: { speechStyle: "말투를 입력하세요." } });
+  it("예시 대화에 캐릭터 대사가 한 줄 이상 있어야 한다(나·내레이션만으로는 안 됨)", () => {
+    const msg = "예시 대화에 캐릭터 대사를 한 줄 이상 넣어 주세요.";
+    for (const v of [
+      "",
+      "{{user}}: 안녕",
+      "{{user}}: 안녕\n{{narrator}}: 비가 온다.",
+      "{{char}}:   ",
+    ]) {
+      expect(validateCharacter(values({ exampleDialogues: v }))).toEqual({
+        ok: false,
+        errors: { exampleDialogues: msg },
+      });
+    }
+  });
+
+  it("말투 요약은 선택이다", () => {
+    expect(validateCharacter(values({ speechStyle: "" })).ok).toBe(true);
   });
 
   it("이름은 필수다", () => {
@@ -44,15 +58,19 @@ describe("캐릭터 입력 검증", () => {
   });
 
   it("예시 대화는 2,000자까지 되고 2,001자부터 거절한다", () => {
-    expect(validateCharacter(values({ exampleDialogues: "가".repeat(2000) })).ok).toBe(true);
-    const r = validateCharacter(values({ exampleDialogues: "가".repeat(2001) }));
+    // 저장 형식(줄 머리표 "{{char}}: " 10자 포함)으로 센다 — DB check와 같은 값
+    const prefix = "{{char}}: ";
+    expect(validateCharacter(values({ exampleDialogues: prefix + "가".repeat(1990) })).ok).toBe(
+      true,
+    );
+    const r = validateCharacter(values({ exampleDialogues: prefix + "가".repeat(1991) }));
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.errors.exampleDialogues).toBe("예시 대화는 2,000자 이하로 입력하세요.");
   });
 
   it("폼이 보내는 \\r\\n 줄바꿈은 1자로 센다(화면 글자 수와 같게)", () => {
     // 1,000줄 × ("가" + 줄바꿈) - 마지막 줄바꿈 = 1,999자. \r\n을 2자로 세면 2,998자가 되어 거절된다.
-    const text = Array(1000).fill("가").join("\r\n");
+    const text = "{{char}}: " + Array(995).fill("가").join("\r\n");
     const r = validateCharacter(values({ exampleDialogues: text }));
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.data.exampleDialogues).not.toContain("\r");
@@ -61,7 +79,9 @@ describe("캐릭터 입력 검증", () => {
   it("글자 수는 코드 포인트 기준(이모지 1개 = 1자, Postgres char_length와 같음)", () => {
     expect(countChars("😀😀")).toBe(2);
     expect("😀😀".length).toBe(4);
-    expect(validateCharacter(values({ exampleDialogues: "😀".repeat(2000) })).ok).toBe(true);
+    expect(
+      validateCharacter(values({ exampleDialogues: "{{char}}: " + "😀".repeat(1990) })).ok,
+    ).toBe(true);
   });
 
   it("한 줄 칸은 줄바꿈·연속 공백을 공백 하나로 정리한다", () => {
@@ -75,16 +95,6 @@ describe("캐릭터 입력 검증", () => {
   });
 });
 
-describe("서술에서 부르는 말(pronoun)", () => {
-  it("이름으로(빈 값)·그·그녀만 받는다", () => {
-    expect(validateCharacter(values({ pronoun: "" })).ok).toBe(true);
-    expect(validateCharacter(values({ pronoun: "그녀" })).ok).toBe(true);
-    const r = validateCharacter(values({ pronoun: "그분" }));
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.errors.pronoun).toBe("선택지 중에서 고르세요.");
-  });
-});
-
 describe("josa", () => {
   it("받침에 따라 조사를 고른다", () => {
     expect(josa("이름", "을", "를")).toBe("이름을");
@@ -95,13 +105,14 @@ describe("josa", () => {
 
 describe("fieldStatus (화면 글자 수 표시)", () => {
   it("한도 초과와 필수 누락을 알려 준다", () => {
-    expect(fieldStatus("exampleDialogues", "가".repeat(2001))).toEqual({
-      count: 2001,
+    expect(fieldStatus("exampleDialogues", "{{char}}: " + "가".repeat(1992))).toEqual({
+      count: 2002,
       max: 2000,
       over: true,
       missing: false,
     });
-    expect(fieldStatus("speechStyle", " ").missing).toBe(true);
+    expect(fieldStatus("exampleDialogues", "{{user}}: 안녕").missing).toBe(true);
+    expect(fieldStatus("speechStyle", " ").missing).toBe(false);
     expect(fieldStatus("tagline", "").missing).toBe(false);
   });
 });

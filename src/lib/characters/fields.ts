@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+import {
+  hasCharacterLine,
+  parseExampleDialogue,
+  serializeExampleDialogue,
+} from "./example-dialogue";
+
 /**
  * 캐릭터 입력칸 정의(F-CR-1~3). 화면(글자 수 표시)과 서버(저장 전 검증)가 같은 정의를 쓴다.
  * 순수 모듈이라 클라이언트에서도 불러올 수 있다.
@@ -11,26 +17,18 @@ import { z } from "zod";
 export const CHARACTER_FIELDS = {
   name: { label: "이름", max: 30, required: true, multiline: false },
   tagline: { label: "한 줄 소개", max: 60, required: false, multiline: false },
-  // 서술(*행동*)에서 이 캐릭터를 부르는 말. 빈 값 = 이름으로 부른다. 화면은 PRONOUN_OPTIONS 중에서 고른다.
-  pronoun: { label: "서술에서 부르는 말", max: 10, required: false, multiline: false },
   appearance: { label: "외형", max: 1000, required: false, multiline: true },
   personality: { label: "성격", max: 1500, required: false, multiline: true },
-  speechStyle: { label: "말투", max: 1500, required: true, multiline: true },
+  // 말투는 예시 대화로 보여 주는 것이 주 입력이고, 이 칸은 짧은 요약(선택)이다(M1-1 검수 결정)
+  speechStyle: { label: "말투 요약", max: 500, required: false, multiline: true },
   background: { label: "배경", max: 2000, required: false, multiline: true },
   rules: { label: "반드시 지킬 것", max: 1000, required: false, multiline: true },
-  // DB check(char_length(example_dialogues) <= 2000)와 같은 값
-  exampleDialogues: { label: "예시 대화", max: 2000, required: false, multiline: true },
+  // 필수: 캐릭터 대사 1줄 이상. 저장 형식은 example-dialogue.ts. 한도는 DB check(char_length <= 2000)와 같다
+  exampleDialogues: { label: "예시 대화", max: 2000, required: true, multiline: true },
 } as const;
 
 export type CharacterFieldKey = keyof typeof CHARACTER_FIELDS;
 
-/** 지칭 선택지. 값 ""은 "이름으로"(DB null). */
-export const PRONOUN_OPTIONS = [
-  { value: "", label: "이름으로" },
-  { value: "그", label: "그" },
-  { value: "그녀", label: "그녀" },
-] as const;
-const PRONOUN_VALUES: readonly string[] = PRONOUN_OPTIONS.map((o) => o.value);
 export const CHARACTER_FIELD_KEYS = Object.keys(CHARACTER_FIELDS) as CharacterFieldKey[];
 
 /** 줄바꿈을 \n으로 맞춘다. HTML 폼은 textarea 줄바꿈을 \r\n으로 보내서, 그대로 세면 화면보다 길어진다. */
@@ -51,6 +49,7 @@ export function josa(word: string, a: string, b: string): string {
 }
 
 export function requiredMessage(key: CharacterFieldKey): string {
+  if (key === "exampleDialogues") return "예시 대화에 캐릭터 대사를 한 줄 이상 넣어 주세요.";
   return `${josa(CHARACTER_FIELDS[key].label, "을", "를")} 입력하세요.`;
 }
 
@@ -58,8 +57,14 @@ const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/; // 탭·줄바
 
 /** 저장 전 정리: 줄바꿈 통일, 앞뒤 공백 제거. 한 줄 칸은 연속 공백·줄바꿈을 공백 하나로. */
 export function cleanValue(key: CharacterFieldKey, raw: string): string {
+  if (key === "exampleDialogues") return serializeExampleDialogue(parseExampleDialogue(raw));
   const t = normalizeText(raw).trim();
   return CHARACTER_FIELDS[key].multiline ? t : t.replace(/\s+/g, " ");
+}
+
+/** 필수 칸이 채워졌는지. 예시 대화는 캐릭터 대사가 한 줄 이상 있어야 한다. */
+function isFilled(key: CharacterFieldKey, cleaned: string): boolean {
+  return key === "exampleDialogues" ? hasCharacterLine(cleaned) : cleaned.length > 0;
 }
 
 function field(key: CharacterFieldKey) {
@@ -67,13 +72,12 @@ function field(key: CharacterFieldKey) {
   return z
     .string()
     .transform((v) => cleanValue(key, v))
-    .refine((v) => !required || v.length > 0, requiredMessage(key))
+    .refine((v) => !required || isFilled(key, v), requiredMessage(key))
     .refine(
       (v) => countChars(v) <= max,
       `${josa(label, "은", "는")} ${max.toLocaleString()}자 이하로 입력하세요.`,
     )
-    .refine((v) => !CONTROL.test(v), `${label}에 쓸 수 없는 문자가 들어 있습니다.`)
-    .refine((v) => key !== "pronoun" || PRONOUN_VALUES.includes(v), "선택지 중에서 고르세요.");
+    .refine((v) => !CONTROL.test(v), `${label}에 쓸 수 없는 문자가 들어 있습니다.`);
 }
 
 export const characterInputSchema = z.object(
@@ -113,11 +117,15 @@ export function validateCharacter(
 /** 화면에서 즉시 보여 줄 칸 하나의 상태(입력 중 계산). 서버 검증과 같은 정규화를 쓴다. */
 export function fieldStatus(key: CharacterFieldKey, raw: string) {
   const { max, required } = CHARACTER_FIELDS[key];
-  const count = countChars(cleanValue(key, raw));
-  return { count, max, over: count > max, missing: required && count === 0 };
+  const cleaned = cleanValue(key, raw);
+  const count = countChars(cleaned);
+  return { count, max, over: count > max, missing: required && !isFilled(key, cleaned) };
 }
 
-/** 입력값(camelCase)을 DB 컬럼(snake_case)으로. 빈 칸은 null로 저장한다. */
+/**
+ * 입력값(camelCase)을 DB 컬럼(snake_case)으로. 빈 칸은 null로 저장한다.
+ * `pronoun`(서술에서 부르는 말)은 M1-1 검수에서 화면에서 뺐다. 컬럼은 남기되 쓰지 않는다.
+ */
 export function toCharacterRow(input: Record<CharacterFieldKey, string>) {
   const orNull = (v: string) => (v === "" ? null : v);
   return {
@@ -125,10 +133,9 @@ export function toCharacterRow(input: Record<CharacterFieldKey, string>) {
     tagline: orNull(input.tagline),
     appearance: orNull(input.appearance),
     personality: orNull(input.personality),
-    speech_style: input.speechStyle,
+    speech_style: orNull(input.speechStyle),
     background: orNull(input.background),
     rules: orNull(input.rules),
     example_dialogues: orNull(input.exampleDialogues),
-    pronoun: orNull(input.pronoun),
   };
 }

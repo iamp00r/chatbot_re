@@ -10,16 +10,22 @@ import { Textarea } from "@/components/ui/textarea";
 import { useLeaveGuard } from "@/hooks/use-leave-guard";
 import { checkAvatarFile } from "@/lib/characters/avatar";
 import {
+  parseExampleDialogue,
+  serializeExampleDialogue,
+  type DialogueLine,
+} from "@/lib/characters/example-dialogue";
+import {
   CHARACTER_FIELD_KEYS,
   CHARACTER_FIELDS,
   fieldStatus,
-  PRONOUN_OPTIONS,
   requiredMessage,
   type CharacterFieldKey,
   type FieldErrors,
 } from "@/lib/characters/fields";
 import { resizeAvatar } from "@/lib/characters/resize";
 import { cn } from "@/lib/utils";
+
+import { ExampleDialogueEditor } from "./example-dialogue-editor";
 
 const initialState: CharacterFormState = { error: null, fieldErrors: {} };
 
@@ -30,15 +36,11 @@ const HINTS: Partial<Record<CharacterFieldKey, { hint?: string; placeholder?: st
     hint: "목록에 보이는 소개예요. AI에게는 보내지 않아요.",
     placeholder: "예: 비 오는 날에만 문을 여는 찻집 주인",
   },
-  pronoun: {
-    hint: "AI가 행동을 서술할 때 이 캐릭터를 부르는 말이에요. 예: *그녀가 찻잔을 내려놓는다.* (1인칭·3인칭 선택이 아니에요)",
-  },
   appearance: { placeholder: "키, 머리 모양, 옷차림, 눈에 띄는 특징" },
   personality: { placeholder: "겉으로 보이는 성격과 속마음, 좋아하는 것과 싫어하는 것" },
   speechStyle: {
-    hint: "말투 이름(예: 해요체) + 규칙 + 예시 대사 2~3개를 적으면 가장 잘 지켜져요.",
-    placeholder:
-      '해요체. 문장 끝을 자주 흐린다. 존댓말이지만 장난스럽다.\n"오늘도 오셨네요…? 비가 와서 그런가."\n"그건 비밀이에요. 아직은요."',
+    hint: "선택. 예시 대화만으로 드러나기 어려운 말투 규칙을 짧게 적어 주세요. 적어 두면 대화가 길어져도 말투가 덜 흔들려요.",
+    placeholder: "예: 해요체. 문장 끝을 자주 흐린다. 존댓말이지만 장난스럽다.",
   },
   background: { placeholder: "지금까지 살아온 이야기, 사는 곳, 가족·관계" },
   rules: {
@@ -46,16 +48,20 @@ const HINTS: Partial<Record<CharacterFieldKey, { hint?: string; placeholder?: st
     placeholder: "예: 자신의 과거는 먼저 말하지 않는다.",
   },
   exampleDialogues: {
-    hint: "선택. 이 캐릭터가 평소에 어떻게 말하는지 보여 주는 짧은 대화예요. 첫 만남 장면은 피해 주세요. 작품을 만들 때 적는 첫 장면(인트로)과 겹치면 같은 장면이 반복될 수 있어요.",
-    placeholder:
-      '{{user}}: 여기 메뉴는 뭐가 있어요?\n리아: "오늘은 딸기우유뿐이에요. 비 오는 날 전용이거든요."',
+    hint: "평소 상황에서 나와 캐릭터가 주고받는 짧은 대화를 줄마다 적어 주세요. AI가 여기서 말투와 행동을 익혀요. 첫 만남 장면은 피해 주세요. 작품을 만들 때 적는 첫 장면(인트로)과 겹치면 같은 장면이 반복될 수 있어요. (글자 수에는 줄마다 붙는 구분 표시도 들어가요)",
   },
 };
 
 const SECTIONS: { title: string; keys: CharacterFieldKey[] }[] = [
-  { title: "기본", keys: ["name", "tagline", "pronoun"] },
-  { title: "상세", keys: ["appearance", "personality", "speechStyle", "background", "rules"] },
-  { title: "예시 대화", keys: ["exampleDialogues"] },
+  { title: "기본", keys: ["name", "tagline"] },
+  { title: "상세", keys: ["appearance", "personality", "background", "rules"] },
+  { title: "말투", keys: ["exampleDialogues", "speechStyle"] },
+];
+
+/** 새 캐릭터의 예시 대화 시작 모양: 나 → 캐릭터 */
+const STARTER_LINES: DialogueLine[] = [
+  { role: "user", text: "" },
+  { role: "char", text: "" },
 ];
 
 type Props = {
@@ -80,7 +86,13 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
       >,
   );
   const [initialAvatar] = useState(initialAvatarUrl);
+  const [initialLines] = useState(() => {
+    const parsed = parseExampleDialogue(initialValues.exampleDialogues);
+    return parsed.length > 0 ? parsed : STARTER_LINES;
+  });
   const [values, setValues] = useState(initialValues);
+  // 예시 대화 편집기의 줄(빈 줄 포함). values.exampleDialogues는 이것을 저장 형식으로 바꾼 값이다.
+  const [lines, setLines] = useState(initialLines);
   // 서버 결과(state)는 지울 수 없으므로, 이번 화면에서 제출했을 때만 보여 준다
   const [submitted, setSubmitted] = useState(false);
   // 제출 뒤에 다시 고친 칸은 서버 오류를 숨긴다
@@ -103,6 +115,7 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
   useLayoutEffect(() => {
     return () => {
       setValues(initialValues);
+      setLines(initialLines);
       setAvatarFile(null);
       setAvatarPreview(initialAvatar);
       setRemoveAvatar(false);
@@ -110,7 +123,7 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
       setEditedSinceSubmit(new Set());
       setSubmitted(false);
     };
-  }, [initialValues, initialAvatar]);
+  }, [initialValues, initialLines, initialAvatar]);
 
   const statuses = Object.fromEntries(
     CHARACTER_FIELD_KEYS.map((k) => [k, fieldStatus(k, values[k])]),
@@ -121,6 +134,11 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
     if (clientErrors[key]) return clientErrors[key];
     if (!submitted || editedSinceSubmit.has(key)) return undefined;
     return state.fieldErrors[key];
+  }
+
+  function updateLines(next: DialogueLine[]) {
+    setLines(next);
+    update("exampleDialogues", serializeExampleDialogue(next));
   }
 
   function update(key: CharacterFieldKey, value: string) {
@@ -249,6 +267,20 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
               status={statuses[key]}
               error={errorFor(key)}
               onChange={(v) => update(key, v)}
+              renderInput={
+                key === "exampleDialogues"
+                  ? ({ describedBy, invalid }) => (
+                      <ExampleDialogueEditor
+                        idPrefix={uid}
+                        lines={lines}
+                        characterName={values.name}
+                        invalid={invalid}
+                        describedBy={describedBy}
+                        onChange={updateLines}
+                      />
+                    )
+                  : undefined
+              }
             />
           ))}
         </section>
@@ -287,6 +319,7 @@ function Field({
   status,
   error,
   onChange,
+  renderInput,
 }: {
   idPrefix: string;
   name: CharacterFieldKey;
@@ -294,6 +327,8 @@ function Field({
   status: ReturnType<typeof fieldStatus>;
   error?: string;
   onChange: (value: string) => void;
+  /** 기본 입력칸 대신 그릴 것(예시 대화 편집기) */
+  renderInput?: (a: { describedBy: string; invalid: boolean }) => React.ReactNode;
 }) {
   const def = CHARACTER_FIELDS[name];
   const hint = HINTS[name];
@@ -302,12 +337,7 @@ function Field({
   const counterId = `${inputId}-count`;
   const hintId = `${inputId}-hint`;
   const errorId = `${inputId}-error`;
-  const showCounter = name !== "pronoun"; // 선택지라 글자 수가 의미 없다
-  const describedBy = [
-    hint?.hint ? hintId : null,
-    showCounter ? counterId : null,
-    error ? errorId : null,
-  ]
+  const describedBy = [hint?.hint ? hintId : null, counterId, error ? errorId : null]
     .filter(Boolean)
     .join(" ");
   const common = {
@@ -323,7 +353,7 @@ function Field({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-4">
-        <Label htmlFor={name === "pronoun" ? undefined : inputId} id={labelId}>
+        <Label htmlFor={renderInput ? undefined : inputId} id={labelId}>
           {def.label}
           {def.required && (
             <span aria-hidden className="-ml-1.5 text-destructive">
@@ -331,7 +361,7 @@ function Field({
             </span>
           )}
         </Label>
-        {showCounter && (
+        {
           <span
             id={counterId}
             className={cn(
@@ -342,37 +372,15 @@ function Field({
             {status.count.toLocaleString()} / {status.max.toLocaleString()}자
             {status.over && ` (${(status.count - status.max).toLocaleString()}자 초과)`}
           </span>
-        )}
+        }
       </div>
       {hint?.hint && (
         <p id={hintId} className="text-xs text-muted-foreground">
           {hint.hint}
         </p>
       )}
-      {name === "pronoun" ? (
-        <div
-          role="radiogroup"
-          aria-labelledby={labelId}
-          aria-describedby={describedBy}
-          className="flex flex-wrap gap-2"
-        >
-          {PRONOUN_OPTIONS.map((o) => (
-            <label
-              key={o.value}
-              className="flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm has-checked:border-primary has-checked:bg-accent"
-            >
-              <input
-                type="radio"
-                name={name}
-                value={o.value}
-                checked={value === o.value}
-                onChange={() => onChange(o.value)}
-                className="accent-primary"
-              />
-              {o.label}
-            </label>
-          ))}
-        </div>
+      {renderInput ? (
+        renderInput({ describedBy, invalid: Boolean(error || status.over) })
       ) : def.multiline ? (
         <Textarea
           {...common}
