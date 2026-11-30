@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +31,18 @@ export function LoginForm() {
       : { kind: "idle" },
   );
   const pending = status.kind === "pending";
+
+  // Google 화면에서 "뒤로"를 누르면 브라우저가 이 페이지를 떠나기 직전 상태(뒤로-앞으로 캐시, bfcache) 그대로
+  // 되살린다. 그러면 "Google로 이동 중…"에서 멈추므로, 되살아난 경우 대기 상태를 푼다.
+  useEffect(() => {
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted) {
+        setStatus((prev) => (prev.kind === "pending" ? { kind: "idle" } : prev));
+      }
+    }
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   function callbackUrl() {
     const url = new URL(AUTH_CALLBACK_PATH, window.location.origin);

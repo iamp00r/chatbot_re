@@ -29,6 +29,22 @@ test.describe("로그인하지 않은 사용자", () => {
     expect([200, 503]).toContain(res.status());
   });
 
+  test("Google 화면에서 뒤로 오면 버튼이 다시 눌린다(bfcache 복원)", async ({ page }) => {
+    // 자동화 Chromium은 bfcache가 꺼져 있어 실제 "뒤로"로는 재현되지 않는다.
+    // Google로 가는 이동을 204(본문 없음, 브라우저가 페이지를 바꾸지 않음)로 막아 "이동 중" 상태로 둔 뒤, 브라우저가 bfcache에서 되살릴 때 보내는 이벤트를 흉내 낸다.
+    await page.route("**/auth/v1/authorize**", (route) => route.fulfill({ status: 204 }));
+    await page.goto("/login");
+    await page.getByRole("button", { name: "Google로 계속하기" }).click();
+    await expect(page.getByRole("button", { name: "Google로 이동 중…" })).toBeDisabled();
+    await expect(page.getByLabel("이메일")).toBeDisabled();
+
+    await page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+    );
+    await expect(page.getByRole("button", { name: "Google로 계속하기" })).toBeEnabled();
+    await expect(page.getByLabel("이메일")).toBeEnabled();
+  });
+
   test("로그인 실패 표시", async ({ page }) => {
     await page.goto("/login?error=callback");
     await expect(page.getByText(/^로그인을 끝내지 못했습니다/)).toBeVisible();
