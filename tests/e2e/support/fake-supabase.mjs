@@ -6,6 +6,8 @@
 // - GET/POST/PATCH/DELETE /rest/v1/characters : `col=eq.값` 필터, order, select(무시하고 전체 행). 본인 행만(RLS 흉내)
 // - GET/POST/PATCH/DELETE /rest/v1/stories, /rest/v1/story_characters : 작품 소유자만 쓰기(RLS 흉내).
 //   GET stories는 select에 story_characters가 있으면 등장 캐릭터를 끼워 준다(PostgREST 임베드 흉내)
+// - GET/POST/PATCH/DELETE /rest/v1/personas : 본인 행만. 기본 1개 트리거 흉내(첫 페르소나 기본, 새 기본이면 옛 기본 내림,
+//   기본을 지우면 가장 최근에 고친 것을 기본으로), 여러 칸 order(`is_default.desc,created_at.asc`)
 // - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품만(함수 흉내)
 // - POST   /storage/v1/object/avatars/<경로> : 업로드(첫 폴더가 본인 id여야 함 — 저장소 정책 흉내)
 // - DELETE /storage/v1/object/avatars        : {prefixes:[…]} 삭제
@@ -26,6 +28,8 @@ const characters = new Map();
 const stories = new Map();
 /** @type {{story_id: string, character_id: string, position: number}[]} */
 let storyCharacters = [];
+/** @type {Map<string, Record<string, unknown>>} */
+const personas = new Map();
 /** @type {Set<string>} */
 const avatarObjects = new Set();
 
@@ -192,6 +196,85 @@ async function handleStories(req, res, url, claims) {
     for (const row of rows) {
       stories.delete(row.id);
       storyCharacters = storyCharacters.filter((l) => l.story_id !== row.id); // cascade
+    }
+    return returnRows ? sendRows(req, res, rows) : send(res, 204);
+  }
+}
+
+/** 여러 칸 order("a.desc,b.asc") */
+function sortRowsMulti(rows, order) {
+  if (!order) return rows;
+  const keys = order.split(",").map((part) => part.split("."));
+  return rows.sort((a, b) => {
+    for (const [col, dir] of keys) {
+      const c = String(a[col]).localeCompare(String(b[col])) * (dir === "desc" ? -1 : 1);
+      if (c !== 0) return c;
+    }
+    return 0;
+  });
+}
+
+let personaClock = 0;
+/** 같은 밀리초에 여러 번 써도 순서가 갈리게 */
+function personaNow() {
+  personaClock = Math.max(personaClock + 1, Date.now());
+  return new Date(personaClock).toISOString();
+}
+
+async function handlePersonas(req, res, url, claims) {
+  const mine = () => [...personas.values()].filter((p) => p.owner_id === claims.sub);
+  const own = () => mine().filter((p) => matchesFilters(p, url.searchParams));
+  const returnRows = req.headers.prefer?.includes("return=representation");
+  const tooLong = (row) =>
+    (typeof row.name === "string" && ([...row.name].length > 30 || row.name.length === 0)) ||
+    (typeof row.description === "string" && [...row.description].length > 1000);
+  const demoteOthers = (id) => {
+    for (const p of mine()) if (p.id !== id) p.is_default = false;
+  };
+
+  if (req.method === "GET") {
+    return sendRows(req, res, sortRowsMulti(own(), url.searchParams.get("order")));
+  }
+  if (req.method === "POST") {
+    const body = await readBody(req);
+    const row = Array.isArray(body) ? body[0] : body;
+    if (!row || row.owner_id !== claims.sub) return send(res, 403, RLS_DENIED);
+    if (tooLong(row))
+      return send(res, 400, { code: "23514", message: "violates check constraint" });
+    const now = personaNow();
+    const isDefault = row.is_default === true || mine().length === 0;
+    const saved = {
+      id: randomUUID(),
+      created_at: now,
+      updated_at: now,
+      ...row,
+      is_default: isDefault,
+    };
+    if (isDefault) demoteOthers(saved.id);
+    personas.set(saved.id, saved);
+    return returnRows ? sendRows(req, res, [saved], 201) : send(res, 201);
+  }
+  if (req.method === "PATCH") {
+    const body = await readBody(req);
+    if (body?.owner_id && body.owner_id !== claims.sub) return send(res, 403, RLS_DENIED);
+    if (tooLong(body ?? {})) {
+      return send(res, 400, { code: "23514", message: "violates check constraint" });
+    }
+    const rows = own();
+    for (const row of rows) {
+      if (body?.is_default === true && !row.is_default) demoteOthers(row.id);
+      Object.assign(row, body, { updated_at: personaNow() });
+    }
+    return returnRows ? sendRows(req, res, rows) : send(res, 204);
+  }
+  if (req.method === "DELETE") {
+    const rows = own();
+    for (const row of rows) {
+      personas.delete(row.id);
+      if (row.is_default && !mine().some((p) => p.is_default)) {
+        const next = sortRowsMulti(mine(), "updated_at.desc")[0];
+        if (next) next.is_default = true;
+      }
     }
     return returnRows ? sendRows(req, res, rows) : send(res, 204);
   }
@@ -402,6 +485,12 @@ const server = createServer(async (req, res) => {
     if (!claims) return send(res, 401, { code: "PGRST301", message: "JWT invalid" });
     const handled = await handleCharacters(req, res, url, claims);
     if (handled !== undefined || res.writableEnded) return;
+  }
+
+  if (url.pathname === "/rest/v1/personas") {
+    if (!claims) return send(res, 401, { code: "PGRST301", message: "JWT invalid" });
+    await handlePersonas(req, res, url, claims);
+    if (res.writableEnded) return;
   }
 
   if (

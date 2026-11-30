@@ -172,7 +172,9 @@ export const personas = pgTable("personas", {
     .references(() => profiles.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   description: text("description"),
-  isDefault: boolean("is_default").default(false),
+  isDefault: boolean("is_default").notNull().default(false), // 사용자당 하나(부분 유니크 인덱스, M1-3)
+  createdAt: createdAt().notNull(),
+  updatedAt: updatedAt().notNull(),
 });
 
 // ───────────── 채팅방 ─────────────
