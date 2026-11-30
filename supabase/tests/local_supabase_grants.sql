@@ -2,3 +2,5 @@
 -- 그래도 RLS가 막는지 rls.test.sql이 확인한다.
 grant all on all tables in schema public to anon;
 grant all on all sequences in schema public to anon;
+grant all on storage.objects to anon, authenticated;
+grant select on storage.buckets to anon, authenticated;

@@ -3,7 +3,12 @@
 // - POST /auth/v1/logout        : 204
 // - GET  /rest/v1/profiles      : ?id=eq.<uuid> 로 조회
 // - POST /rest/v1/profiles      : 생성 (요청 토큰의 sub와 id가 같아야 함 — RLS 흉내)
+// - GET/POST/PATCH/DELETE /rest/v1/characters : `col=eq.값` 필터, order, select(무시하고 전체 행). 본인 행만(RLS 흉내)
+// - POST   /storage/v1/object/avatars/<경로> : 업로드(첫 폴더가 본인 id여야 함 — 저장소 정책 흉내)
+// - DELETE /storage/v1/object/avatars        : {prefixes:[…]} 삭제
+// - GET    /storage/v1/object/public/avatars/<경로> : 올린 파일이 있으면 1×1 PNG
 // 상태는 메모리에만 있다. 테스트마다 다른 사용자 id를 써서 서로 섞이지 않게 한다.
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 
 const PORT = Number(process.env.FAKE_SUPABASE_PORT ?? 54399);
@@ -11,6 +16,137 @@ export const FAKE_SIGNATURE = "fake-signature";
 
 /** @type {Map<string, {id: string, nickname: string, avatar_url: string | null}>} */
 const profiles = new Map();
+
+/** @type {Map<string, Record<string, unknown>>} */
+const characters = new Map();
+/** @type {Set<string>} */
+const avatarObjects = new Set();
+
+const PNG_1PX = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+/** PostgREST의 `col=eq.값` 필터만 흉내 낸다. */
+function matchesFilters(row, params) {
+  for (const [key, value] of params) {
+    if (["select", "order", "limit", "offset", "columns"].includes(key)) continue;
+    if (!value.startsWith("eq.")) continue;
+    if (String(row[key]) !== value.slice(3)) return false;
+  }
+  return true;
+}
+
+function wantsObject(req) {
+  return req.headers.accept?.includes("vnd.pgrst.object");
+}
+
+function sendRows(req, res, rows, status = 200) {
+  if (wantsObject(req)) {
+    if (rows.length !== 1) {
+      return send(res, 406, { code: "PGRST116", message: "no rows", details: null, hint: null });
+    }
+    return send(res, status, rows[0]);
+  }
+  return send(res, status, rows);
+}
+
+async function readRaw(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+async function handleCharacters(req, res, url, claims) {
+  const own = () =>
+    [...characters.values()].filter(
+      (c) => c.owner_id === claims.sub && matchesFilters(c, url.searchParams),
+    );
+  const returnRows = req.headers.prefer?.includes("return=representation");
+
+  if (req.method === "GET") {
+    const rows = own();
+    const order = url.searchParams.get("order");
+    if (order) {
+      const [col, dir] = order.split(".");
+      rows.sort((a, b) => String(a[col]).localeCompare(String(b[col])) * (dir === "desc" ? -1 : 1));
+    }
+    return sendRows(req, res, rows);
+  }
+
+  if (req.method === "POST") {
+    const body = await readBody(req);
+    const row = Array.isArray(body) ? body[0] : body;
+    if (!row || row.owner_id !== claims.sub) {
+      return send(res, 403, {
+        code: "42501",
+        message: "new row violates row-level security policy",
+      });
+    }
+    if (typeof row.example_dialogues === "string" && [...row.example_dialogues].length > 2000) {
+      return send(res, 400, { code: "23514", message: "violates check constraint" });
+    }
+    const now = new Date().toISOString();
+    const saved = { id: randomUUID(), created_at: now, updated_at: now, ...row };
+    characters.set(saved.id, saved);
+    return returnRows ? sendRows(req, res, [saved], 201) : send(res, 201);
+  }
+
+  if (req.method === "PATCH") {
+    const body = await readBody(req);
+    if (body?.owner_id && body.owner_id !== claims.sub) {
+      return send(res, 403, {
+        code: "42501",
+        message: "new row violates row-level security policy",
+      });
+    }
+    const rows = own();
+    for (const row of rows) Object.assign(row, body, { updated_at: new Date().toISOString() });
+    return returnRows ? sendRows(req, res, rows) : send(res, 204);
+  }
+
+  if (req.method === "DELETE") {
+    const rows = own();
+    for (const row of rows) characters.delete(row.id);
+    return returnRows ? sendRows(req, res, rows) : send(res, 204);
+  }
+}
+
+async function handleStorage(req, res, url, claims) {
+  const publicPrefix = "/storage/v1/object/public/avatars/";
+  if (req.method === "GET" && url.pathname.startsWith(publicPrefix)) {
+    const path = decodeURIComponent(url.pathname.slice(publicPrefix.length));
+    if (!avatarObjects.has(path)) return send(res, 404, { message: "Object not found" });
+    res.writeHead(200, { "content-type": "image/png" });
+    return res.end(PNG_1PX);
+  }
+
+  if (!claims) return send(res, 401, { statusCode: "403", error: "Unauthorized", message: "jwt" });
+
+  const objectPrefix = "/storage/v1/object/avatars/";
+  if (req.method === "POST" && url.pathname.startsWith(objectPrefix)) {
+    const path = decodeURIComponent(url.pathname.slice(objectPrefix.length));
+    await readRaw(req);
+    if (path.split("/")[0] !== claims.sub || path.split("/").length !== 2) {
+      return send(res, 400, {
+        statusCode: "403",
+        error: "Unauthorized",
+        message: "new row violates row-level security policy",
+      });
+    }
+    avatarObjects.add(path);
+    return send(res, 200, { Key: `avatars/${path}`, Id: randomUUID() });
+  }
+
+  if (req.method === "DELETE" && url.pathname === "/storage/v1/object/avatars") {
+    const body = await readBody(req);
+    const removed = [];
+    for (const p of body?.prefixes ?? []) {
+      if (p.split("/")[0] === claims.sub && avatarObjects.delete(p)) removed.push({ name: p });
+    }
+    return send(res, 200, removed);
+  }
+}
 
 function decodeToken(header) {
   const token = header?.startsWith("Bearer ") ? header.slice(7) : null;
@@ -105,6 +241,20 @@ const server = createServer(async (req, res) => {
       return send(res, 201);
     }
   }
+
+  if (url.pathname === "/rest/v1/characters") {
+    if (!claims) return send(res, 401, { code: "PGRST301", message: "JWT invalid" });
+    const handled = await handleCharacters(req, res, url, claims);
+    if (handled !== undefined || res.writableEnded) return;
+  }
+
+  if (url.pathname.startsWith("/storage/v1/")) {
+    await handleStorage(req, res, url, claims);
+    if (res.writableEnded) return;
+  }
+
+  // 테스트 확인용: 지금 올라가 있는 아바타 경로 목록
+  if (url.pathname === "/__test/avatars") return send(res, 200, [...avatarObjects]);
 
   return send(res, 404, { message: `fake-supabase: ${req.method} ${url.pathname} 없음` });
 });
