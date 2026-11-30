@@ -1,0 +1,229 @@
+import "server-only";
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import type { PromptCharacter, PromptInput, PromptMessage } from "./prompt-builder";
+import { startOfKstDay, type UsageRow } from "./limits";
+
+/**
+ * 채팅 한 턴에 필요한 데이터 읽기·쓰기 (명세서 §5.1). 모두 사용자 JWT의 Supabase 클라이언트로 하므로
+ * RLS(방 주인만)가 그대로 적용된다. 쿼리마다 owner_id도 함께 걸어 의도를 드러낸다.
+ */
+
+/** 프롬프트에 넣을 최근 메시지를 DB에서 몇 개까지 읽을지. 토큰 예산으로 다시 고른다 */
+export const HISTORY_FETCH_LIMIT = 80;
+
+export type TurnRoom = {
+  id: string;
+  storyId: string;
+  personaId: string | null;
+};
+
+export async function getOwnedRoom(
+  supabase: SupabaseClient,
+  userId: string,
+  roomId: string,
+): Promise<TurnRoom | null> {
+  const { data, error } = await supabase
+    .from("rooms")
+    .select("id, story_id, persona_id")
+    .eq("id", roomId)
+    .eq("owner_id", userId)
+    .maybeSingle();
+  if (error) throw new Error(`채팅방을 읽지 못했습니다: ${error.message}`);
+  if (!data) return null;
+  return { id: data.id, storyId: data.story_id, personaId: data.persona_id };
+}
+
+/** 오늘(한국 시간) 이 사용자 채팅방들의 LLM 사용 기록 (RLS: 내 방 로그만 보인다) */
+export async function getTodayUsage(supabase: SupabaseClient, now: Date): Promise<UsageRow[]> {
+  const { data, error } = await supabase
+    .from("generation_logs")
+    .select("purpose, input_tokens, output_tokens, created_at")
+    .gte("created_at", startOfKstDay(now).toISOString());
+  if (error) throw new Error(`사용량을 읽지 못했습니다: ${error.message}`);
+  return (data ?? []).map((r) => ({
+    purpose: r.purpose,
+    inputTokens: r.input_tokens,
+    outputTokens: r.output_tokens,
+    createdAt: r.created_at,
+  }));
+}
+
+type CharacterRow = {
+  id: string;
+  name: string;
+  tagline: string | null;
+  appearance: string | null;
+  personality: string | null;
+  speech_style: string | null;
+  background: string | null;
+  rules: string | null;
+  example_dialogues: string | null;
+};
+
+export type TurnContext = Omit<PromptInput, "history" | "historyBudget"> & {
+  history: PromptMessage[];
+};
+
+/**
+ * 프롬프트 재료를 읽는다: 작품, 등장 캐릭터(첫 캐릭터가 화자, 다인캐 화자 선택은 M3), 페르소나, 최근 메시지.
+ * 등장 캐릭터는 작품의 story_characters(position 순)에서 읽는다. 관계 칸이 거기 있기 때문이다.
+ */
+export async function loadTurnContext(
+  supabase: SupabaseClient,
+  room: TurnRoom,
+  nickname: string,
+): Promise<TurnContext | null> {
+  const [storyRes, linksRes, personaRes, messagesRes] = await Promise.all([
+    supabase
+      .from("stories")
+      .select("id, title, world_setting, scenario")
+      .eq("id", room.storyId)
+      .maybeSingle(),
+    supabase
+      .from("story_characters")
+      .select("character_id, position, relationship")
+      .eq("story_id", room.storyId)
+      .order("position", { ascending: true }),
+    room.personaId
+      ? supabase.from("personas").select("name, description").eq("id", room.personaId).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    supabase
+      .from("messages")
+      .select("seq, role, character_id, content")
+      .eq("room_id", room.id)
+      .eq("is_selected", true)
+      .is("deleted_at", null)
+      .order("seq", { ascending: false })
+      .limit(HISTORY_FETCH_LIMIT),
+  ]);
+  for (const res of [storyRes, linksRes, personaRes, messagesRes]) {
+    if (res.error) throw new Error(`대화 재료를 읽지 못했습니다: ${res.error.message}`);
+  }
+  if (!storyRes.data) return null;
+
+  const links = (linksRes.data ?? []) as {
+    character_id: string;
+    position: number;
+    relationship: string | null;
+  }[];
+  if (links.length === 0) return null;
+
+  const { data: chars, error: charError } = await supabase
+    .from("characters")
+    .select(
+      "id, name, tagline, appearance, personality, speech_style, background, rules, example_dialogues",
+    )
+    .in(
+      "id",
+      links.map((l) => l.character_id),
+    );
+  if (charError) throw new Error(`캐릭터를 읽지 못했습니다: ${charError.message}`);
+  const byId = new Map(((chars ?? []) as CharacterRow[]).map((c) => [c.id, c]));
+
+  const cast: PromptCharacter[] = links.flatMap((l): PromptCharacter[] => {
+    const c = byId.get(l.character_id);
+    if (!c) return [];
+    return [
+      {
+        id: c.id,
+        name: c.name,
+        tagline: c.tagline,
+        appearance: c.appearance,
+        personality: c.personality,
+        speechStyle: c.speech_style,
+        background: c.background,
+        rules: c.rules,
+        exampleDialogues: c.example_dialogues,
+        relationship: l.relationship,
+      },
+    ];
+  });
+  const [speaker, ...others] = cast;
+  if (!speaker) return null;
+
+  const persona = personaRes.data as { name: string; description: string | null } | null;
+  const story = storyRes.data as {
+    title: string;
+    world_setting: string | null;
+    scenario: string | null;
+  };
+
+  const history = (
+    (messagesRes.data ?? []) as {
+      seq: number | string;
+      role: PromptMessage["role"];
+      character_id: string | null;
+      content: string;
+    }[]
+  )
+    .map((m) => ({
+      seq: Number(m.seq),
+      role: m.role,
+      characterId: m.character_id,
+      content: m.content,
+    }))
+    .reverse();
+
+  return {
+    story: { title: story.title, worldSetting: story.world_setting, scenario: story.scenario },
+    speaker,
+    others,
+    user: persona
+      ? { name: persona.name, description: persona.description }
+      : { name: nickname, description: null },
+    history,
+  };
+}
+
+export type BeginTurnResult = {
+  userMessageId: string | null;
+  userSeq: number | null;
+  replySeq: number;
+};
+
+/** DB 함수 begin_turn: 사용자 메시지 저장 + 답장 seq 예약 (한 트랜잭션) */
+export async function beginTurn(
+  supabase: SupabaseClient,
+  roomId: string,
+  content: string | null,
+): Promise<BeginTurnResult> {
+  const { data, error } = await supabase.rpc("begin_turn", {
+    p_room_id: roomId,
+    p_content: content,
+  });
+  if (error || !data) {
+    throw new Error(`메시지를 저장하지 못했습니다: ${error?.message ?? "응답 없음"}`);
+  }
+  const v = data as { userMessageId: string | null; userSeq: number | null; replySeq: number };
+  return {
+    userMessageId: v.userMessageId,
+    userSeq: v.userSeq === null ? null : Number(v.userSeq),
+    replySeq: Number(v.replySeq),
+  };
+}
+
+/** 답장 저장. 예약한 seq와 미리 정한 id로 넣는다(스트림 첫 이벤트로 이미 알려 줬다) */
+export async function saveReply(
+  supabase: SupabaseClient,
+  reply: {
+    id: string;
+    roomId: string;
+    seq: number;
+    characterId: string;
+    content: string;
+    presentCharacterIds: string[];
+  },
+): Promise<void> {
+  const { error } = await supabase.from("messages").insert({
+    id: reply.id,
+    room_id: reply.roomId,
+    seq: reply.seq,
+    role: "character",
+    character_id: reply.characterId,
+    content: reply.content,
+    present_character_ids: reply.presentCharacterIds,
+  });
+  if (error) throw new Error(`답장을 저장하지 못했습니다: ${error.message}`);
+}
