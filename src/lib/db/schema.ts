@@ -77,6 +77,8 @@ export const stories = pgTable("stories", {
   title: text("title").notNull(),
   description: text("description"),
   worldSetting: text("world_setting"),
+  scenario: text("scenario"),
+  relationship: text("relationship"),
   intro: text("intro").notNull(),
   introSpeakerId: uuid("intro_speaker_id").references(() => characters.id, {
     onDelete: "set null",
