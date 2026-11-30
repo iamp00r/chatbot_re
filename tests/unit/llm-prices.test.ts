@@ -45,6 +45,16 @@ describe("estimateCostUsd", () => {
     ).toBe(0);
   });
 
+  it("부동소수점 오차 없이 반올림한다 (검수 때 실제 값)", () => {
+    expect(
+      estimateCostUsd("google:gemini-3.5-flash-lite", {
+        inputTokens: 21,
+        outputTokens: 9,
+        cachedTokens: 0,
+      }),
+    ).toBe(0.0000288);
+  });
+
   it("단가표에 없는 모델은 null", () => {
     expect(
       estimateCostUsd("google:zzz", { inputTokens: 1, outputTokens: 1, cachedTokens: 0 }, prices),

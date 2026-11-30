@@ -50,5 +50,6 @@ export function estimateCostUsd(
     (input - cached) * price.input +
     cached * (price.cachedInput ?? price.input) +
     output * price.output;
-  return cost / 1_000_000;
+  // 부동소수점 오차(0.0000288000…02) 정리: 소수 10자리(1e-10달러)까지만 남긴다
+  return Math.round((cost / 1_000_000) * 1e10) / 1e10;
 }
