@@ -258,6 +258,82 @@ describe("stream", () => {
   });
 });
 
+describe("stream onSettled (답장 저장 연결)", () => {
+  it("끝나면 받은 글 전체로 불리고, 돌려준 id가 로그의 message_id가 된다", async () => {
+    const settled: unknown[] = [];
+    const s = await stream(
+      ctx({ model: streamModel(["안", "녕"]) }),
+      { prompt: "x" },
+      {
+        onSettled: async (outcome) => {
+          settled.push(outcome);
+          return "msg-1";
+        },
+      },
+    );
+    await s.result.consumeStream();
+    await s.logged;
+    expect(settled).toEqual([{ text: "안녕", finishReason: "stop", error: null }]);
+    expect(logs[0].messageId).toBe("msg-1");
+  });
+
+  it("중단하면 그때까지 받은 글로 불린다", async () => {
+    const controller = new AbortController();
+    const model = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          initialDelayInMs: 0,
+          chunkDelayInMs: 30,
+          chunks: [
+            { type: "text-start", id: "t1" },
+            ...["가", "나", "다", "라", "마", "바"].map((delta) => ({
+              type: "text-delta" as const,
+              id: "t1",
+              delta,
+            })),
+            { type: "text-end", id: "t1" },
+          ],
+        }),
+      }),
+    });
+    let seen = "";
+    const s = await stream(
+      ctx({ model }),
+      { prompt: "x", abortSignal: controller.signal },
+      {
+        onSettled: async ({ text, finishReason }) => {
+          seen = `${finishReason}:${text}`;
+          return null;
+        },
+      },
+    );
+    setTimeout(() => controller.abort(), 80);
+    await s.result.consumeStream();
+    await s.logged;
+    expect(seen).toMatch(/^aborted:가.+/);
+    expect(seen.length).toBeLessThan("aborted:가나다라마바".length);
+    expect(logs[0].messageId).toBeNull();
+  });
+
+  it("onSettled가 실패해도 기록은 남기고, message_id는 비운다", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = await stream(
+      ctx({ model: streamModel(["a"]), messageId: "planned" }),
+      { prompt: "x" },
+      {
+        onSettled: async () => {
+          throw new Error("db down");
+        },
+      },
+    );
+    await s.result.consumeStream();
+    await s.logged;
+    expect(logs).toHaveLength(1);
+    expect(logs[0].messageId).toBeNull();
+    spy.mockRestore();
+  });
+});
+
 describe("errorToText", () => {
   it("긴 오류는 자른다", () => {
     expect(errorToText(new Error("x".repeat(5000))).length).toBeLessThanOrEqual(2001);
