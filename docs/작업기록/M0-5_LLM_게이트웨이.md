@@ -2,7 +2,7 @@
 
 | PR | 이슈 | 완료일 | 주요 파일 |
 |---|---|---|---|
-| (PR 번호) | #10 | (머지일) | `src/lib/llm/{config,gateway,log,prices}.ts`, `src/app/api/llm/ping/route.ts`, `tests/unit/llm-*.test.ts` |
+| #21 | #10 | (머지 후 기입) | `src/lib/llm/{config,gateway,log,prices}.ts`, `src/app/api/llm/ping/route.ts`, `tests/unit/llm-*.test.ts` |
 
 ## 개요
 
