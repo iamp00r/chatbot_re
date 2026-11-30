@@ -14,7 +14,7 @@ Next.js 16(App Router, TS) · Tailwind 4 + shadcn/ui · Vercel AI SDK v7 · Supa
 
 ## Git 규칙 (상세: `start-task` 스킬, `docs/04_협업규칙.md`)
 - **이슈 → 브랜치 → PR**. `main`에 직접 푸시하지 않는다. 머지는 사용자가 Squash and merge.
-- 브랜치 `<이슈번호>/<종류>-<영역>-<설명>` (종류: feat·fix·docs·refactor·test·chore / 영역: ai·fe·be·common)
+- 브랜치 `<이슈번호>/<종류>-<영역>-<설명>` (종류: feat·fix·docs·refactor·test·chore / 영역: ai·fe·be·common). 클라우드 세션이 자동으로 정해 주는 브랜치(`claude/…`)는 쓰지 않는다. 이 규칙대로 새로 만든다.
 - 커밋 `<종류>(<영역>): <요약> (#이슈번호)`. PR 본문에 `Closes #이슈번호`, 라벨은 종류 1개 + `area:*` 1개 이상.
 
 ## 규칙
