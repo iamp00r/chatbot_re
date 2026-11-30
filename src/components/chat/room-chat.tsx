@@ -33,7 +33,9 @@ export function RoomChat({ roomId, initialMessages, characters, myName }: Props)
   // 새 메시지·새 글자가 오면 맨 아래로
   const lastContent = messages.at(-1)?.content;
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
+    // 그리기가 끝난 다음 프레임에 (첫 화면에서도 맨 아래 대화부터 보이게)
+    const frame = requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: "end" }));
+    return () => cancelAnimationFrame(frame);
   }, [messages.length, lastContent]);
 
   async function submit() {
@@ -54,7 +56,6 @@ export function RoomChat({ roomId, initialMessages, characters, myName }: Props)
           <MessageItem key={m.id} message={m} name={nameOf(m)} />
         ))}
       </ol>
-      <div ref={endRef} />
 
       <form
         className="sticky bottom-0 flex flex-col gap-2 border-t bg-background py-4"
@@ -71,7 +72,8 @@ export function RoomChat({ roomId, initialMessages, characters, myName }: Props)
         <div className="flex items-end gap-2">
           <Textarea
             aria-label="메시지"
-            placeholder={`${myName}(으)로 말하기 · Enter 보내기, Shift+Enter 줄바꿈`}
+            placeholder={`${myName}(으)로 말하기`}
+            title="Enter 보내기 · Shift+Enter 줄바꿈"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -105,6 +107,8 @@ export function RoomChat({ roomId, initialMessages, characters, myName }: Props)
           {length.toLocaleString()} / {MAX_MESSAGE_CHARS.toLocaleString()}
         </p>
       </form>
+      {/* 페이지 맨 끝(고정 입력칸 아래). 여기로 스크롤하면 마지막 메시지가 입력칸 바로 위에 온다 */}
+      <div ref={endRef} />
     </>
   );
 }
