@@ -1,6 +1,6 @@
 ---
 name: db-change
-description: DB 구조(테이블, 컬럼, 인덱스, 트리거, RLS 정책)를 바꾸는 절차. 마이그레이션 SQL 추가, Drizzle 스키마 동기화, 로컬·CI 테스트, 사용자의 Supabase 적용 안내까지. supabase/ 나 src/lib/db/schema.ts 를 고칠 때 쓴다.
+description: DB 구조(테이블, 컬럼, 인덱스, 트리거, RLS 정책)를 바꾸는 절차. 마이그레이션 SQL 추가, Drizzle 스키마 동기화, 로컬·CI 테스트, Supabase 적용(커넥터)까지. supabase/ 나 src/lib/db/schema.ts 를 고칠 때 쓴다.
 ---
 
 # DB 변경
@@ -33,13 +33,15 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/loom_test pnpm exe
 ```
 - 없으면 PR의 `DB` CI 검사(`.github/workflows/db.yml`, DB 파일을 고친 PR에서만 돈다)로 확인한다. 실제 Supabase 주소에는 스크립트가 실행을 거부한다.
 
-## 4. 사용자에게 Supabase 적용 안내 (머지 전에)
-Claude는 사용자의 Supabase에 직접 접속할 수 없다(Supabase 커넥터가 연결돼 있으면 그걸 쓴다). 화면 순서대로 안내한다.
-1. Supabase → 프로젝트 → 왼쪽 **SQL Editor** → **New query**
-2. 새 마이그레이션 파일 내용을 통째로 붙여 넣고 **Run** → `Success. No rows returned`
-3. (테스트 파일을 추가했으면) 그 `.test.sql`도 같은 방법으로 Run → 오류 없이 끝나야 한다
-4. **Table Editor**에서 바뀐 테이블·컬럼이 보이는지 확인
-- 미리보기와 운영이 **같은 DB**를 쓴다. 적용은 한 번이면 되고, 그 순간부터 운영에도 반영된다. 기존 코드가 깨지지 않는 순서(컬럼 추가 → 코드 배포 → 옛 컬럼 삭제)로 나눈다.
+## 4. Supabase에 적용 (Claude가 직접, 머지 전에)
+Supabase 커넥터가 연결돼 있다(프로젝트 id는 `list_projects`로 확인). 미리보기와 운영이 **같은 DB**를 쓰므로 적용하는 순간 운영에도 반영된다.
+1. 무엇을 실행할지 사용자에게 알린다(함수·테이블·정책 이름, 데이터가 바뀌는지). **데이터를 지우거나 고치는 SQL은 실행 전에 따로 묻는다.**
+2. `apply_migration`(name = 파일 이름의 설명 부분)으로 새 마이그레이션 파일 내용을 그대로 적용한다.
+3. 추가한 `.test.sql`을 `execute_sql`로 한 번에 실행한다(`begin … rollback`이라 데이터는 남지 않음. NOTICE는 안 보이므로 끝에 `select 'ALL_PASSED'`를 넣어 확인). 실행 뒤 테스트 데이터가 남지 않았는지 조회로 확인한다.
+4. `get_advisors`(security)로 새 경고가 없는지 본다.
+5. PR 본문에 "DB 적용 완료(Claude, 날짜)"를 적는다.
+- 커넥터가 끊겨 있으면 예전처럼 사용자에게 안내한다: Supabase → 프로젝트 → **SQL Editor** → **New query** → 파일 내용 붙여 넣고 **Run**(`Success. No rows returned`) → 테스트 파일도 Run.
+- 기존 코드가 깨지지 않는 순서(컬럼 추가 → 코드 배포 → 옛 컬럼 삭제)로 나눈다.
 
 ## 5. 문서
 - `docs/02` §4.2·§4.3을 실제 SQL과 맞게 고친다.
