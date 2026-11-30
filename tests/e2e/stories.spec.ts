@@ -118,6 +118,11 @@ test("작품 만들기 → 링크 공유로 남이 보기 → 비공개로 바�
   await expect(otherView.getByText("만든 사람 작가")).toBeVisible();
   await expect(otherView.getByText("리아", { exact: true }).first()).toBeVisible();
   await expect(otherPage.getByRole("link", { name: "수정" })).toHaveCount(0);
+  // 링크 공유 작품으로 남이 대화를 시작하는 것은 아직 막혀 있다(M1-4 결정)
+  await expect(
+    otherView.getByText("링크로 받은 작품으로 대화하는 기능은 아직 준비 중이에요."),
+  ).toBeVisible();
+  await expect(otherPage.getByRole("button", { name: "대화 시작" })).toHaveCount(0);
   await expect(otherView.getByText("현대 서울의 골목")).toHaveCount(0);
 
   // 주인이 비공개로 바꾸면 남은 볼 수 없다. 수정 화면에 저장된 값이 들어 있다

@@ -7,16 +7,21 @@ import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { requireProfile } from "@/lib/auth/dal";
 import { parseExampleDialogue } from "@/lib/characters/example-dialogue";
+import { pickDefaultPersona } from "@/lib/personas/fields";
+import { listMyPersonas } from "@/lib/personas/queries";
+import { listMyRoomsForStory } from "@/lib/rooms/queries";
 import { VISIBILITY_LABELS } from "@/lib/stories/fields";
 import { getSharedStory } from "@/lib/stories/queries";
 
 import { CopyLinkButton } from "./copy-link-button";
+import { StartRoomForm } from "./start-room-form";
 
 export const metadata: Metadata = { title: "작품 · Loom" };
 
 /**
  * 작품 보기. 내 작품이면 수정·공유 안내를, 남의 링크 공유 작품이면 표시용 정보만 보여 준다.
- * (작품 상세의 "대화 시작"은 M1-4에서 붙인다)
+ * "대화 시작"(M1-4)은 내 작품에만 있다. 링크 공유 작품으로 남이 대화하는 것은 아직 열지 않았다
+ * (남의 작품의 프롬프트용 칸이 프롬프트 검사기로 보이게 되는 문제, docs/작업기록/M1-4 참고).
  */
 export default function StoryPage({ params }: PageProps<"/stories/[id]">) {
   return (
@@ -29,7 +34,7 @@ export default function StoryPage({ params }: PageProps<"/stories/[id]">) {
 }
 
 async function StoryView({ params }: { params: Promise<{ id: string }> }) {
-  await requireProfile();
+  const { user, profile } = await requireProfile();
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const story = await getSharedStory(id);
@@ -38,6 +43,9 @@ async function StoryView({ params }: { params: Promise<{ id: string }> }) {
   // 인트로는 줄 단위(내레이션 / 나 / 캐릭터). 캐릭터 줄의 이름은 등장 캐릭터(MVP 1명)
   const introLines = parseExampleDialogue(story.intro);
   const charName = story.characters[0]?.name ?? "캐릭터";
+  const [personas, rooms] = story.isOwner
+    ? await Promise.all([listMyPersonas(user.id), listMyRoomsForStory(user.id, story.id)])
+    : [[], []];
 
   return (
     <article className="flex flex-col gap-8">
@@ -73,6 +81,48 @@ async function StoryView({ params }: { params: Promise<{ id: string }> }) {
           </ul>
         )}
       </header>
+
+      {story.isOwner ? (
+        <StartRoomForm
+          storyId={story.id}
+          personas={personas}
+          defaultPersonaId={pickDefaultPersona(personas)?.id ?? null}
+          nickname={profile.nickname}
+        />
+      ) : (
+        <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+          링크로 받은 작품으로 대화하는 기능은 아직 준비 중이에요.
+        </p>
+      )}
+
+      {rooms.length > 0 && (
+        <section className="flex flex-col gap-2" aria-labelledby="story-rooms">
+          <h2 id="story-rooms" className="font-semibold">
+            이어서 대화하기
+          </h2>
+          <ul className="flex flex-col divide-y rounded-lg border">
+            {rooms.map((r) => (
+              <li key={r.id}>
+                <Link
+                  href={`/rooms/${r.id}`}
+                  className="flex items-center justify-between gap-4 p-3 text-sm hover:bg-accent"
+                >
+                  <span className="truncate">
+                    {r.title}
+                    <span className="text-muted-foreground">
+                      {" "}
+                      · 나: {r.personaName ?? profile.nickname}
+                    </span>
+                  </span>
+                  <time dateTime={r.createdAt} className="shrink-0 text-xs text-muted-foreground">
+                    {formatDate(r.createdAt)}
+                  </time>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {story.isOwner && (
         <section className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-4 text-sm">
@@ -147,4 +197,16 @@ async function StoryView({ params }: { params: Promise<{ id: string }> }) {
       </section>
     </article>
   );
+}
+
+/** 한국 시간 기준 "11월 30일 14:05" */
+function formatDate(iso: string): string {
+  return new Intl.DateTimeFormat("ko-KR", {
+    timeZone: "Asia/Seoul",
+    month: "long",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(new Date(iso));
 }
