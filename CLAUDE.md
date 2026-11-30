@@ -24,7 +24,7 @@
 Next.js(App Router, TypeScript) · Tailwind + shadcn/ui · Vercel AI SDK · Supabase(Postgres, Auth, RLS, Storage) · Drizzle ORM · Zod · TanStack Table · React Flow(@xyflow/react) · Vitest · Playwright · 패키지 매니저 pnpm
 
 ## 다음 작업
-**M0-5 마무리 (#10)**: 구현·PR은 끝났고 사용자의 키 입력·`/api/llm/ping` 확인을 기다린다. M0-1~M0-4는 끝났다(운영 https://chatbot-re.vercel.app, 로그인 동작). 순서와 주의점은 `docs/00` "다음 할 일"을 따른다. 그다음 M1 채팅 코어.
+**M1 채팅 코어** (`docs/03_MVP.md` §4 M1). M0(M0-1~M0-5)는 끝났다(운영 https://chatbot-re.vercel.app, 로그인·LLM 게이트웨이 동작). 시작 전 `docs/00` "다음 할 일"을 따른다.
 
 ## Git 작업 규칙 (상세: `docs/04_협업규칙.md`)
 - 모든 작업은 **이슈 → 브랜치 → PR** 순서. `main`에 직접 푸시하지 않는다.

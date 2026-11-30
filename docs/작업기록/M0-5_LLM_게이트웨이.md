@@ -2,7 +2,7 @@
 
 | PR | 이슈 | 완료일 | 주요 파일 |
 |---|---|---|---|
-| #21 | #10 | (머지 후 기입) | `src/lib/llm/{config,gateway,log,prices}.ts`, `src/app/api/llm/ping/route.ts`, `tests/unit/llm-*.test.ts` |
+| #21 | #10 | 2026-11-30 | `src/lib/llm/{config,gateway,log,prices}.ts`, `src/app/api/llm/ping/route.ts`, `tests/unit/llm-*.test.ts` |
 
 ## 개요
 
@@ -225,6 +225,22 @@ return s.result.toUIMessageStreamResponse();
   A. 키 1개(AI Studio에서 발급)와 모델 3개(`google:gemini-3.5-flash-lite`). 따옴표·공백 없이 넣는다. 나머지 변수는 아직 비워 둔다.
 - **Q. `.env.local`과 Vercel에 넣었는데 미리보기에서 `LLM_CHAT_MODEL이(가) 비어 있습니다`가 뜬다.**
   A. 코드는 이 값을 요청할 때마다 `process.env`에서 읽는다(`NEXT_PUBLIC_`이 아니라 빌드 때 코드에 박히지 않는다). 그런데 Vercel은 **배포를 만들 때** 그 배포의 환경 변수를 고정한다. 그래서 변수를 넣은 뒤 **그 미리보기 배포**를 다시 배포해야 한다. Deployments 맨 위의 운영 배포를 다시 배포하면 미리보기에는 반영되지 않는다. 변수의 적용 환경에 Preview가 빠진 경우에도 같은 메시지가 난다. `.env.local`은 로컬 `pnpm dev`에만 쓰인다. → `docs/05_배포.md` §7.3 안내를 고쳤다.
+
+- **Q. 미리보기를 다시 배포했더니 `LLM 호출 실패`(502)가 뜬다.**
+  A. 설정은 읽혔고 Google이 요청을 거절한 것이다. `generation_logs.error`에 `AI_APICallError: Your prepayment credits are depleted`가 남아 있었다. 키를 만든 AI Studio 프로젝트가 선불 결제 방식인데 크레딧이 0이었다. 사용자가 결제를 연결해 해결했다. 이 실패 행은 "실패도 기록한다"는 설계가 실제로 동작함을 보여 준 첫 사례다.
+- **Q. 돈이 얼마나 드나?**
+  A. 확인 호출 1회 = 입력 21 + 출력 9토큰 = $0.0000288(약 0.04원). 채팅 1턴(입력 ~7k, 출력 ~0.4k)은 약 $0.003(약 4~5원), 1,000턴에 수천 원으로 예상한다. 선불이라 충전액 이상은 청구되지 않는다. M1에서 `DAILY_TOKEN_LIMIT`(하루 토큰 한도)를 생성 API에 붙인다. 검수 때 비용 값이 `0.000028800000000000002`로 보여서 `estimateCostUsd`를 소수 10자리로 반올림하게 고쳤다(부동소수점 오차: 0.1처럼 2진수로 정확히 못 나타내는 수를 곱하면 끝자리에 오차가 생긴다).
+
+## 검수 결과
+
+미리보기 `/api/llm/ping` 응답(2026-11-30):
+
+```json
+{"ok":true,"purpose":"chat","text":"안녕하세요, 연결이 정상적으로 확인되었습니다!","modelId":"google:gemini-3.5-flash-lite","inputTokens":21,"outputTokens":9,"cachedTokens":0,"ttftMs":null,"totalMs":1089,"finishReason":"stop"}
+```
+
+- 총 1.1초(서울 `icn1` → Google). 일반 생성이라 TTFT는 null. 스트리밍 TTFT는 M1-5에서 잰다.
+- `generation_logs`: 실패 1행(크레딧 0) + 성공 1행. 완료 조건 충족.
 
 ## 명세서와 달라진 점
 
