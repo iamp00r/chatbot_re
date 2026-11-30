@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
-import { signInAs } from "./support/session";
+import { PNG_1PX } from "./support/images";
+import { FAKE_SUPABASE_URL, signInAs } from "./support/session";
 
 /**
  * M1-5 스트리밍 답변. LLM은 가짜 모델(E2E_FAKE_LLM=1, src/lib/llm/fake.ts)이
@@ -13,12 +14,31 @@ function shown(page: Page) {
   return page.locator("main").filter({ visible: true });
 }
 
-async function startRoom(page: Page, context: BrowserContext, baseURL: string) {
-  await signInAs(context, baseURL, { id: randomUUID(), email: "chat@example.com" });
+async function startRoom(
+  page: Page,
+  context: BrowserContext,
+  baseURL: string,
+  { userId = randomUUID(), personaWithPhoto = false } = {},
+) {
+  await signInAs(context, baseURL, { id: userId, email: "chat@example.com" });
   await page.goto("/onboarding");
   await shown(page).getByLabel("닉네임").fill("손님");
   await page.getByRole("button", { name: "시작하기" }).click();
   await expect(page).toHaveURL(/\/$/);
+
+  if (personaWithPhoto) {
+    // 첫 페르소나는 기본 → 새 채팅방이 이 페르소나로 시작한다
+    await page.goto("/personas/new");
+    await shown(page).getByRole("textbox", { name: "이름", exact: true }).fill("하윤");
+    await shown(page).getByLabel("이미지 고르기").setInputFiles({
+      name: "me.png",
+      mimeType: "image/png",
+      buffer: PNG_1PX,
+    });
+    await expect(shown(page).getByAltText("아바타 미리보기")).toHaveAttribute("src", /^blob:/);
+    await shown(page).getByRole("button", { name: "만들기" }).click();
+    await expect(page).toHaveURL(/\/personas$/);
+  }
 
   await page.goto("/characters/new");
   await page.getByRole("textbox", { name: "이름", exact: true }).fill("리아");
@@ -50,7 +70,8 @@ test("메시지를 보내면 답이 흘러나오고, 새로고침해도 남는�
   await input.press("Enter");
   await expect(input).toHaveValue("");
 
-  const reply = '리아*고개를 끄덕인다.* "유자차 한 잔 주세요."라고 하셨죠? 천천히 말씀해 주세요.';
+  // *고개를 끄덕인다.*는 지문(이탤릭)으로 그려져 별표가 보이지 않는다(M1-6)
+  const reply = '리아고개를 끄덕인다. "유자차 한 잔 주세요."라고 하셨죠? 천천히 말씀해 주세요.';
   await expect(messages).toHaveText([
     "문에 달린 종이 울린다.",
     "리아어서 오세요.",
@@ -96,6 +117,60 @@ test("중단 버튼을 누르면 멈추고, 받은 데까지 저장된다", asyn
       { timeout: 10_000 },
     )
     .toBe(partial);
+});
+
+test("서술 형식: 지문·볼드·구분선·목록·인용만 서식, 링크·HTML·제목은 글자 그대로", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await startRoom(page, context, baseURL!);
+  const room = shown(page);
+  await room.getByRole("textbox", { name: "메시지" }).fill("서식 보여 주세요.");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+
+  // 대화 목록의 직접 자식만(메시지 안의 목록 항목과 섞이지 않게)
+  const reply = room.getByRole("list", { name: "대화" }).locator(":scope > li").last();
+  await expect(reply.locator("em").first()).toHaveText("찻잔을 내려놓는다.");
+  await expect(reply.locator("em").first()).toHaveClass(/text-muted-foreground/);
+  await expect(reply.locator("strong")).toHaveText("추천");
+  await expect(reply.locator("hr")).toHaveCount(1);
+  await expect(reply.locator("ul > li")).toHaveText(["유자차", "생강차"]);
+  await expect(reply.locator("ol > li")).toHaveText(["따뜻하게"]);
+  await expect(reply.locator("blockquote")).toHaveText("비가 그치면 문을 닫아요.");
+  // 허용하지 않은 문법은 요소가 되지 않고 글자로 보인다
+  await expect(reply.locator("a, img, b, h1")).toHaveCount(0);
+  await expect(reply).toContainText(
+    "# 제목 아님 [링크](https://example.com) <b>굵게 아님</b> ![그림](https://example.com/x.png)",
+  );
+});
+
+test("메시지 옆 아바타: 캐릭터는 사진이 없으면 첫 글자, 나는 페르소나 사진", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const userId = randomUUID();
+  await startRoom(page, context, baseURL!, { userId, personaWithPhoto: true });
+  const room = shown(page);
+  await expect(room.getByText("나: 하윤")).toBeVisible();
+  await room.getByRole("textbox", { name: "메시지" }).fill("안녕하세요.");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+
+  const items = room.getByRole("list", { name: "대화" }).locator(":scope > li");
+  await expect(items).toHaveCount(4);
+  // 인트로 내레이션은 아바타 없음
+  await expect(items.nth(0).getByTestId("chat-avatar")).toHaveCount(0);
+  // 캐릭터(사진 없음): 이름 첫 글자
+  await expect(items.nth(1).getByTestId("chat-avatar")).toHaveAttribute("data-initial", "리");
+  // 나: 페르소나 사진(우리 저장소 주소)
+  await expect(items.nth(2).getByTestId("chat-avatar").locator("img")).toHaveAttribute(
+    "src",
+    new RegExp(`^${FAKE_SUPABASE_URL}/storage/v1/object/public/avatars/${userId}/`),
+  );
+  await expect(items.nth(3).getByTestId("chat-avatar")).toHaveAttribute("data-initial", "리");
 });
 
 test("빈 메시지는 보낼 수 없고, 2,000자를 넘으면 막는다", async ({ page, context, baseURL }) => {

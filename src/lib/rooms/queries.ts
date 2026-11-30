@@ -1,5 +1,7 @@
 import "server-only";
 
+import { isOwnStorageAvatarUrl } from "@/lib/characters/avatar";
+import { requireSupabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
 /**
@@ -23,6 +25,8 @@ export type RoomView = {
   storyTitle: string;
   /** 페르소나가 없으면 null(화면에서는 닉네임) */
   personaName: string | null;
+  /** 페르소나 사진. 없거나 우리 버킷 주소가 아니면 null */
+  personaAvatarUrl: string | null;
   characters: RoomCharacter[];
   messages: RoomMessage[];
 };
@@ -32,7 +36,7 @@ type RoomRow = {
   title: string | null;
   story_id: string;
   stories: { title: string } | null;
-  personas: { name: string } | null;
+  personas: { name: string; avatar_url: string | null } | null;
   room_participants: {
     character_id: string;
     characters: { id: string; name: string; avatar_url: string | null } | null;
@@ -40,7 +44,7 @@ type RoomRow = {
 };
 
 const ROOM_SELECT =
-  "id, title, story_id, stories(title), personas(name), room_participants(character_id, characters(id, name, avatar_url))";
+  "id, title, story_id, stories(title), personas(name, avatar_url), room_participants(character_id, characters(id, name, avatar_url))";
 
 export async function getMyRoom(userId: string, roomId: string): Promise<RoomView | null> {
   const supabase = await createClient();
@@ -64,16 +68,22 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
     .order("seq", { ascending: true });
   if (msgError) throw new Error(`메시지를 읽지 못했습니다: ${msgError.message}`);
 
+  // 아바타는 우리 Storage 버킷 주소만 그린다(avatar_url은 사용자가 PostgREST로 아무 주소나 넣을 수 있다)
+  const { url: supabaseUrl } = requireSupabaseEnv();
+  const safeAvatar = (url: string | null | undefined) =>
+    isOwnStorageAvatarUrl(url, supabaseUrl) ? url! : null;
+
   return {
     id: room.id,
     title: room.title ?? room.stories?.title ?? "채팅방",
     storyId: room.story_id,
     storyTitle: room.stories?.title ?? "",
     personaName: room.personas?.name ?? null,
+    personaAvatarUrl: safeAvatar(room.personas?.avatar_url),
     characters: room.room_participants
       .map((p) => p.characters)
       .filter((c): c is NonNullable<typeof c> => c !== null)
-      .map((c) => ({ id: c.id, name: c.name, avatarUrl: c.avatar_url })),
+      .map((c) => ({ id: c.id, name: c.name, avatarUrl: safeAvatar(c.avatar_url) })),
     messages: (msgs ?? []).map((m) => ({
       id: m.id,
       seq: Number(m.seq),

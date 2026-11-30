@@ -5,9 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useRoomStream, type ChatMessage } from "@/hooks/use-room-stream";
+import { cn } from "@/lib/utils";
+
+import { ChatAvatar } from "./chat-avatar";
+import { Narration } from "./narration";
 
 /**
- * 채팅 화면의 대화 목록 + 입력칸 (M1-5). 서술 형식(*행동* 이탤릭)은 M1-6.
+ * 채팅 화면의 대화 목록 + 입력칸 (M1-5). 메시지는 서술 형식으로 그리고 옆에 아바타를 붙인다(M1-6).
  * 서버 컴포넌트(`/rooms/[id]/page.tsx`)가 저장된 메시지를 읽어 넘기고, 이후는 이 컴포넌트가 이어 그린다.
  */
 
@@ -16,11 +20,12 @@ export const MAX_MESSAGE_CHARS = 2000;
 type Props = {
   roomId: string;
   initialMessages: ChatMessage[];
-  characters: { id: string; name: string }[];
+  characters: { id: string; name: string; avatarUrl: string | null }[];
   myName: string;
+  myAvatarUrl: string | null;
 };
 
-export function RoomChat({ roomId, initialMessages, characters, myName }: Props) {
+export function RoomChat({ roomId, initialMessages, characters, myName, myAvatarUrl }: Props) {
   const speakerId = characters[0]?.id ?? null;
   const { messages, status, error, send, stop } = useRoomStream(roomId, initialMessages, speakerId);
   const [draft, setDraft] = useState("");
@@ -46,14 +51,17 @@ export function RoomChat({ roomId, initialMessages, characters, myName }: Props)
     if (!accepted) setDraft(content); // 서버가 받지 않았으면 글을 되돌린다
   }
 
-  const nameOf = (m: ChatMessage) =>
-    m.role === "user" ? myName : (characters.find((c) => c.id === m.characterId)?.name ?? "캐릭터");
+  const speakerOf = (m: ChatMessage) => {
+    if (m.role === "user") return { name: myName, avatarUrl: myAvatarUrl };
+    const c = characters.find((x) => x.id === m.characterId);
+    return { name: c?.name ?? "캐릭터", avatarUrl: c?.avatarUrl ?? null };
+  };
 
   return (
     <>
       <ol className="flex flex-1 flex-col gap-4" aria-label="대화">
         {messages.map((m) => (
-          <MessageItem key={m.id} message={m} name={nameOf(m)} />
+          <MessageItem key={m.id} message={m} {...speakerOf(m)} />
         ))}
       </ol>
 
@@ -113,39 +121,56 @@ export function RoomChat({ roomId, initialMessages, characters, myName }: Props)
   );
 }
 
-function MessageItem({ message, name }: { message: ChatMessage; name: string }) {
+function MessageItem({
+  message,
+  name,
+  avatarUrl,
+}: {
+  message: ChatMessage;
+  name: string;
+  avatarUrl: string | null;
+}) {
   if (message.role === "narrator" || message.role === "system") {
-    return <li className="whitespace-pre-wrap text-muted-foreground italic">{message.content}</li>;
+    return (
+      <li className="text-muted-foreground italic">
+        <Narration text={message.content} />
+      </li>
+    );
   }
   const isMe = message.role === "user";
   const status = message.status;
   return (
     <li
-      className={isMe ? "flex flex-col items-end gap-1" : "flex flex-col items-start gap-1"}
+      className={cn("flex items-start gap-2", isMe && "flex-row-reverse")}
       aria-busy={status === "waiting" || status === "streaming" || undefined}
     >
-      <span className="text-xs text-muted-foreground">{name}</span>
-      {status === "error" ? (
-        <p className="max-w-[85%] rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">
-          답을 받지 못했어요.
-        </p>
-      ) : (
-        <p
-          className={
-            isMe
-              ? "max-w-[85%] rounded-lg bg-primary px-3 py-2 whitespace-pre-wrap text-primary-foreground"
-              : "max-w-[85%] rounded-lg bg-muted px-3 py-2 whitespace-pre-wrap"
-          }
-        >
-          {status === "waiting" ? (
-            <span className="text-muted-foreground">입력 중…</span>
-          ) : (
-            message.content
-          )}
-          {status === "streaming" && <span className="ml-0.5 animate-pulse">▍</span>}
-        </p>
-      )}
-      {status === "stopped" && <span className="text-xs text-muted-foreground">중단됨</span>}
+      <ChatAvatar url={avatarUrl} name={name} />
+      <div className={cn("flex min-w-0 flex-1 flex-col gap-1", isMe ? "items-end" : "items-start")}>
+        <span className="text-xs text-muted-foreground">{name}</span>
+        {status === "error" ? (
+          <p className="max-w-[85%] rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">
+            답을 받지 못했어요.
+          </p>
+        ) : (
+          <div
+            className={cn(
+              "max-w-[85%] rounded-lg px-3 py-2",
+              isMe ? "bg-primary text-primary-foreground" : "bg-muted",
+            )}
+          >
+            {status === "waiting" ? (
+              <span className="text-muted-foreground">입력 중…</span>
+            ) : (
+              <Narration
+                text={message.content}
+                tone={isMe ? "primary" : "muted"}
+                trailing={status === "streaming" && <span className="ml-0.5 animate-pulse">▍</span>}
+              />
+            )}
+          </div>
+        )}
+        {status === "stopped" && <span className="text-xs text-muted-foreground">중단됨</span>}
+      </div>
     </li>
   );
 }
