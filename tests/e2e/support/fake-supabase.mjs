@@ -8,6 +8,9 @@
 //   GET stories는 select에 story_characters가 있으면 등장 캐릭터를 끼워 준다(PostgREST 임베드 흉내)
 // - GET/POST/PATCH/DELETE /rest/v1/personas : 본인 행만. 기본 1개 트리거 흉내(첫 페르소나 기본, 새 기본이면 옛 기본 내림,
 //   기본을 지우면 가장 최근에 고친 것을 기본으로), 여러 칸 order(`is_default.desc,created_at.asc`)
+// - POST   /rest/v1/rpc/start_room : 내 작품만. 방·참여자·인트로 메시지(줄마다 하나), 페르소나 비면 기본(함수 흉내)
+// - GET    /rest/v1/rooms : 본인 방만. select의 stories(…)·personas(…)·room_participants(…characters(…)) 임베드 흉내
+// - GET    /rest/v1/messages : 본인 방의 메시지만, order=seq
 // - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품만(함수 흉내)
 // - POST   /storage/v1/object/avatars/<경로> : 업로드(첫 폴더가 본인 id여야 함 — 저장소 정책 흉내)
 // - DELETE /storage/v1/object/avatars        : {prefixes:[…]} 삭제
@@ -30,6 +33,10 @@ const stories = new Map();
 let storyCharacters = [];
 /** @type {Map<string, Record<string, unknown>>} */
 const personas = new Map();
+/** @type {Map<string, Record<string, unknown>>} */
+const rooms = new Map();
+/** @type {Record<string, unknown>[]} */
+const roomMessages = [];
 /** @type {Set<string>} */
 const avatarObjects = new Set();
 
@@ -280,6 +287,105 @@ async function handlePersonas(req, res, url, claims) {
   }
 }
 
+/** src/lib/characters/example-dialogue.ts의 parseExampleDialogue와 같은 규칙 */
+function parseIntro(raw) {
+  const lines = [];
+  for (const row of String(raw ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")) {
+    const m = /^\{\{(user|char|narrator)\}\}:[ \t]?/.exec(row);
+    if (m) lines.push({ role: m[1], text: row.slice(m[0].length) });
+    else if (lines.length > 0) lines[lines.length - 1].text += `\n${row}`;
+    else if (row.trim() !== "") lines.push({ role: "char", text: row });
+  }
+  return lines.map((l) => ({ ...l, text: l.text.trim() })).filter((l) => l.text !== "");
+}
+
+async function handleStartRoom(req, res, claims) {
+  const body = await readBody(req);
+  const story = stories.get(body?.p_story_id);
+  if (!story || story.owner_id !== claims.sub) {
+    return send(res, 400, { code: "P0002", message: "작품을 찾을 수 없습니다" });
+  }
+  let personaId = body?.p_persona_id ?? null;
+  if (personaId) {
+    if (personas.get(personaId)?.owner_id !== claims.sub) return send(res, 403, RLS_DENIED);
+  } else {
+    personaId =
+      [...personas.values()].find((p) => p.owner_id === claims.sub && p.is_default)?.id ?? null;
+  }
+  const chars = storyCharacters
+    .filter((l) => l.story_id === story.id)
+    .sort((a, b) => a.position - b.position)
+    .map((l) => l.character_id);
+  const id = randomUUID();
+  const intro = parseIntro(story.intro);
+  rooms.set(id, {
+    id,
+    owner_id: claims.sub,
+    story_id: story.id,
+    persona_id: personaId,
+    title: story.title,
+    created_at: new Date().toISOString(),
+    next_seq: intro.length + 1,
+    participants: chars,
+  });
+  intro.forEach((l, i) => {
+    roomMessages.push({
+      id: randomUUID(),
+      room_id: id,
+      seq: i + 1,
+      variant: 0,
+      is_selected: true,
+      deleted_at: null,
+      role: l.role === "char" ? "character" : l.role,
+      character_id: l.role === "char" ? (chars[0] ?? null) : null,
+      content: l.text,
+    });
+  });
+  return send(res, 200, id);
+}
+
+async function handleRooms(req, res, url, claims) {
+  if (req.method !== "GET") return;
+  const select = url.searchParams.get("select") ?? "";
+  const rows = [...rooms.values()]
+    .filter((r) => r.owner_id === claims.sub && matchesFilters(r, url.searchParams))
+    .map((r) => {
+      const { participants, ...row } = r;
+      const out = { ...row };
+      if (select.includes("stories(")) {
+        const st = stories.get(r.story_id);
+        out.stories = st ? { title: st.title } : null;
+      }
+      if (select.includes("personas(")) {
+        const p = r.persona_id ? personas.get(r.persona_id) : null;
+        out.personas = p ? { name: p.name } : null;
+      }
+      if (select.includes("room_participants(")) {
+        out.room_participants = participants.map((cid) => {
+          const c = characters.get(cid);
+          return {
+            character_id: cid,
+            characters: c ? { id: c.id, name: c.name, avatar_url: c.avatar_url ?? null } : null,
+          };
+        });
+      }
+      return out;
+    });
+  return sendRows(req, res, sortRowsMulti(rows, url.searchParams.get("order")));
+}
+
+async function handleMessages(req, res, url, claims) {
+  if (req.method !== "GET") return;
+  const rows = roomMessages
+    .filter(
+      (m) => rooms.get(m.room_id)?.owner_id === claims.sub && matchesFilters(m, url.searchParams),
+    )
+    .sort((a, b) => a.seq - b.seq);
+  return sendRows(req, res, rows);
+}
+
 async function handleStoryCharacters(req, res, url, claims) {
   const ownsStory = (id) => stories.get(id)?.owner_id === claims.sub;
   const ownsCharacter = (id) => characters.get(id)?.owner_id === claims.sub;
@@ -485,6 +591,14 @@ const server = createServer(async (req, res) => {
     if (!claims) return send(res, 401, { code: "PGRST301", message: "JWT invalid" });
     const handled = await handleCharacters(req, res, url, claims);
     if (handled !== undefined || res.writableEnded) return;
+  }
+
+  if (["/rest/v1/rooms", "/rest/v1/messages", "/rest/v1/rpc/start_room"].includes(url.pathname)) {
+    if (!claims) return send(res, 401, { code: "PGRST301", message: "JWT invalid" });
+    if (url.pathname === "/rest/v1/rooms") await handleRooms(req, res, url, claims);
+    else if (url.pathname === "/rest/v1/messages") await handleMessages(req, res, url, claims);
+    else if (req.method === "POST") await handleStartRoom(req, res, claims);
+    if (res.writableEnded) return;
   }
 
   if (url.pathname === "/rest/v1/personas") {
