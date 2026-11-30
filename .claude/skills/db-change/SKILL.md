@@ -20,12 +20,16 @@ description: DB 구조(테이블, 컬럼, 인덱스, 트리거, RLS 정책)를 �
 
 ## 3. 테스트
 - RLS·정합성 테스트를 `supabase/tests/*.test.sql`에 추가한다(기존 파일의 `NOTICE 'ok …'` 형식).
+- 클라우드 세션에는 Postgres 16이 깔려 있지만 꺼져 있고 pgvector가 없다. 먼저(한 번):
+```bash
+service postgresql start && su postgres -c "psql -c \"alter user postgres password 'postgres'\"" && apt-get install -y postgresql-16-pgvector
+```
 - 로컬 Postgres가 있으면:
 ```bash
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres scripts/db-test-local.sh
 ```
 ```bash
-TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/loom_test pnpm vitest run tests/db
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/loom_test pnpm exec vitest run tests/db
 ```
 - 없으면 PR의 `DB` CI 검사(`.github/workflows/db.yml`, DB 파일을 고친 PR에서만 돈다)로 확인한다. 실제 Supabase 주소에는 스크립트가 실행을 거부한다.
 
