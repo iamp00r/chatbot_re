@@ -78,7 +78,6 @@ export const stories = pgTable("stories", {
   description: text("description"),
   worldSetting: text("world_setting"),
   scenario: text("scenario"),
-  relationship: text("relationship"),
   intro: text("intro").notNull(),
   introSpeakerId: uuid("intro_speaker_id").references(() => characters.id, {
     onDelete: "set null",
@@ -105,6 +104,7 @@ export const storyCharacters = pgTable(
       .references(() => characters.id, { onDelete: "cascade" }),
     position: integer("position").notNull().default(0),
     talkativeness: real("talkativeness").notNull().default(0.5),
+    relationship: text("relationship"),
   },
   (t) => [primaryKey({ columns: [t.storyId, t.characterId] })],
 );

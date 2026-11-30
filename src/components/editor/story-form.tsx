@@ -9,6 +9,11 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useLeaveGuard } from "@/hooks/use-leave-guard";
 import {
+  parseExampleDialogue,
+  serializeExampleDialogue,
+  type DialogueLine,
+} from "@/lib/characters/example-dialogue";
+import {
   STORY_TEXT_FIELDS,
   STORY_TEXT_KEYS,
   TAG_MAX_CHARS,
@@ -25,6 +30,8 @@ import {
 } from "@/lib/stories/fields";
 import { findIntroOverlap } from "@/lib/stories/intro-overlap";
 import { cn } from "@/lib/utils";
+
+import { ExampleDialogueEditor } from "./example-dialogue-editor";
 
 const initialState: StoryFormState = { error: null, fieldErrors: {} };
 
@@ -43,18 +50,17 @@ const HINTS: Partial<Record<StoryTextKey, { hint?: string; placeholder?: string 
     placeholder: "예: 퇴근길에 갑자기 쏟아진 비를 피해 처음 보는 찻집에 들어왔다.",
   },
   relationship: {
-    hint: "선택. 나(사용자)와 캐릭터가 어떤 사이인지 적어 주세요. 캐릭터 설정에는 넣지 않는 작품별 관계예요.",
+    hint: "선택. 이 작품에서 나(사용자)와 이 캐릭터가 어떤 사이인지 적어 주세요. 캐릭터 설정이 아니라 작품마다 다른 관계예요.",
     placeholder: "예: 처음 만난 손님과 주인. 캐릭터는 나를 어디서 본 것 같다고 느낀다.",
   },
   intro: {
-    hint: "대화를 시작하면 첫 메시지로 보이는 장면이에요. 행동은 *별표*로 적어요.",
-    placeholder: '예: *문에 달린 종이 울린다.* "어서 오세요. 비가 많이 오죠?"',
+    hint: "대화를 시작하면 처음 보이는 장면이에요. 줄마다 내레이션·나·캐릭터를 골라 적어요. 내레이션이나 캐릭터 줄이 한 줄 이상 있어야 해요. (글자 수에는 줄마다 붙는 구분 표시도 들어가요)",
   },
 };
 
 const SECTIONS: { title: string; keys: StoryTextKey[] }[] = [
   { title: "기본", keys: ["title", "description"] },
-  { title: "설정", keys: ["worldSetting", "scenario", "relationship"] },
+  { title: "설정", keys: ["worldSetting", "scenario"] },
 ];
 
 export type CharacterChoice = {
@@ -79,9 +85,14 @@ const EMPTY: StoryFormValues = {
   intro: "",
   tags: "",
   characterId: "",
-  introSpeaker: "narrator",
   visibility: "private",
 };
+
+/** 새 작품 인트로의 시작 모양: 내레이션 → 캐릭터 */
+const STARTER_LINES: DialogueLine[] = [
+  { role: "narrator", text: "" },
+  { role: "char", text: "" },
+];
 
 export function StoryForm({ storyId, initial, characters }: Props) {
   const [state, formAction, saving] = useActionState(saveStory, initialState);
@@ -94,7 +105,13 @@ export function StoryForm({ storyId, initial, characters }: Props) {
     characterId: characters.length === 1 ? characters[0].id : "",
     ...initial,
   }));
+  const [initialLines] = useState(() => {
+    const parsed = parseExampleDialogue(initialValues.intro);
+    return parsed.length > 0 ? parsed : STARTER_LINES;
+  });
   const [values, setValues] = useState(initialValues);
+  // 인트로 편집기의 줄(빈 줄 포함). values.intro는 이것을 저장 형식으로 바꾼 값이다
+  const [lines, setLines] = useState(initialLines);
   const [submitted, setSubmitted] = useState(false);
   const [editedSinceSubmit, setEditedSinceSubmit] = useState<Set<string>>(new Set());
   const [clientErrors, setClientErrors] = useState<StoryFieldErrors>({});
@@ -107,11 +124,12 @@ export function StoryForm({ storyId, initial, characters }: Props) {
   useLayoutEffect(() => {
     return () => {
       setValues(initialValues);
+      setLines(initialLines);
       setClientErrors({});
       setEditedSinceSubmit(new Set());
       setSubmitted(false);
     };
-  }, [initialValues]);
+  }, [initialValues, initialLines]);
 
   const statuses = Object.fromEntries(
     STORY_TEXT_KEYS.map((k) => [k, storyFieldStatus(k, values[k])]),
@@ -212,6 +230,22 @@ export function StoryForm({ storyId, initial, characters }: Props) {
         )}
       </fieldset>
 
+      {selected && (
+        <section className="flex flex-col gap-6">
+          <h2 className="text-lg font-semibold">관계</h2>
+          {/* 관계는 등장 캐릭터마다 따로 적는다. 다인캐(M3)에서는 고른 캐릭터 수만큼 칸이 생긴다 */}
+          <TextField
+            idPrefix={uid}
+            name="relationship"
+            label={`나와 ${selected.name}의 관계`}
+            value={values.relationship}
+            status={statuses.relationship}
+            error={errorFor("relationship")}
+            onChange={(v) => update("relationship", v)}
+          />
+        </section>
+      )}
+
       {SECTIONS.map((section) => (
         <section key={section.title} className="flex flex-col gap-6">
           <h2 className="text-lg font-semibold">{section.title}</h2>
@@ -268,29 +302,6 @@ export function StoryForm({ storyId, initial, characters }: Props) {
 
       <section className="flex flex-col gap-6">
         <h2 className="text-lg font-semibold">인트로</h2>
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-sm font-medium">인트로를 말하는 쪽</legend>
-          <div className="flex flex-wrap gap-4 text-sm">
-            <label className="flex items-center gap-2">
-              <input
-                type="radio"
-                name={`${uid}-speaker`}
-                checked={values.introSpeaker === "narrator"}
-                onChange={() => update("introSpeaker", "narrator")}
-              />
-              내레이션(상황 서술)
-            </label>
-            <label className="flex items-center gap-2">
-              <input
-                type="radio"
-                name={`${uid}-speaker`}
-                checked={values.introSpeaker === "char"}
-                onChange={() => update("introSpeaker", "char")}
-              />
-              {selected ? `${selected.name}의 대사` : "등장 캐릭터의 대사"}
-            </label>
-          </div>
-        </fieldset>
         <TextField
           idPrefix={uid}
           name="intro"
@@ -298,6 +309,19 @@ export function StoryForm({ storyId, initial, characters }: Props) {
           status={statuses.intro}
           error={errorFor("intro")}
           onChange={(v) => update("intro", v)}
+          renderInput={({ describedBy, invalid }) => (
+            <ExampleDialogueEditor
+              idPrefix={`${uid}-intro`}
+              lines={lines}
+              characterName={selected?.name ?? ""}
+              invalid={invalid}
+              describedBy={describedBy}
+              onChange={(next) => {
+                setLines(next);
+                update("intro", serializeExampleDialogue(next));
+              }}
+            />
+          )}
           warning={
             overlap
               ? `인트로가 ${selected?.name ?? "캐릭터"}의 예시 대화 “${shorten(overlap.line)}”와 많이 겹쳐요. 같은 장면이 반복될 수 있으니 인트로나 예시 대화 중 하나를 바꾸는 걸 권해요. (저장은 할 수 있어요)`
@@ -360,18 +384,24 @@ function TextField({
   idPrefix,
   name,
   value,
+  label,
   status,
   error,
   warning,
   onChange,
+  renderInput,
 }: {
   idPrefix: string;
   name: StoryTextKey;
+  /** 칸 이름을 바꿔 보여 줄 때(예: "나와 리아의 관계") */
+  label?: string;
   value: string;
   status: ReturnType<typeof storyFieldStatus>;
   error?: string;
   warning?: string;
   onChange: (value: string) => void;
+  /** 기본 입력칸 대신 그릴 것(인트로 줄 편집기) */
+  renderInput?: (a: { describedBy: string; invalid: boolean }) => React.ReactNode;
 }) {
   const def = STORY_TEXT_FIELDS[name];
   const hint = HINTS[name];
@@ -401,8 +431,8 @@ function TextField({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-4">
-        <Label htmlFor={inputId}>
-          {def.label}
+        <Label htmlFor={renderInput ? undefined : inputId}>
+          {label ?? def.label}
           {def.required && (
             <span aria-hidden className="-ml-1.5 text-destructive">
               *
@@ -425,10 +455,12 @@ function TextField({
           {hint.hint}
         </p>
       )}
-      {def.multiline ? (
+      {renderInput ? (
+        renderInput({ describedBy, invalid: Boolean(error || status.over) })
+      ) : def.multiline ? (
         <Textarea
           {...common}
-          rows={name === "intro" || name === "worldSetting" ? 6 : 3}
+          rows={name === "worldSetting" ? 6 : 3}
           className="max-h-[50vh]"
           onChange={(e) => onChange(e.target.value)}
         />

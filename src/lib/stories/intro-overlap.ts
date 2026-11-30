@@ -34,7 +34,12 @@ export function findIntroOverlap(
   intro: string,
   exampleDialogues: string | null | undefined,
 ): IntroOverlap | null {
-  const introGrams = bigrams(intro);
+  // 인트로도 줄 단위 저장 형식이다. 줄 머리표({{narrator}} 등)는 빼고 내용만 비교한다
+  const introGrams = bigrams(
+    parseExampleDialogue(intro)
+      .map((l) => l.text)
+      .join("\n"),
+  );
   if (introGrams.size === 0) return null;
 
   let best: IntroOverlap | null = null;

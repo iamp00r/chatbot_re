@@ -58,7 +58,9 @@ test("작품 만들기 → 링크 공유로 남이 보기 → 비공개로 바�
   // 필수 칸(제목·인트로)
   await page.getByRole("button", { name: "만들기" }).click();
   await expect(shown(page).getByText("제목을 입력하세요.")).toBeVisible();
-  await expect(shown(page).getByText("인트로(첫 장면)를 입력하세요.")).toBeVisible();
+  await expect(
+    shown(page).getByText("인트로에 내레이션이나 캐릭터 줄을 한 줄 이상 넣어 주세요."),
+  ).toBeVisible();
 
   const form = shown(page);
   await form.getByRole("textbox", { name: "제목" }).fill("비 오는 날의 찻집");
@@ -67,7 +69,8 @@ test("작품 만들기 → 링크 공유로 남이 보기 → 비공개로 바�
   await expect(form.getByText("2 / 5개")).toBeVisible();
   await form.getByRole("textbox", { name: "세계관" }).fill("현대 서울의 골목");
   await form.getByRole("textbox", { name: "시작 상황" }).fill("퇴근길 비를 피해 들어왔다");
-  await form.getByRole("textbox", { name: "나와 캐릭터의 관계" }).fill("처음 만난 손님과 주인");
+  // 관계는 고른 캐릭터마다 적는다
+  await form.getByRole("textbox", { name: "나와 리아의 관계" }).fill("처음 만난 손님과 주인");
 
   // 글자 수 한도
   const title = form.getByRole("textbox", { name: "제목" });
@@ -76,18 +79,24 @@ test("작품 만들기 → 링크 공유로 남이 보기 → 비공개로 바�
   await expect(page.getByRole("button", { name: "만들기" })).toBeDisabled();
   await title.fill("비 오는 날의 찻집");
 
-  // 인트로가 예시 대화와 겹치면 경고(저장은 가능)
-  const intro = form.getByRole("textbox", { name: "인트로" });
-  await intro.fill(`*종이 울린다.* "어서 오세요. ${EXAMPLE_LINE}"`);
+  // 인트로: 줄마다 말하는 쪽을 고른다(새 작품은 [내레이션, 캐릭터]로 시작)
+  await expect(form.getByRole("combobox", { name: "1번째 줄 말하는 쪽" })).toHaveValue("narrator");
+  await expect(form.getByRole("combobox", { name: "2번째 줄 말하는 쪽" })).toHaveValue("char");
+  await form.getByRole("textbox", { name: "1번째 줄 내용" }).fill("문에 달린 종이 울린다.");
+  // 예시 대화와 겹치면 경고(저장은 가능)
+  const charLine = form.getByRole("textbox", { name: "2번째 줄 내용" });
+  await charLine.fill(`어서 오세요. ${EXAMPLE_LINE}`);
   await expect(form.getByText(/리아의 예시 대화 .*와 많이 겹쳐요/)).toBeVisible();
-  await intro.fill('*종이 울린다.* "어서 오세요. 오늘은 손님이 처음이네요."');
+  await charLine.fill("어서 오세요. 오늘은 손님이 처음이네요.");
   await expect(form.getByText(/많이 겹쳐요/)).toBeHidden();
+  // "나"의 줄도 넣을 수 있다
+  await form.getByRole("button", { name: "+ 나" }).click();
+  await form.getByRole("textbox", { name: "3번째 줄 내용" }).fill("우산을 털며 자리에 앉는다.");
 
-  await form.getByRole("radio", { name: "리아의 대사" }).check();
   await form.getByRole("radio", { name: /링크 공유/ }).check();
   await page.getByRole("button", { name: "만들기" }).click();
 
-  // 작품 보기로 이동: 링크 공유 안내 + 인트로 화자
+  // 작품 보기로 이동: 링크 공유 안내 + 줄 단위 인트로
   await expect(page).toHaveURL(/\/stories\/[0-9a-f-]{36}$/);
   const storyUrl = page.url();
   const view = shown(page);
@@ -95,7 +104,9 @@ test("작품 만들기 → 링크 공유로 남이 보기 → 비공개로 바�
   await expect(view.getByText("링크 공유 중")).toBeVisible();
   await expect(view.getByRole("button", { name: "링크 복사" })).toBeVisible();
   await expect(view.getByText("#힐링")).toBeVisible();
-  await expect(view.getByText("오늘은 손님이 처음이네요.", { exact: false })).toBeVisible();
+  await expect(view.getByText("문에 달린 종이 울린다.")).toBeVisible();
+  await expect(view.getByText("어서 오세요. 오늘은 손님이 처음이네요.")).toBeVisible();
+  await expect(view.getByText("우산을 털며 자리에 앉는다.")).toBeVisible();
 
   // 다른 사용자: 링크로 표시용 정보만 본다(수정 버튼 없음, 세계관 등은 안 보임)
   const other = await browser.newContext({ baseURL });
@@ -117,6 +128,12 @@ test("작품 만들기 → 링크 공유로 남이 보기 → 비공개로 바�
     "퇴근길 비를 피해 들어왔다",
   );
   await expect(edit.getByRole("textbox", { name: "태그" })).toHaveValue("일상, 힐링");
+  await expect(edit.getByRole("textbox", { name: "나와 리아의 관계" })).toHaveValue(
+    "처음 만난 손님과 주인",
+  );
+  await expect(edit.getByRole("textbox", { name: "3번째 줄 내용" })).toHaveValue(
+    "우산을 털며 자리에 앉는다.",
+  );
   await edit.getByRole("radio", { name: /비공개/ }).check();
   await edit.getByRole("textbox", { name: "제목" }).fill("비 오는 날의 찻집 2");
   await page.getByRole("button", { name: "저장" }).click();
@@ -134,7 +151,7 @@ test("작품 만들기 → 링크 공유로 남이 보기 → 비공개로 바�
   await shown(page).getByText("비 오는 날의 찻집 2").click();
   await page.getByRole("link", { name: "수정" }).click();
   page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: "지우기" }).click();
+  await page.getByRole("button", { name: "지우기", exact: true }).click();
   await expect(page).toHaveURL(/\/stories$/);
   await expect(shown(page).getByText("아직 만든 작품이 없어요.")).toBeVisible();
 });

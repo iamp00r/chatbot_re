@@ -7,6 +7,7 @@ import { z } from "zod";
 import { requireProfile } from "@/lib/auth/dal";
 import {
   readStoryForm,
+  toStoryCharacterRow,
   toStoryRow,
   validateStory,
   type StoryFieldErrors,
@@ -81,10 +82,8 @@ export async function saveStory(
 
     const { error: linkError } = await supabase
       .from("story_characters")
-      .upsert(
-        { story_id: storyId, character_id: input.characterId, position: 0 },
-        { onConflict: "story_id,character_id", ignoreDuplicates: true },
-      );
+      // 같은 캐릭터면 관계만 고친다(merge). 다른 캐릭터로 바꿨으면 새 행이 생긴다
+      .upsert(toStoryCharacterRow(storyId, input), { onConflict: "story_id,character_id" });
     if (linkError) return failed(linkError);
     const { error: unlinkError } = await supabase
       .from("story_characters")
@@ -103,7 +102,7 @@ export async function saveStory(
 
     const { error: linkError } = await supabase
       .from("story_characters")
-      .insert({ story_id: storyId, character_id: input.characterId, position: 0 });
+      .insert(toStoryCharacterRow(storyId, input));
     if (linkError) {
       const { error: undoError } = await supabase.from("stories").delete().eq("id", storyId);
       if (undoError) console.error("[stories] 되돌리기 실패", undoError);

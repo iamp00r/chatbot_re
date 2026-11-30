@@ -17,13 +17,13 @@ set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c1","role":"authenticated"}', true);
 
 -- ── A: 자기 캐릭터로 작품을 만든다 ──
-insert into public.stories (id, owner_id, title, world_setting, scenario, relationship, intro, intro_speaker_id)
+insert into public.stories (id, owner_id, title, world_setting, scenario, intro, intro_speaker_id)
   values ('60000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000000c1',
-          '비 오는 찻집', '현대 서울', '비가 와서 찻집에 들어왔다', '단골손님', '*문이 열린다*',
+          '비 오는 찻집', '현대 서울', '비가 와서 찻집에 들어왔다', '{{narrator}}: 문이 열린다.',
           '50000000-0000-0000-0000-0000000000a1');
-insert into public.story_characters (story_id, character_id)
-  values ('60000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-0000000000a1');
-do $$ begin raise notice 'ok  A는 자기 캐릭터로 작품을 만든다(세계관·시작 상황·관계 칸)'; end $$;
+insert into public.story_characters (story_id, character_id, relationship)
+  values ('60000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-0000000000a1', '단골손님');
+do $$ begin raise notice 'ok  A는 자기 캐릭터로 작품을 만든다(세계관·시작 상황, 캐릭터별 관계)'; end $$;
 
 -- 남의 비공개 캐릭터는 등장시킬 수 없다(story_characters, intro_speaker_id 둘 다)
 do $$
@@ -52,8 +52,14 @@ begin
   exception when check_violation then null;
   end;
   begin
-    update public.stories set intro = repeat('가', 1501) where id = '60000000-0000-0000-0000-000000000001';
-    raise exception '인트로 1,501자가 들어가면 안 됨';
+    update public.stories set intro = repeat('가', 2001) where id = '60000000-0000-0000-0000-000000000001';
+    raise exception '인트로 2,001자가 들어가면 안 됨';
+  exception when check_violation then null;
+  end;
+  begin
+    update public.story_characters set relationship = repeat('가', 1001)
+      where story_id = '60000000-0000-0000-0000-000000000001';
+    raise exception '관계 1,001자가 들어가면 안 됨';
   exception when check_violation then null;
   end;
   begin
@@ -61,7 +67,7 @@ begin
     raise exception '태그 6개가 들어가면 안 됨';
   exception when check_violation then null;
   end;
-  raise notice 'ok  제목·인트로·태그 개수 한도를 DB도 지킨다';
+  raise notice 'ok  제목·인트로·관계 글자 수, 태그 개수 한도를 DB도 지킨다';
 end $$;
 
 -- 내 비공개 작품은 shared_story로 볼 수 있다
@@ -71,7 +77,7 @@ begin
   j := public.shared_story('60000000-0000-0000-0000-000000000001');
   if j is null or (j->>'is_owner')::boolean is not true then raise exception 'A: 내 작품이 보여야 함'; end if;
   if jsonb_array_length(j->'characters') <> 1 then raise exception 'A: 등장 캐릭터 1명'; end if;
-  if j ? 'world_setting' or j ? 'scenario' or j ? 'relationship' then
+  if j ? 'world_setting' or j ? 'scenario' or j->'characters'->0 ? 'relationship' then
     raise exception 'shared_story는 프롬프트용 칸을 돌려주면 안 됨';
   end if;
   raise notice 'ok  shared_story: 내 작품은 보이고, 프롬프트용 칸은 빠진다';

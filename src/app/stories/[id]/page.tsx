@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
 import { requireProfile } from "@/lib/auth/dal";
+import { parseExampleDialogue } from "@/lib/characters/example-dialogue";
 import { VISIBILITY_LABELS } from "@/lib/stories/fields";
 import { getSharedStory } from "@/lib/stories/queries";
 
@@ -34,7 +35,9 @@ async function StoryView({ params }: { params: Promise<{ id: string }> }) {
   const story = await getSharedStory(id);
   if (!story) notFound();
 
-  const speaker = story.characters.find((c) => c.id === story.introSpeakerId) ?? null;
+  // 인트로는 줄 단위(내레이션 / 나 / 캐릭터). 캐릭터 줄의 이름은 등장 캐릭터(MVP 1명)
+  const introLines = parseExampleDialogue(story.intro);
+  const charName = story.characters[0]?.name ?? "캐릭터";
 
   return (
     <article className="flex flex-col gap-8">
@@ -121,12 +124,26 @@ async function StoryView({ params }: { params: Promise<{ id: string }> }) {
 
       <section className="flex flex-col gap-2">
         <h2 className="font-semibold">인트로</h2>
-        <div className="rounded-lg border p-4">
-          <p className="mb-2 text-xs text-muted-foreground">
-            {speaker ? speaker.name : "내레이션"}
-          </p>
-          <p className="whitespace-pre-wrap">{story.intro}</p>
-        </div>
+        <ol className="flex flex-col gap-3 rounded-lg border p-4">
+          {introLines.map((line, i) => (
+            <li key={i} className="flex flex-col gap-1">
+              {line.role !== "narrator" && (
+                <span className="text-xs text-muted-foreground">
+                  {line.role === "char" ? charName : "나"}
+                </span>
+              )}
+              <p
+                className={
+                  line.role === "narrator"
+                    ? "whitespace-pre-wrap text-muted-foreground italic"
+                    : "whitespace-pre-wrap"
+                }
+              >
+                {line.text}
+              </p>
+            </li>
+          ))}
+        </ol>
       </section>
     </article>
   );

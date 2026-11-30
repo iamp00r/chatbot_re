@@ -24,6 +24,14 @@ describe("인트로–예시 대화 겹침 경고", () => {
     expect(findIntroOverlap(intro, EXAMPLE)).not.toBeNull();
   });
 
+  it("인트로의 줄 머리표는 비교에서 뺀다(내레이션 + 캐릭터 줄)", () => {
+    const intro = [
+      "{{narrator}}: 문에 달린 종이 울린다.",
+      "{{char}}: 비 오는 날엔 따뜻한 유자차가 제일이에요. 한 잔 드릴까요?",
+    ].join("\n");
+    expect(findIntroOverlap(intro, EXAMPLE)?.line).toContain("유자차");
+  });
+
   it("다른 장면이면 경고하지 않는다", () => {
     const intro = "*늦은 밤, 문 닫을 준비를 하던 그녀가 고개를 든다.* 오늘은 영업 끝났는데요.";
     expect(findIntroOverlap(intro, EXAMPLE)).toBeNull();

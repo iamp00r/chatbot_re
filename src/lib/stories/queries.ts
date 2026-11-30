@@ -74,13 +74,11 @@ type DetailRow = {
   description: string | null;
   world_setting: string | null;
   scenario: string | null;
-  relationship: string | null;
   intro: string;
-  intro_speaker_id: string | null;
   tags: string[] | null;
   visibility: string;
   updated_at: string | null;
-  story_characters: { character_id: string; position: number }[];
+  story_characters: { character_id: string; position: number; relationship: string | null }[];
 };
 
 /** 내 작품 하나(수정 화면용). 없거나 남의 것이면 null. */
@@ -89,7 +87,7 @@ export async function getMyStory(userId: string, id: string): Promise<StoryDetai
   const { data, error } = await supabase
     .from("stories")
     .select(
-      "id, title, description, world_setting, scenario, relationship, intro, intro_speaker_id, tags, visibility, updated_at, story_characters(character_id, position)",
+      "id, title, description, world_setting, scenario, intro, tags, visibility, updated_at, story_characters(character_id, position, relationship)",
     )
     .eq("id", id)
     .eq("owner_id", userId)
@@ -97,9 +95,8 @@ export async function getMyStory(userId: string, id: string): Promise<StoryDetai
     .overrideTypes<DetailRow, { merge: false }>();
   if (error) throw new Error(`작품을 읽지 못했습니다: ${error.message}`);
   if (!data) return null;
-  const characterId =
-    [...(data.story_characters ?? [])].sort((a, b) => a.position - b.position)[0]?.character_id ??
-    "";
+  // MVP는 등장 캐릭터 1명. 순서(position)가 가장 앞인 캐릭터와 그 관계를 폼에 넣는다
+  const first = [...(data.story_characters ?? [])].sort((a, b) => a.position - b.position)[0];
   return {
     id: data.id,
     updatedAt: data.updated_at,
@@ -107,12 +104,10 @@ export async function getMyStory(userId: string, id: string): Promise<StoryDetai
     description: data.description ?? "",
     worldSetting: data.world_setting ?? "",
     scenario: data.scenario ?? "",
-    relationship: data.relationship ?? "",
+    relationship: first?.relationship ?? "",
     intro: data.intro,
     tags: (data.tags ?? []).join(", "),
-    characterId,
-    introSpeaker:
-      data.intro_speaker_id && data.intro_speaker_id === characterId ? "char" : "narrator",
+    characterId: first?.character_id ?? "",
     visibility: toVisibility(data.visibility),
   };
 }
@@ -146,7 +141,6 @@ export type SharedStory = {
   title: string;
   description: string | null;
   intro: string;
-  introSpeakerId: string | null;
   tags: string[];
   visibility: StoryVisibility;
   isOwner: boolean;
@@ -159,7 +153,6 @@ type SharedRow = {
   title: string;
   description: string | null;
   intro: string;
-  intro_speaker_id: string | null;
   tags: string[];
   visibility: string;
   is_owner: boolean;
@@ -180,7 +173,6 @@ export async function getSharedStory(id: string): Promise<SharedStory | null> {
     title: row.title,
     description: row.description,
     intro: row.intro,
-    introSpeakerId: row.intro_speaker_id,
     tags: row.tags ?? [],
     visibility: toVisibility(row.visibility),
     isOwner: row.is_owner,

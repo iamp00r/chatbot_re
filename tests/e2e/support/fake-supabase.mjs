@@ -212,8 +212,17 @@ async function handleStoryCharacters(req, res, url, claims) {
       const dup = storyCharacters.some(
         (l) => l.story_id === row.story_id && l.character_id === row.character_id,
       );
-      if (dup && !ignoreDup) return send(res, 409, { code: "23505", message: "duplicate key" });
-      if (!dup) storyCharacters.push({ position: 0, ...row });
+      const merge = req.headers.prefer?.includes("resolution=merge-duplicates");
+      if (dup && !ignoreDup && !merge) {
+        return send(res, 409, { code: "23505", message: "duplicate key" });
+      }
+      if (dup && merge) {
+        const existing = storyCharacters.find(
+          (l) => l.story_id === row.story_id && l.character_id === row.character_id,
+        );
+        Object.assign(existing, row);
+      }
+      if (!dup) storyCharacters.push({ position: 0, relationship: null, ...row });
     }
     return send(res, 201);
   }
@@ -251,7 +260,6 @@ async function handleSharedStory(req, res, claims) {
     title: s.title,
     description: s.description ?? null,
     intro: s.intro,
-    intro_speaker_id: s.intro_speaker_id ?? null,
     tags: s.tags ?? [],
     visibility: s.visibility,
     is_owner: s.owner_id === claims.sub,

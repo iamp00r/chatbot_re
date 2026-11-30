@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { parseExampleDialogue, serializeExampleDialogue } from "@/lib/characters/example-dialogue";
 import { countChars, josa, normalizeText } from "@/lib/characters/fields";
 
 /**
@@ -8,6 +9,12 @@ import { countChars, josa, normalizeText } from "@/lib/characters/fields";
  *
  * M1-1 2차 검수 결정: 캐릭터는 여러 작품에 다시 쓰는 "인물"이고, 상황·관계·세계관은 작품에 둔다.
  * 예전 world_setting 한 칸을 세계관 / 시작 상황 / 나와 캐릭터의 관계(모두 선택)로 나눴다. 인트로는 필수.
+ *
+ * M1-2 검수 결정:
+ * - 관계는 "나와 그 캐릭터" 사이라 등장 캐릭터마다 따로 적는다(DB `story_characters.relationship`).
+ *   지금은 등장 캐릭터가 1명이라 폼 값도 하나(`relationship`)지만, 다인캐(M3)에서는 캐릭터별 칸이 늘어난다.
+ * - 인트로는 "말하는 쪽" 하나를 고르는 대신 예시 대화처럼 줄마다 [내레이션 / 나 / 캐릭터]를 골라 적는다.
+ *   저장 형식도 예시 대화와 같다(`{{narrator}}: …` 줄 머리표, `src/lib/characters/example-dialogue.ts`).
  */
 
 export const STORY_TEXT_FIELDS = {
@@ -16,7 +23,8 @@ export const STORY_TEXT_FIELDS = {
   worldSetting: { label: "세계관", max: 2000, required: false, multiline: true },
   scenario: { label: "시작 상황", max: 1000, required: false, multiline: true },
   relationship: { label: "나와 캐릭터의 관계", max: 1000, required: false, multiline: true },
-  intro: { label: "인트로", max: 1500, required: true, multiline: true },
+  // 줄 머리표 포함 글자 수(예시 대화와 같은 기준). DB check와 같다
+  intro: { label: "인트로", max: 2000, required: true, multiline: true },
 } as const;
 
 export type StoryTextKey = keyof typeof STORY_TEXT_FIELDS;
@@ -32,15 +40,10 @@ export const VISIBILITY_LABELS: Record<StoryVisibility, string> = {
   unlisted: "링크 공유",
 };
 
-/** 인트로를 누가 말하는가: 내레이터(서술) 또는 등장 캐릭터. DB에서는 intro_speaker_id(null = 내레이터). */
-export const INTRO_SPEAKERS = ["narrator", "char"] as const;
-export type IntroSpeaker = (typeof INTRO_SPEAKERS)[number];
-
 /** 폼에서 오는 값(모두 문자열). tags는 쉼표로 구분한 한 줄. */
 export type StoryFormValues = Record<StoryTextKey, string> & {
   tags: string;
   characterId: string;
-  introSpeaker: string;
   visibility: string;
 };
 
@@ -50,6 +53,7 @@ export type StoryFieldErrors = Partial<Record<StoryFieldKey, string>>;
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/; // 탭·줄바꿈 외 제어 문자
 
 export function cleanStoryText(key: StoryTextKey, raw: string): string {
+  if (key === "intro") return serializeExampleDialogue(parseExampleDialogue(raw));
   const t = normalizeText(raw).trim();
   return STORY_TEXT_FIELDS[key].multiline ? t : t.replace(/\s+/g, " ");
 }
@@ -71,11 +75,20 @@ export function parseTags(raw: string): string[] {
 
 export function storyRequiredMessage(key: StoryFieldKey): string {
   if (key === "characterId") return "등장 캐릭터를 골라 주세요.";
-  if (key === "intro") return "인트로(첫 장면)를 입력하세요.";
+  if (key === "intro") return "인트로에 내레이션이나 캐릭터 줄을 한 줄 이상 넣어 주세요.";
   if (key in STORY_TEXT_FIELDS) {
     return `${josa(STORY_TEXT_FIELDS[key as StoryTextKey].label, "을", "를")} 입력하세요.`;
   }
   return "입력하세요.";
+}
+
+/** 인트로에 내레이션이나 캐릭터 줄이 있는지. "나"의 줄만 있으면 AI가 이어 갈 장면이 없다. */
+export function hasSceneLine(intro: string): boolean {
+  return parseExampleDialogue(intro).some((l) => l.role !== "user" && l.text !== "");
+}
+
+function isFilled(key: StoryTextKey, cleaned: string): boolean {
+  return key === "intro" ? hasSceneLine(cleaned) : cleaned.length > 0;
 }
 
 function textField(key: StoryTextKey) {
@@ -83,7 +96,7 @@ function textField(key: StoryTextKey) {
   return z
     .string()
     .transform((v) => cleanStoryText(key, v))
-    .refine((v) => !required || v.length > 0, storyRequiredMessage(key))
+    .refine((v) => !required || isFilled(key, v), storyRequiredMessage(key))
     .refine(
       (v) => countChars(v) <= max,
       `${josa(label, "은", "는")} ${max.toLocaleString()}자 이하로 입력하세요.`,
@@ -108,19 +121,12 @@ export const storyInputSchema = z.object({
     )
     .refine((t) => t.every((x) => !CONTROL.test(x)), "태그에 쓸 수 없는 문자가 들어 있습니다."),
   characterId: z.uuid(storyRequiredMessage("characterId")),
-  introSpeaker: z.enum(INTRO_SPEAKERS, "인트로를 말할 사람을 골라 주세요."),
   visibility: z.enum(VISIBILITIES, "공개 범위를 골라 주세요."),
 });
 
 export type StoryInput = z.infer<typeof storyInputSchema>;
 
-const FORM_KEYS: StoryFieldKey[] = [
-  ...STORY_TEXT_KEYS,
-  "tags",
-  "characterId",
-  "introSpeaker",
-  "visibility",
-];
+const FORM_KEYS: StoryFieldKey[] = [...STORY_TEXT_KEYS, "tags", "characterId", "visibility"];
 
 export function readStoryForm(formData: FormData): StoryFormValues {
   return Object.fromEntries(
@@ -147,8 +153,9 @@ export function validateStory(
 /** 화면에서 보여 줄 글자 칸 하나의 상태. */
 export function storyFieldStatus(key: StoryTextKey, raw: string) {
   const { max, required } = STORY_TEXT_FIELDS[key];
-  const count = countChars(cleanStoryText(key, raw));
-  return { count, max, over: count > max, missing: required && count === 0 };
+  const cleaned = cleanStoryText(key, raw);
+  const count = countChars(cleaned);
+  return { count, max, over: count > max, missing: required && !isFilled(key, cleaned) };
 }
 
 /** 태그 입력 상태(개수·너무 긴 태그). */
@@ -163,18 +170,31 @@ export function tagsStatus(raw: string) {
   };
 }
 
-/** 입력값 → DB 행(stories). 빈 칸은 null. 등장 캐릭터는 story_characters에 따로 쓴다. */
+const orNull = (v: string) => (v === "" ? null : v);
+
+/**
+ * 입력값 → DB 행(stories). 빈 칸은 null. 등장 캐릭터와 관계는 story_characters에 따로 쓴다(`toStoryCharacterRow`).
+ * `intro_speaker_id`는 쓰지 않는다(M1-2 검수: 인트로가 줄 단위가 되어 줄마다 말하는 쪽이 있다). 항상 null.
+ */
 export function toStoryRow(input: StoryInput) {
-  const orNull = (v: string) => (v === "" ? null : v);
   return {
     title: input.title,
     description: orNull(input.description),
     world_setting: orNull(input.worldSetting),
     scenario: orNull(input.scenario),
-    relationship: orNull(input.relationship),
     intro: input.intro,
-    intro_speaker_id: input.introSpeaker === "char" ? input.characterId : null,
+    intro_speaker_id: null,
     tags: input.tags,
     visibility: input.visibility,
+  };
+}
+
+/** 등장 캐릭터 한 명의 행(story_characters). 관계는 "나와 이 캐릭터" 사이라 여기에 둔다. */
+export function toStoryCharacterRow(storyId: string, input: StoryInput) {
+  return {
+    story_id: storyId,
+    character_id: input.characterId,
+    position: 0,
+    relationship: orNull(input.relationship),
   };
 }
