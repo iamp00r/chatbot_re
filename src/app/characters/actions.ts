@@ -123,7 +123,8 @@ export async function saveCharacter(
     if (oldPath) await removeAvatarObject(oldPath);
   }
 
-  revalidatePath(LIST_PATH);
+  // layout: 목록과 그 아래(수정 화면)까지 클라이언트 캐시를 비운다
+  revalidatePath(LIST_PATH, "layout");
   redirect(LIST_PATH);
 }
 
@@ -149,7 +150,8 @@ export async function deleteCharacter(formData: FormData): Promise<void> {
   const oldPath = avatarPathFromUrl(data?.[0]?.avatar_url, supabaseUrl, user.id);
   if (oldPath) await removeAvatarObject(oldPath);
 
-  revalidatePath(LIST_PATH);
+  // layout: 목록과 그 아래(수정 화면)까지 클라이언트 캐시를 비운다
+  revalidatePath(LIST_PATH, "layout");
   redirect(LIST_PATH);
 }
 

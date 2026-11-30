@@ -20,16 +20,19 @@ export type CharacterSummary = {
 export type CharacterDetail = Record<CharacterFieldKey, string> & {
   id: string;
   avatarUrl: string | null;
+  /** 폼 key로 쓴다: 저장으로 값이 바뀌면 폼을 새로 만든다(숨겨 둔 화면이 옛 값을 들고 있지 않게) */
+  updatedAt: string | null;
 };
 
 const DETAIL_COLUMNS =
-  "id, name, tagline, avatar_url, appearance, personality, speech_style, background, rules, example_dialogues, pronoun";
+  "id, name, tagline, avatar_url, updated_at, appearance, personality, speech_style, background, rules, example_dialogues, pronoun";
 
 type DetailRow = {
   id: string;
   name: string;
   tagline: string | null;
   avatar_url: string | null;
+  updated_at: string | null;
   appearance: string | null;
   personality: string | null;
   speech_style: string | null;
@@ -70,6 +73,7 @@ export async function getMyCharacter(userId: string, id: string): Promise<Charac
   return {
     id: data.id,
     avatarUrl: data.avatar_url,
+    updatedAt: data.updated_at,
     name: data.name,
     tagline: data.tagline ?? "",
     appearance: data.appearance ?? "",

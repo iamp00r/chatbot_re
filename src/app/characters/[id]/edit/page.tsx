@@ -36,10 +36,16 @@ async function EditCharacter({ params }: { params: Promise<{ id: string }> }) {
   const character = await getMyCharacter(user.id, id);
   if (!character) notFound();
 
-  const { id: characterId, avatarUrl, ...fields } = character;
+  const { id: characterId, avatarUrl, updatedAt, ...fields } = character;
   return (
     <div className="flex flex-col gap-12">
-      <CharacterForm characterId={characterId} initial={fields} initialAvatarUrl={avatarUrl} />
+      {/* key: 저장으로 값이 바뀌면 폼을 새로 만든다(숨겨 둔 화면의 옛 state를 버림) */}
+      <CharacterForm
+        key={updatedAt ?? characterId}
+        characterId={characterId}
+        initial={fields}
+        initialAvatarUrl={avatarUrl}
+      />
       <section className="flex flex-col gap-3 rounded-lg border border-destructive/30 p-4">
         <h2 className="font-semibold">캐릭터 지우기</h2>
         <p className="text-sm text-muted-foreground">

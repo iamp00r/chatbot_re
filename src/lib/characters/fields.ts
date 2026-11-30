@@ -11,7 +11,8 @@ import { z } from "zod";
 export const CHARACTER_FIELDS = {
   name: { label: "이름", max: 30, required: true, multiline: false },
   tagline: { label: "한 줄 소개", max: 60, required: false, multiline: false },
-  pronoun: { label: "지칭", max: 10, required: false, multiline: false },
+  // 서술(*행동*)에서 이 캐릭터를 부르는 말. 빈 값 = 이름으로 부른다. 화면은 PRONOUN_OPTIONS 중에서 고른다.
+  pronoun: { label: "서술에서 부르는 말", max: 10, required: false, multiline: false },
   appearance: { label: "외형", max: 1000, required: false, multiline: true },
   personality: { label: "성격", max: 1500, required: false, multiline: true },
   speechStyle: { label: "말투", max: 1500, required: true, multiline: true },
@@ -22,6 +23,14 @@ export const CHARACTER_FIELDS = {
 } as const;
 
 export type CharacterFieldKey = keyof typeof CHARACTER_FIELDS;
+
+/** 지칭 선택지. 값 ""은 "이름으로"(DB null). */
+export const PRONOUN_OPTIONS = [
+  { value: "", label: "이름으로" },
+  { value: "그", label: "그" },
+  { value: "그녀", label: "그녀" },
+] as const;
+const PRONOUN_VALUES: readonly string[] = PRONOUN_OPTIONS.map((o) => o.value);
 export const CHARACTER_FIELD_KEYS = Object.keys(CHARACTER_FIELDS) as CharacterFieldKey[];
 
 /** 줄바꿈을 \n으로 맞춘다. HTML 폼은 textarea 줄바꿈을 \r\n으로 보내서, 그대로 세면 화면보다 길어진다. */
@@ -63,7 +72,8 @@ function field(key: CharacterFieldKey) {
       (v) => countChars(v) <= max,
       `${josa(label, "은", "는")} ${max.toLocaleString()}자 이하로 입력하세요.`,
     )
-    .refine((v) => !CONTROL.test(v), `${label}에 쓸 수 없는 문자가 들어 있습니다.`);
+    .refine((v) => !CONTROL.test(v), `${label}에 쓸 수 없는 문자가 들어 있습니다.`)
+    .refine((v) => key !== "pronoun" || PRONOUN_VALUES.includes(v), "선택지 중에서 고르세요.");
 }
 
 export const characterInputSchema = z.object(

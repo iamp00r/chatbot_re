@@ -75,6 +75,16 @@ describe("캐릭터 입력 검증", () => {
   });
 });
 
+describe("서술에서 부르는 말(pronoun)", () => {
+  it("이름으로(빈 값)·그·그녀만 받는다", () => {
+    expect(validateCharacter(values({ pronoun: "" })).ok).toBe(true);
+    expect(validateCharacter(values({ pronoun: "그녀" })).ok).toBe(true);
+    const r = validateCharacter(values({ pronoun: "그분" }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.pronoun).toBe("선택지 중에서 고르세요.");
+  });
+});
+
 describe("josa", () => {
   it("받침에 따라 조사를 고른다", () => {
     expect(josa("이름", "을", "를")).toBe("이름을");

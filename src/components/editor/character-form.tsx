@@ -1,17 +1,19 @@
 "use client";
 
-import { useActionState, useState, useTransition } from "react";
+import { useActionState, useId, useLayoutEffect, useState, useTransition } from "react";
 
 import { saveCharacter, type CharacterFormState } from "@/app/characters/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useLeaveGuard } from "@/hooks/use-leave-guard";
 import { checkAvatarFile } from "@/lib/characters/avatar";
 import {
   CHARACTER_FIELD_KEYS,
   CHARACTER_FIELDS,
   fieldStatus,
+  PRONOUN_OPTIONS,
   requiredMessage,
   type CharacterFieldKey,
   type FieldErrors,
@@ -28,7 +30,9 @@ const HINTS: Partial<Record<CharacterFieldKey, { hint?: string; placeholder?: st
     hint: "목록에 보이는 소개예요. AI에게는 보내지 않아요.",
     placeholder: "예: 비 오는 날에만 문을 여는 찻집 주인",
   },
-  pronoun: { hint: "서술에서 이 캐릭터를 부르는 말", placeholder: "예: 그녀" },
+  pronoun: {
+    hint: "AI가 행동을 서술할 때 이 캐릭터를 부르는 말이에요. 예: *그녀가 찻잔을 내려놓는다.* (1인칭·3인칭 선택이 아니에요)",
+  },
   appearance: { placeholder: "키, 머리 모양, 옷차림, 눈에 띄는 특징" },
   personality: { placeholder: "겉으로 보이는 성격과 속마음, 좋아하는 것과 싫어하는 것" },
   speechStyle: {
@@ -42,7 +46,7 @@ const HINTS: Partial<Record<CharacterFieldKey, { hint?: string; placeholder?: st
     placeholder: "예: 자신의 과거는 먼저 말하지 않는다.",
   },
   exampleDialogues: {
-    hint: "선택. 인트로(첫 장면)와 겹치지 않는 다른 상황으로 적어 주세요. 같은 장면이 반복되는 걸 막아요.",
+    hint: "선택. 이 캐릭터가 평소에 어떻게 말하는지 보여 주는 짧은 대화예요. 첫 만남 장면은 피해 주세요. 작품을 만들 때 적는 첫 장면(인트로)과 겹치면 같은 장면이 반복될 수 있어요.",
     placeholder:
       '{{user}}: 여기 메뉴는 뭐가 있어요?\n리아: "오늘은 딸기우유뿐이에요. 비 오는 날 전용이거든요."',
   },
@@ -62,15 +66,23 @@ type Props = {
 
 export function CharacterForm({ characterId, initial, initialAvatarUrl = null }: Props) {
   const [state, formAction, saving] = useActionState(saveCharacter, initialState);
+  // Next.js는 떠난 화면을 숨겨 둔 채 DOM에 남긴다. 새 캐릭터 화면과 수정 화면이 함께 있을 수 있으므로
+  // 고정 id("name" 등)를 쓰면 label·aria 연결이 겹친다. 폼마다 고유한 접두어를 붙인다.
+  const uid = useId();
   const [, startTransition] = useTransition();
 
-  const [values, setValues] = useState<Record<CharacterFieldKey, string>>(
+  // 처음 값은 첫 렌더에서 한 번만 정한다. 저장으로 DB 값이 바뀌면 부모가 key를 바꿔 폼을 새로 만든다.
+  const [initialValues] = useState(
     () =>
       Object.fromEntries(CHARACTER_FIELD_KEYS.map((k) => [k, initial?.[k] ?? ""])) as Record<
         CharacterFieldKey,
         string
       >,
   );
+  const [initialAvatar] = useState(initialAvatarUrl);
+  const [values, setValues] = useState(initialValues);
+  // 서버 결과(state)는 지울 수 없으므로, 이번 화면에서 제출했을 때만 보여 준다
+  const [submitted, setSubmitted] = useState(false);
   // 제출 뒤에 다시 고친 칸은 서버 오류를 숨긴다
   const [editedSinceSubmit, setEditedSinceSubmit] = useState<Set<string>>(new Set());
   const [clientErrors, setClientErrors] = useState<FieldErrors>({});
@@ -80,6 +92,26 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
   const [removeAvatar, setRemoveAvatar] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
 
+  const dirty =
+    avatarFile !== null ||
+    removeAvatar ||
+    CHARACTER_FIELD_KEYS.some((k) => values[k] !== initialValues[k]);
+  useLeaveGuard(dirty);
+
+  // Next.js(Cache Components)는 떠난 화면을 지우지 않고 숨겨 둔다(Activity). 숨겨질 때 입력을 처음 값으로 되돌려,
+  // 나갔다 돌아왔을 때 저장하지 않은 수정(한도를 넘은 글 포함)이 남아 있지 않게 한다.
+  useLayoutEffect(() => {
+    return () => {
+      setValues(initialValues);
+      setAvatarFile(null);
+      setAvatarPreview(initialAvatar);
+      setRemoveAvatar(false);
+      setClientErrors({});
+      setEditedSinceSubmit(new Set());
+      setSubmitted(false);
+    };
+  }, [initialValues, initialAvatar]);
+
   const statuses = Object.fromEntries(
     CHARACTER_FIELD_KEYS.map((k) => [k, fieldStatus(k, values[k])]),
   ) as Record<CharacterFieldKey, ReturnType<typeof fieldStatus>>;
@@ -87,7 +119,7 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
 
   function errorFor(key: CharacterFieldKey | "avatar"): string | undefined {
     if (clientErrors[key]) return clientErrors[key];
-    if (editedSinceSubmit.has(key)) return undefined;
+    if (!submitted || editedSinceSubmit.has(key)) return undefined;
     return state.fieldErrors[key];
   }
 
@@ -149,6 +181,7 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
     if (avatarFile) fd.set("avatar", avatarFile);
     if (removeAvatar) fd.set("removeAvatar", "1");
     setEditedSinceSubmit(new Set());
+    setSubmitted(true);
     startTransition(() => formAction(fd));
   }
 
@@ -172,18 +205,18 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
           <div className="flex flex-col gap-2">
             <div className="flex gap-2">
               <Label
-                htmlFor="avatar"
+                htmlFor={`${uid}-avatar`}
                 className="inline-flex h-8 cursor-pointer items-center rounded-md border px-3 shadow-xs hover:bg-accent"
               >
                 {avatarBusy ? "준비 중…" : "이미지 고르기"}
               </Label>
               <input
-                id="avatar"
+                id={`${uid}-avatar`}
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 className="sr-only"
                 onChange={onPickAvatar}
-                aria-describedby="avatar-hint"
+                aria-describedby={`${uid}-avatar-hint`}
                 aria-invalid={avatarError ? true : undefined}
               />
               {avatarPreview && (
@@ -192,7 +225,7 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
                 </Button>
               )}
             </div>
-            <p id="avatar-hint" className="text-xs text-muted-foreground">
+            <p id={`${uid}-avatar-hint`} className="text-xs text-muted-foreground">
               PNG·JPG·WEBP. 가운데를 정사각형으로 잘라 512px로 줄여 올려요.
             </p>
             {avatarError && (
@@ -210,6 +243,7 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
           {section.keys.map((key) => (
             <Field
               key={key}
+              idPrefix={uid}
               name={key}
               value={values[key]}
               status={statuses[key]}
@@ -221,11 +255,15 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
       ))}
 
       <div className="sticky bottom-0 flex flex-col gap-2 border-t bg-background py-4">
-        {(state.error && editedSinceSubmit.size === 0) || hasClientErrors || anyOver ? (
+        {(submitted && state.error && editedSinceSubmit.size === 0) ||
+        hasClientErrors ||
+        anyOver ? (
           <p role="alert" className="text-sm text-destructive">
             {anyOver
               ? "글자 수 한도를 넘은 칸이 있어 저장할 수 없어요."
-              : (state.error ?? "입력 내용을 확인하세요.")}
+              : hasClientErrors
+                ? "입력 내용을 확인하세요."
+                : state.error}
           </p>
         ) : null}
         <Button type="submit" disabled={saving || avatarBusy || anyOver} className="self-start">
@@ -243,12 +281,14 @@ function without(errors: FieldErrors, key: keyof FieldErrors): FieldErrors {
 }
 
 function Field({
+  idPrefix,
   name,
   value,
   status,
   error,
   onChange,
 }: {
+  idPrefix: string;
   name: CharacterFieldKey;
   value: string;
   status: ReturnType<typeof fieldStatus>;
@@ -257,14 +297,21 @@ function Field({
 }) {
   const def = CHARACTER_FIELDS[name];
   const hint = HINTS[name];
-  const counterId = `${name}-count`;
-  const hintId = `${name}-hint`;
-  const errorId = `${name}-error`;
-  const describedBy = [hint?.hint ? hintId : null, counterId, error ? errorId : null]
+  const inputId = `${idPrefix}-${name}`;
+  const labelId = `${inputId}-label`;
+  const counterId = `${inputId}-count`;
+  const hintId = `${inputId}-hint`;
+  const errorId = `${inputId}-error`;
+  const showCounter = name !== "pronoun"; // 선택지라 글자 수가 의미 없다
+  const describedBy = [
+    hint?.hint ? hintId : null,
+    showCounter ? counterId : null,
+    error ? errorId : null,
+  ]
     .filter(Boolean)
     .join(" ");
   const common = {
-    id: name,
+    id: inputId,
     name,
     value,
     placeholder: hint?.placeholder,
@@ -276,7 +323,7 @@ function Field({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-4">
-        <Label htmlFor={name}>
+        <Label htmlFor={name === "pronoun" ? undefined : inputId} id={labelId}>
           {def.label}
           {def.required && (
             <span aria-hidden className="-ml-1.5 text-destructive">
@@ -284,23 +331,49 @@ function Field({
             </span>
           )}
         </Label>
-        <span
-          id={counterId}
-          className={cn(
-            "text-xs text-muted-foreground tabular-nums",
-            status.over && "font-medium text-destructive",
-          )}
-        >
-          {status.count.toLocaleString()} / {status.max.toLocaleString()}자
-          {status.over && ` (${(status.count - status.max).toLocaleString()}자 초과)`}
-        </span>
+        {showCounter && (
+          <span
+            id={counterId}
+            className={cn(
+              "text-xs text-muted-foreground tabular-nums",
+              status.over && "font-medium text-destructive",
+            )}
+          >
+            {status.count.toLocaleString()} / {status.max.toLocaleString()}자
+            {status.over && ` (${(status.count - status.max).toLocaleString()}자 초과)`}
+          </span>
+        )}
       </div>
       {hint?.hint && (
         <p id={hintId} className="text-xs text-muted-foreground">
           {hint.hint}
         </p>
       )}
-      {def.multiline ? (
+      {name === "pronoun" ? (
+        <div
+          role="radiogroup"
+          aria-labelledby={labelId}
+          aria-describedby={describedBy}
+          className="flex flex-wrap gap-2"
+        >
+          {PRONOUN_OPTIONS.map((o) => (
+            <label
+              key={o.value}
+              className="flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm has-checked:border-primary has-checked:bg-accent"
+            >
+              <input
+                type="radio"
+                name={name}
+                value={o.value}
+                checked={value === o.value}
+                onChange={() => onChange(o.value)}
+                className="accent-primary"
+              />
+              {o.label}
+            </label>
+          ))}
+        </div>
+      ) : def.multiline ? (
         <Textarea
           {...common}
           rows={name === "exampleDialogues" || name === "background" ? 8 : 4}
