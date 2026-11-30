@@ -266,6 +266,7 @@ async function handlePersonas(req, res, url, claims) {
       id: randomUUID(),
       created_at: now,
       updated_at: now,
+      avatar_url: null,
       ...row,
       is_default: isDefault,
     };
@@ -372,7 +373,7 @@ async function handleRooms(req, res, url, claims) {
       }
       if (select.includes("personas(")) {
         const p = r.persona_id ? personas.get(r.persona_id) : null;
-        out.personas = p ? { name: p.name } : null;
+        out.personas = p ? { name: p.name, avatar_url: p.avatar_url ?? null } : null;
       }
       if (select.includes("room_participants(")) {
         out.room_participants = participants.map((cid) => {

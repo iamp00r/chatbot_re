@@ -18,7 +18,7 @@ export const PERSONA_FIELD_KEYS = Object.keys(PERSONA_FIELDS) as PersonaFieldKey
 
 export type PersonaFormValues = Record<PersonaFieldKey, string> & { isDefault: boolean };
 
-export type PersonaFieldErrors = Partial<Record<PersonaFieldKey, string>>;
+export type PersonaFieldErrors = Partial<Record<PersonaFieldKey | "avatar", string>>;
 
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/; // 탭·줄바꿈 외 제어 문자
 

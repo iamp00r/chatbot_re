@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useLeaveGuard } from "@/hooks/use-leave-guard";
-import { checkAvatarFile } from "@/lib/characters/avatar";
 import {
   parseExampleDialogue,
   serializeExampleDialogue,
@@ -22,9 +21,9 @@ import {
   type CharacterFieldKey,
   type FieldErrors,
 } from "@/lib/characters/fields";
-import { resizeAvatar } from "@/lib/characters/resize";
 import { cn } from "@/lib/utils";
 
+import { AvatarField, useAvatarField } from "./avatar-field";
 import { ExampleDialogueEditor } from "./example-dialogue-editor";
 
 const initialState: CharacterFormState = { error: null, fieldErrors: {} };
@@ -85,7 +84,6 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
         string
       >,
   );
-  const [initialAvatar] = useState(initialAvatarUrl);
   const [initialLines] = useState(() => {
     const parsed = parseExampleDialogue(initialValues.exampleDialogues);
     return parsed.length > 0 ? parsed : STARTER_LINES;
@@ -99,15 +97,12 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
   const [editedSinceSubmit, setEditedSinceSubmit] = useState<Set<string>>(new Set());
   const [clientErrors, setClientErrors] = useState<FieldErrors>({});
 
-  const [avatarFile, setAvatarFile] = useState<File | null>(null);
-  const [avatarPreview, setAvatarPreview] = useState<string | null>(initialAvatarUrl);
-  const [removeAvatar, setRemoveAvatar] = useState(false);
-  const [avatarBusy, setAvatarBusy] = useState(false);
+  const avatar = useAvatarField(initialAvatarUrl, () =>
+    setEditedSinceSubmit((s) => new Set(s).add("avatar")),
+  );
+  const resetAvatar = avatar.reset;
 
-  const dirty =
-    avatarFile !== null ||
-    removeAvatar ||
-    CHARACTER_FIELD_KEYS.some((k) => values[k] !== initialValues[k]);
+  const dirty = avatar.dirty || CHARACTER_FIELD_KEYS.some((k) => values[k] !== initialValues[k]);
   useLeaveGuard(dirty);
 
   // Next.js(Cache Components)는 떠난 화면을 지우지 않고 숨겨 둔다(Activity). 숨겨질 때 입력을 처음 값으로 되돌려,
@@ -116,14 +111,12 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
     return () => {
       setValues(initialValues);
       setLines(initialLines);
-      setAvatarFile(null);
-      setAvatarPreview(initialAvatar);
-      setRemoveAvatar(false);
+      resetAvatar();
       setClientErrors({});
       setEditedSinceSubmit(new Set());
       setSubmitted(false);
     };
-  }, [initialValues, initialLines, initialAvatar]);
+  }, [initialValues, initialLines, resetAvatar]);
 
   const statuses = Object.fromEntries(
     CHARACTER_FIELD_KEYS.map((k) => [k, fieldStatus(k, values[k])]),
@@ -147,40 +140,6 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
     setClientErrors((c) => without(c, key));
   }
 
-  async function onPickAvatar(e: React.ChangeEvent<HTMLInputElement>) {
-    const picked = e.target.files?.[0];
-    e.target.value = ""; // 같은 파일을 다시 골라도 change가 나게
-    if (!picked) return;
-    setEditedSinceSubmit((s) => new Set(s).add("avatar"));
-    setAvatarBusy(true);
-    try {
-      let file = picked;
-      try {
-        file = await resizeAvatar(picked);
-      } catch {
-        // 줄이지 못하면 원본 그대로(아래 검사에서 크기·형식을 거른다)
-      }
-      const problem = checkAvatarFile(file);
-      if (problem) {
-        setClientErrors((c) => ({ ...c, avatar: problem }));
-        return;
-      }
-      setClientErrors((c) => without(c, "avatar"));
-      setAvatarFile(file);
-      setRemoveAvatar(false);
-      setAvatarPreview(URL.createObjectURL(file));
-    } finally {
-      setAvatarBusy(false);
-    }
-  }
-
-  function onRemoveAvatar() {
-    setAvatarFile(null);
-    setAvatarPreview(null);
-    setRemoveAvatar(true);
-    setClientErrors((c) => without(c, "avatar"));
-  }
-
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     // form action 대신 직접 보낸다: React는 action 제출 뒤 폼을 초기화하는데, 줄인 아바타 파일은 state에 있고
     // 검증 오류로 돌아왔을 때 입력이 지워지면 안 되기 때문이다.
@@ -196,63 +155,20 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
     const fd = new FormData();
     if (characterId) fd.set("id", characterId);
     for (const k of CHARACTER_FIELD_KEYS) fd.set(k, values[k]);
-    if (avatarFile) fd.set("avatar", avatarFile);
-    if (removeAvatar) fd.set("removeAvatar", "1");
+    avatar.appendTo(fd);
     setEditedSinceSubmit(new Set());
     setSubmitted(true);
     startTransition(() => formAction(fd));
   }
 
-  const avatarError = errorFor("avatar");
-  const hasClientErrors = Object.keys(clientErrors).length > 0;
+  const avatarError = avatar.error ?? errorFor("avatar");
+  const hasClientErrors = Object.keys(clientErrors).length > 0 || avatar.error !== null;
 
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-10">
       <section className="flex flex-col gap-3">
         <h2 className="text-lg font-semibold">아바타</h2>
-        <div className="flex items-center gap-4">
-          <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-full border bg-muted text-xs text-muted-foreground">
-            {avatarPreview ? (
-              // 미리보기(blob:)와 Supabase 공개 주소를 함께 쓰므로 next/image 대신 img
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={avatarPreview} alt="아바타 미리보기" className="size-full object-cover" />
-            ) : (
-              "없음"
-            )}
-          </div>
-          <div className="flex flex-col gap-2">
-            <div className="flex gap-2">
-              <Label
-                htmlFor={`${uid}-avatar`}
-                className="inline-flex h-8 cursor-pointer items-center rounded-md border px-3 shadow-xs hover:bg-accent"
-              >
-                {avatarBusy ? "준비 중…" : "이미지 고르기"}
-              </Label>
-              <input
-                id={`${uid}-avatar`}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="sr-only"
-                onChange={onPickAvatar}
-                aria-describedby={`${uid}-avatar-hint`}
-                aria-invalid={avatarError ? true : undefined}
-              />
-              {avatarPreview && (
-                <Button type="button" variant="ghost" size="sm" onClick={onRemoveAvatar}>
-                  지우기
-                </Button>
-              )}
-            </div>
-            <p id={`${uid}-avatar-hint`} className="text-xs text-muted-foreground">
-              PNG·JPG·WEBP. 가운데를 정사각형으로 잘라 512px로 줄여 올려요.
-            </p>
-            {avatarError && (
-              <p role="alert" className="text-sm text-destructive">
-                {avatarError}
-              </p>
-            )}
-          </div>
-        </div>
+        <AvatarField id={`${uid}-avatar`} field={avatar} error={avatarError} />
       </section>
 
       {SECTIONS.map((section) => (
@@ -298,7 +214,7 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
                 : state.error}
           </p>
         ) : null}
-        <Button type="submit" disabled={saving || avatarBusy || anyOver} className="self-start">
+        <Button type="submit" disabled={saving || avatar.busy || anyOver} className="self-start">
           {saving ? "저장 중…" : characterId ? "저장" : "만들기"}
         </Button>
       </div>

@@ -2,13 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
+import { PNG_1PX } from "./support/images";
 import { FAKE_SUPABASE_URL, signInAs } from "./support/session";
-
-// 1×1 PNG(브라우저가 실제로 디코딩·리사이즈할 수 있는 이미지)
-const PNG_1PX = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-  "base64",
-);
 
 /**
  * 보이는 화면만. Next.js(Cache Components)는 떠난 화면을 display:none으로 숨겨 DOM에 남기므로(Activity),

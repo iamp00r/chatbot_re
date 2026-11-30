@@ -1,19 +1,12 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
-
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { requireProfile } from "@/lib/auth/dal";
-import {
-  AVATAR_BUCKET,
-  avatarObjectPath,
-  avatarPathFromUrl,
-  checkAvatarFile,
-  isAvatarType,
-} from "@/lib/characters/avatar";
+import { avatarPathFromUrl } from "@/lib/characters/avatar";
+import { readAvatarInput, removeAvatarObject, uploadAvatar } from "@/lib/characters/avatar-storage";
 import {
   readCharacterForm,
   toCharacterRow,
@@ -50,13 +43,10 @@ export async function saveCharacter(
     return { error: "입력 내용을 확인하세요.", fieldErrors: validated.errors };
   }
 
-  const avatar = formData.get("avatar");
-  const avatarFile = avatar instanceof File && avatar.size > 0 ? avatar : null;
-  if (avatarFile) {
-    const problem = checkAvatarFile(avatarFile);
-    if (problem) return { error: "입력 내용을 확인하세요.", fieldErrors: { avatar: problem } };
+  const avatarInput = readAvatarInput(formData);
+  if (avatarInput.problem) {
+    return { error: "입력 내용을 확인하세요.", fieldErrors: { avatar: avatarInput.problem } };
   }
-  const removeAvatar = formData.get("removeAvatar") === "1";
 
   const supabase = await createClient();
   const { url: supabaseUrl } = requireSupabaseEnv();
@@ -81,20 +71,17 @@ export async function saveCharacter(
   // 새 아바타를 먼저 올린다(행 저장이 실패하면 지운다).
   let uploadedPath: string | null = null;
   let avatarUrl: string | null | undefined = undefined; // undefined = 바꾸지 않음
-  if (avatarFile && isAvatarType(avatarFile.type)) {
-    uploadedPath = avatarObjectPath(user.id, randomUUID(), avatarFile.type);
-    const { error } = await supabase.storage
-      .from(AVATAR_BUCKET)
-      .upload(uploadedPath, avatarFile, { contentType: avatarFile.type, upsert: false });
-    if (error) {
-      console.error("[characters] 아바타 업로드 실패", error);
+  if (avatarInput.file) {
+    const uploaded = await uploadAvatar(supabase, user.id, avatarInput.file, "characters");
+    if (!uploaded) {
       return {
         error: "이미지를 올리지 못했습니다.",
         fieldErrors: { avatar: "이미지를 올리지 못했습니다. 잠시 뒤 다시 시도하세요." },
       };
     }
-    avatarUrl = supabase.storage.from(AVATAR_BUCKET).getPublicUrl(uploadedPath).data.publicUrl;
-  } else if (removeAvatar) {
+    uploadedPath = uploaded.path;
+    avatarUrl = uploaded.url;
+  } else if (avatarInput.remove) {
     avatarUrl = null;
   }
 
@@ -109,7 +96,7 @@ export async function saveCharacter(
 
   if (error) {
     console.error("[characters] 저장 실패", error);
-    if (uploadedPath) await removeAvatarObject(uploadedPath);
+    if (uploadedPath) await removeAvatarObject(uploadedPath, "characters");
     // 23514: check 위반(예시 대화 2,000자 DB 제약) — 앞의 검증을 우회한 경우에만 생긴다
     if (error.code === "23514") {
       return { error: "입력 내용을 확인하세요.", fieldErrors: {} };
@@ -120,7 +107,7 @@ export async function saveCharacter(
   // 아바타를 바꾸거나 지웠으면 옛 파일을 정리한다(실패해도 저장은 끝난 것이라 무시).
   if (avatarUrl !== undefined) {
     const oldPath = avatarPathFromUrl(previousAvatarUrl, supabaseUrl, user.id);
-    if (oldPath) await removeAvatarObject(oldPath);
+    if (oldPath) await removeAvatarObject(oldPath, "characters");
   }
 
   // layout: 목록과 그 아래(수정 화면)까지 클라이언트 캐시를 비운다
@@ -148,15 +135,9 @@ export async function deleteCharacter(formData: FormData): Promise<void> {
 
   const { url: supabaseUrl } = requireSupabaseEnv();
   const oldPath = avatarPathFromUrl(data?.[0]?.avatar_url, supabaseUrl, user.id);
-  if (oldPath) await removeAvatarObject(oldPath);
+  if (oldPath) await removeAvatarObject(oldPath, "characters");
 
   // layout: 목록과 그 아래(수정 화면)까지 클라이언트 캐시를 비운다
   revalidatePath(LIST_PATH, "layout");
   redirect(LIST_PATH);
-}
-
-async function removeAvatarObject(path: string) {
-  const supabase = await createClient();
-  const { error } = await supabase.storage.from(AVATAR_BUCKET).remove([path]);
-  if (error) console.warn("[characters] 옛 아바타 삭제 실패(무시)", error);
 }

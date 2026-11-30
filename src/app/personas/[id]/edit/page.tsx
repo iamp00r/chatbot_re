@@ -44,6 +44,7 @@ async function EditPersona({ params }: { params: Promise<{ id: string }> }) {
         personaId={persona.id}
         initial={{ name: persona.name, description: persona.description ?? "" }}
         alreadyDefault={persona.isDefault}
+        initialAvatarUrl={persona.avatarUrl}
       />
       <section className="flex flex-col gap-3 rounded-lg border border-destructive/30 p-4">
         <h2 className="font-semibold">페르소나 지우기</h2>
