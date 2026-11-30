@@ -5,6 +5,7 @@ import {
   avatarObjectPath,
   avatarPathFromUrl,
   checkAvatarFile,
+  isOwnStorageAvatarUrl,
 } from "@/lib/characters/avatar";
 
 const SUPA = "https://abc.supabase.co";
@@ -44,5 +45,25 @@ describe("아바타 경로", () => {
       avatarPathFromUrl(`${SUPA}/storage/v1/object/public/avatars/${USER}/..`, SUPA, USER),
     ).toBeNull();
     expect(avatarPathFromUrl(null, SUPA, USER)).toBeNull();
+  });
+});
+
+describe("isOwnStorageAvatarUrl (남에게 보여 줄 때)", () => {
+  const SB = "https://abc.supabase.co";
+  const ok = `${SB}/storage/v1/object/public/avatars/11111111-1111-4111-8111-111111111111/2b0e6c1a-9d7e-4c1f-8f00-000000000000.webp`;
+
+  it("우리 버킷의 <사용자 id>/<파일> 주소만 허용", () => {
+    expect(isOwnStorageAvatarUrl(ok, SB)).toBe(true);
+    expect(isOwnStorageAvatarUrl(ok, `${SB}/`)).toBe(true);
+  });
+
+  it("외부 주소·다른 버킷·이상한 경로·빈 값은 거절", () => {
+    expect(isOwnStorageAvatarUrl("https://evil.example/pixel.png", SB)).toBe(false);
+    expect(isOwnStorageAvatarUrl(ok.replace("/avatars/", "/other/"), SB)).toBe(false);
+    expect(isOwnStorageAvatarUrl(`${ok}?track=1`, SB)).toBe(false);
+    expect(isOwnStorageAvatarUrl(`${SB}/storage/v1/object/public/avatars/../x/y.png`, SB)).toBe(
+      false,
+    );
+    expect(isOwnStorageAvatarUrl(null, SB)).toBe(false);
   });
 });

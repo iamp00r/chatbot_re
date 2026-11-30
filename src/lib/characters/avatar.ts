@@ -50,3 +50,19 @@ export function avatarPathFromUrl(
   if (folder !== userId || !name || rest.length > 0 || name.includes("..")) return null;
   return path;
 }
+
+/**
+ * 우리 버킷의 공개 주소인지. 남에게 보여 주는 화면(링크 공유 작품)에서 쓴다.
+ * avatar_url은 앱이 채우지만 사용자가 자기 JWT로 PostgREST에 직접 아무 주소나 넣을 수 있어,
+ * 그대로 남의 브라우저에 그리면 외부 주소(추적 픽셀 등)를 불러오게 된다.
+ */
+export function isOwnStorageAvatarUrl(
+  url: string | null | undefined,
+  supabaseUrl: string,
+): boolean {
+  if (!url) return false;
+  const prefix = `${supabaseUrl.replace(/\/+$/, "")}/storage/v1/object/public/${AVATAR_BUCKET}/`;
+  if (!url.startsWith(prefix)) return false;
+  const rest = url.slice(prefix.length);
+  return /^[0-9a-f-]{36}\/[0-9A-Za-z-]+\.(webp|png|jpg)$/.test(rest);
+}
