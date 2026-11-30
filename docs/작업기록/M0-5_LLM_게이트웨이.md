@@ -199,7 +199,7 @@ return s.result.toUIMessageStreamResponse();
    - 가짜 모델: `MockLanguageModelV4`(`ai/test`). `usage`가 `{ inputTokens: { total, noCache, cacheRead, cacheWrite }, outputTokens: { total, text, reasoning } }` 형태이고 `finishReason`도 `{ unified, raw }` 객체다.
    - `@ai-sdk/google`의 `createGoogleGenerativeAI` → `createGoogle`로 이름이 바뀜(기본 `google` 인스턴스는 그대로라 영향 없음).
 2. **스키마 불일치 시 토큰 수가 비었다.** 처음에는 `result.output`에 접근할 때 검증 오류가 난다고 보고 try 안에서 토큰을 먼저 담았는데, v7은 `generateText` **안에서** `NoObjectGeneratedError`를 던져 `result` 자체가 없었다. 테스트가 이를 잡았고, 오류 객체의 `usage`·`finishReason`을 읽게 고쳤다.
-3. **E2E 브라우저 경로.** 이 클라우드 환경의 Chromium 버전이 Playwright 기대 버전과 달라 `PLAYWRIGHT_CHROMIUM_PATH=/opt/pw-browsers/chromium`으로 실행했다(docs/00 메모와 같음, 코드 문제 아님).
+3. **E2E 브라우저 경로.** 이 클라우드 환경의 Chromium 버전이 Playwright 기대 버전과 달라 `PLAYWRIGHT_CHROMIUM_PATH=/opt/pw-browsers/chromium`으로 실행했다(`.claude/rules/e2e.md`에 기록, 코드 문제 아님).
 
 ## 테스트·검증
 
