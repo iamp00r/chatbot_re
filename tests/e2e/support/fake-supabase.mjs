@@ -10,7 +10,10 @@
 //   기본을 지우면 가장 최근에 고친 것을 기본으로), 여러 칸 order(`is_default.desc,created_at.asc`)
 // - POST   /rest/v1/rpc/start_room : 내 작품만. 방·참여자·인트로 메시지(줄마다 하나), 페르소나 비면 기본(함수 흉내)
 // - GET    /rest/v1/rooms : 본인 방만. select의 stories(…)·personas(…)·room_participants(…characters(…)) 임베드 흉내
-// - GET    /rest/v1/messages : 본인 방의 메시지만, order=seq
+// - GET    /rest/v1/messages : 본인 방의 메시지만, order=seq(.desc), limit, `is.null`·`in.(…)` 필터
+// - POST   /rest/v1/messages : 답장 저장(본인 방만, seq·variant 중복 거부)
+// - POST   /rest/v1/rpc/begin_turn : 사용자 메시지 저장 + 답장 seq 예약(함수 흉내)
+// - GET    /rest/v1/generation_logs : 항상 빈 목록(E2E에는 로그를 쓸 DB가 없다)
 // - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품만(함수 흉내)
 // - POST   /storage/v1/object/avatars/<경로> : 업로드(첫 폴더가 본인 id여야 함 — 저장소 정책 흉내)
 // - DELETE /storage/v1/object/avatars        : {prefixes:[…]} 삭제
@@ -51,6 +54,15 @@ function matchesFilters(row, params) {
     if (["select", "order", "limit", "offset", "columns"].includes(key)) continue;
     if (value.startsWith("eq.") && String(row[key]) !== value.slice(3)) return false;
     if (value.startsWith("neq.") && String(row[key]) === value.slice(4)) return false;
+    if (value === "is.null" && row[key] != null) return false;
+    if (value.startsWith("in.(")) {
+      const list = value
+        .slice(4, -1)
+        .split(",")
+        .map((v) => v.replace(/^"|"$/g, ""));
+      if (!list.includes(String(row[key]))) return false;
+    }
+    if (value.startsWith("gte.") && String(row[key]) < value.slice(4)) return false;
   }
   return true;
 }
@@ -377,13 +389,74 @@ async function handleRooms(req, res, url, claims) {
 }
 
 async function handleMessages(req, res, url, claims) {
+  const ownsRoom = (id) => rooms.get(id)?.owner_id === claims.sub;
+  if (req.method === "POST") {
+    // 답장 저장(M1-5): 내 방에만, (room_id, seq, variant) 유일
+    const body = await readBody(req);
+    const row = Array.isArray(body) ? body[0] : body;
+    if (!row || !ownsRoom(row.room_id)) return send(res, 403, RLS_DENIED);
+    const variant = row.variant ?? 0;
+    if (
+      roomMessages.some(
+        (m) => m.room_id === row.room_id && m.seq === row.seq && m.variant === variant,
+      )
+    ) {
+      return send(res, 409, { code: "23505", message: "duplicate key" });
+    }
+    roomMessages.push({
+      id: row.id ?? randomUUID(),
+      variant,
+      is_selected: true,
+      deleted_at: null,
+      character_id: null,
+      present_character_ids: [],
+      ...row,
+    });
+    return send(res, 201);
+  }
   if (req.method !== "GET") return;
-  const rows = roomMessages
-    .filter(
-      (m) => rooms.get(m.room_id)?.owner_id === claims.sub && matchesFilters(m, url.searchParams),
-    )
-    .sort((a, b) => a.seq - b.seq);
+  const desc = url.searchParams.get("order") === "seq.desc";
+  let rows = roomMessages
+    .filter((m) => ownsRoom(m.room_id) && matchesFilters(m, url.searchParams))
+    .sort((a, b) => (desc ? b.seq - a.seq : a.seq - b.seq));
+  const limit = Number(url.searchParams.get("limit"));
+  if (limit > 0) rows = rows.slice(0, limit);
   return sendRows(req, res, rows);
+}
+
+/** begin_turn 함수 흉내(M1-5): 사용자 메시지 저장 + 답장 seq 예약 */
+async function handleBeginTurn(req, res, claims) {
+  const body = await readBody(req);
+  const room = rooms.get(body?.p_room_id);
+  if (!room || room.owner_id !== claims.sub) {
+    return send(res, 400, { code: "P0002", message: "채팅방을 찾을 수 없습니다" });
+  }
+  const content = typeof body.p_content === "string" ? body.p_content.trim() : null;
+  if (body.p_content != null && !content) {
+    return send(res, 400, { code: "22023", message: "메시지가 비어 있습니다" });
+  }
+  const start = room.next_seq;
+  room.next_seq += content ? 2 : 1;
+  let userMessageId = null;
+  if (content) {
+    userMessageId = randomUUID();
+    roomMessages.push({
+      id: userMessageId,
+      room_id: room.id,
+      seq: start,
+      variant: 0,
+      is_selected: true,
+      deleted_at: null,
+      role: "user",
+      character_id: null,
+      content,
+    });
+  }
+  return send(res, 200, {
+    userMessageId,
+    userSeq: content ? start : null,
+    replySeq: room.next_seq - 1,
+  });
 }
 
 async function handleStoryCharacters(req, res, url, claims) {
@@ -593,11 +666,24 @@ const server = createServer(async (req, res) => {
     if (handled !== undefined || res.writableEnded) return;
   }
 
-  if (["/rest/v1/rooms", "/rest/v1/messages", "/rest/v1/rpc/start_room"].includes(url.pathname)) {
+  if (
+    [
+      "/rest/v1/rooms",
+      "/rest/v1/messages",
+      "/rest/v1/rpc/start_room",
+      "/rest/v1/rpc/begin_turn",
+      "/rest/v1/generation_logs",
+    ].includes(url.pathname)
+  ) {
     if (!claims) return send(res, 401, { code: "PGRST301", message: "JWT invalid" });
     if (url.pathname === "/rest/v1/rooms") await handleRooms(req, res, url, claims);
     else if (url.pathname === "/rest/v1/messages") await handleMessages(req, res, url, claims);
-    else if (req.method === "POST") await handleStartRoom(req, res, claims);
+    else if (url.pathname === "/rest/v1/rpc/begin_turn" && req.method === "POST") {
+      await handleBeginTurn(req, res, claims);
+    } else if (url.pathname === "/rest/v1/generation_logs" && req.method === "GET") {
+      // 로그는 서버 Drizzle(DATABASE_URL)로 쓰는데 E2E에는 DB가 없어 남지 않는다 → 사용량 0
+      send(res, 200, []);
+    } else if (req.method === "POST") await handleStartRoom(req, res, claims);
     if (res.writableEnded) return;
   }
 

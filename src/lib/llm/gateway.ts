@@ -15,6 +15,7 @@ import {
 import type { z } from "zod";
 
 import { getModelId, type LogPurpose, type ModelId, type ModelPurpose } from "./config";
+import { FAKE_MODEL_ID, isFakeLlmEnabled } from "./fake-flag";
 import { dbLogWriter, safeWriteLog, type GenerationLogEntry, type LogWriter } from "./log";
 
 /**
@@ -69,9 +70,14 @@ export type CallMetrics = {
 
 type ResolvedModel = { model: LanguageModel; modelId: string };
 
-function resolveModel(ctx: CallContext): ResolvedModel {
+async function resolveModel(ctx: CallContext): Promise<ResolvedModel> {
   if (ctx.model) {
     return { model: ctx.model, modelId: ctx.modelId ?? modelLabel(ctx.model) };
+  }
+  // E2E 전용 가짜 모델(실제 공급사를 부르지 않는다). 운영에서는 이 환경 변수를 넣지 않는다.
+  if (ctx.purpose === "chat" && isFakeLlmEnabled()) {
+    const { fakeChatModel } = await import("./fake");
+    return { model: fakeChatModel(), modelId: FAKE_MODEL_ID };
   }
   const modelId: ModelId = getModelId(ctx.purpose);
   return { model: registry.languageModel(modelId), modelId };
@@ -137,7 +143,7 @@ const EMPTY_TOKENS = { inputTokens: null, outputTokens: null, cachedTokens: null
 /** 모델 고르기에 실패해도(환경 변수 없음 등) 실패를 기록하고 오류를 그대로 던진다. */
 async function resolveOrLog(ctx: CallContext, prompt: unknown): Promise<ResolvedModel> {
   try {
-    return resolveModel(ctx);
+    return await resolveModel(ctx);
   } catch (error) {
     await safeWriteLog(ctx.logWriter ?? dbLogWriter, {
       ...baseEntry(ctx, ctx.modelId ?? `(미설정:${ctx.purpose})`, prompt),
@@ -277,16 +283,38 @@ export type StreamResult = {
   modelId: string;
 };
 
+/** 스트림이 끝났을 때(완료·오류·중단)의 결과. `text`는 그때까지 받은 글자 전부 */
+export type StreamOutcome = {
+  text: string;
+  finishReason: string | null;
+  error: string | null;
+};
+
+export type StreamOptions = {
+  /**
+   * 스트림이 끝나면 로그를 남기기 **전에** 한 번 불린다(완료·오류·중단 모두).
+   * 채팅 답장 저장처럼 결과를 DB에 넣고, 그 메시지 id를 돌려주면 로그의 `message_id`로 남는다
+   * (`generation_logs.message_id`는 messages를 가리키는 FK라 메시지가 먼저 있어야 한다).
+   * 던진 오류는 서버 로그에만 남기고 기록은 계속한다.
+   */
+  onSettled?: (outcome: StreamOutcome) => Promise<string | null | void>;
+};
+
 /**
  * 채팅 응답처럼 토큰을 흘려보낸다. 끝(onEnd)·오류(onError)·중단(onAbort) 중 먼저 온 하나만 기록한다.
  * 스트림을 끝까지 읽어야(또는 consumeStream) 기록된다.
  */
-export async function stream(ctx: CallContext, input: PromptInput): Promise<StreamResult> {
+export async function stream(
+  ctx: CallContext,
+  input: PromptInput,
+  options: StreamOptions = {},
+): Promise<StreamResult> {
   const prompt = promptForLog(input);
   const { model, modelId } = await resolveOrLog(ctx, prompt);
   const writer = ctx.logWriter ?? dbLogWriter;
   const started = performance.now();
   let ttftMs: number | null = null;
+  let text = "";
   let done = false;
   let resolveLogged!: (m: CallMetrics) => void;
   const logged = new Promise<CallMetrics>((resolve) => (resolveLogged = resolve));
@@ -299,8 +327,19 @@ export async function stream(ctx: CallContext, input: PromptInput): Promise<Stre
     if (done) return;
     done = true;
     const totalMs = Math.round(performance.now() - started);
+    let messageId = ctx.messageId ?? null;
+    if (options.onSettled) {
+      try {
+        const settledId = await options.onSettled({ text, finishReason, error });
+        if (settledId !== undefined) messageId = settledId;
+      } catch (settleError) {
+        console.error("[llm] 스트림 결과 처리(onSettled) 실패", settleError);
+        messageId = null; // 메시지가 저장되지 않았을 수 있으므로 FK 오류를 피한다
+      }
+    }
     const logId = await safeWriteLog(writer, {
       ...baseEntry(ctx, modelId, prompt),
+      messageId,
       ...tokens,
       ttftMs,
       totalMs,
@@ -319,8 +358,9 @@ export async function stream(ctx: CallContext, input: PromptInput): Promise<Stre
     abortSignal: input.abortSignal,
     onChunk: ({ chunk }) => {
       // TTFT = 요청 시작 → 첫 글자(text-delta)
-      if (ttftMs === null && chunk.type === "text-delta") {
-        ttftMs = Math.round(performance.now() - started);
+      if (chunk.type === "text-delta") {
+        if (ttftMs === null) ttftMs = Math.round(performance.now() - started);
+        text += chunk.text;
       }
     },
     onEnd: async (event) => {

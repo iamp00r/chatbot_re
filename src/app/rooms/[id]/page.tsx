@@ -5,12 +5,14 @@ import { Suspense } from "react";
 import { z } from "zod";
 
 import { requireProfile } from "@/lib/auth/dal";
-import { getMyRoom, type RoomView } from "@/lib/rooms/queries";
+import { RoomChat } from "@/components/chat/room-chat";
+import { getMyRoom } from "@/lib/rooms/queries";
 
 export const metadata: Metadata = { title: "채팅 · Loom" };
 
 /**
- * 채팅 화면(M1-4: 인트로 메시지 보기까지). 메시지 입력·스트리밍은 M1-5, 서술 형식(*행동*)은 M1-6.
+ * 채팅 화면. 저장된 메시지(인트로 포함)를 읽어 `RoomChat`에 넘기고, 입력·스트리밍은 그쪽이 맡는다(M1-5).
+ * 서술 형식(*행동*)은 M1-6.
  */
 export default function RoomPage({ params }: PageProps<"/rooms/[id]">) {
   return (
@@ -46,48 +48,12 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
         </p>
       </header>
 
-      <ol className="flex flex-1 flex-col gap-4" aria-label="대화">
-        {room.messages.map((m) => (
-          <MessageItem key={m.id} message={m} room={room} myName={myName} />
-        ))}
-      </ol>
-
-      <div className="sticky bottom-0 border-t bg-background py-4">
-        <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
-          메시지 보내기는 다음 단계에서 열려요.
-        </p>
-      </div>
+      <RoomChat
+        roomId={room.id}
+        initialMessages={room.messages}
+        characters={room.characters.map((c) => ({ id: c.id, name: c.name }))}
+        myName={myName}
+      />
     </>
-  );
-}
-
-function MessageItem({
-  message,
-  room,
-  myName,
-}: {
-  message: RoomView["messages"][number];
-  room: RoomView;
-  myName: string;
-}) {
-  if (message.role === "narrator" || message.role === "system") {
-    return <li className="whitespace-pre-wrap text-muted-foreground italic">{message.content}</li>;
-  }
-  const isMe = message.role === "user";
-  const character = room.characters.find((c) => c.id === message.characterId);
-  const name = isMe ? myName : (character?.name ?? "캐릭터");
-  return (
-    <li className={isMe ? "flex flex-col items-end gap-1" : "flex flex-col items-start gap-1"}>
-      <span className="text-xs text-muted-foreground">{name}</span>
-      <p
-        className={
-          isMe
-            ? "max-w-[85%] rounded-lg bg-primary px-3 py-2 whitespace-pre-wrap text-primary-foreground"
-            : "max-w-[85%] rounded-lg bg-muted px-3 py-2 whitespace-pre-wrap"
-        }
-      >
-        {message.content}
-      </p>
-    </li>
   );
 }
