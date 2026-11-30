@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 
 import { signOut } from "@/app/auth/actions";
@@ -27,6 +28,9 @@ async function Greeting() {
       <p>
         <span className="font-medium">{profile.nickname}</span>님, 반가워요.
       </p>
+      <Button asChild variant="secondary" size="sm">
+        <Link href="/characters">내 캐릭터</Link>
+      </Button>
       <form action={signOut}>
         <Button type="submit" variant="outline" size="sm">
           로그아웃
