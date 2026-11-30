@@ -24,12 +24,15 @@ export default function Home() {
 async function Greeting() {
   const { profile } = await requireProfile();
   return (
-    <div className="flex items-center gap-4">
+    <div className="flex flex-wrap items-center gap-4">
       <p>
         <span className="font-medium">{profile.nickname}</span>님, 반가워요.
       </p>
       <Button asChild variant="secondary" size="sm">
         <Link href="/characters">내 캐릭터</Link>
+      </Button>
+      <Button asChild variant="secondary" size="sm">
+        <Link href="/stories">내 작품</Link>
       </Button>
       <form action={signOut}>
         <Button type="submit" variant="outline" size="sm">
