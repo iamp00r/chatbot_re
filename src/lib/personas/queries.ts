@@ -12,6 +12,7 @@ export type Persona = {
   name: string;
   description: string | null;
   isDefault: boolean;
+  avatarUrl: string | null;
   /** 폼 key로 쓴다: 저장으로 값이 바뀌면 폼을 새로 만든다 */
   updatedAt: string;
 };
@@ -21,10 +22,11 @@ type Row = {
   name: string;
   description: string | null;
   is_default: boolean;
+  avatar_url: string | null;
   updated_at: string;
 };
 
-const COLUMNS = "id, name, description, is_default, updated_at";
+const COLUMNS = "id, name, description, is_default, avatar_url, updated_at";
 
 function toPersona(r: Row): Persona {
   return {
@@ -32,6 +34,7 @@ function toPersona(r: Row): Persona {
     name: r.name,
     description: r.description,
     isDefault: r.is_default,
+    avatarUrl: r.avatar_url,
     updatedAt: r.updated_at,
   };
 }

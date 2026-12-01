@@ -18,6 +18,8 @@ import {
 } from "@/lib/personas/fields";
 import { cn } from "@/lib/utils";
 
+import { AvatarField, useAvatarField } from "./avatar-field";
+
 const initialState: PersonaFormState = { error: null, fieldErrors: {} };
 
 const HINTS: Record<PersonaFieldKey, { hint?: string; placeholder?: string }> = {
@@ -34,6 +36,8 @@ const HINTS: Record<PersonaFieldKey, { hint?: string; placeholder?: string }> = 
 type Props = {
   personaId?: string;
   initial?: { name: string; description: string };
+  /** 사진(M1-6). 채팅 화면에서 내 메시지 옆에 보인다 */
+  initialAvatarUrl?: string | null;
   /** 이미 기본이면 체크칸 대신 안내만 보인다(기본을 끄는 것은 다른 페르소나를 기본으로 골라서) */
   alreadyDefault?: boolean;
   /** 첫 페르소나는 자동으로 기본이 된다 */
@@ -45,6 +49,7 @@ export function PersonaForm({
   initial,
   alreadyDefault = false,
   isFirst = false,
+  initialAvatarUrl = null,
 }: Props) {
   const [state, formAction, saving] = useActionState(savePersona, initialState);
   // 숨겨 둔 다른 화면의 폼과 id가 겹치지 않게 접두어를 붙인다(character-form과 같은 이유)
@@ -60,8 +65,13 @@ export function PersonaForm({
   const [submitted, setSubmitted] = useState(false);
   const [editedSinceSubmit, setEditedSinceSubmit] = useState<Set<string>>(new Set());
   const [clientErrors, setClientErrors] = useState<PersonaFieldErrors>({});
+  const avatar = useAvatarField(initialAvatarUrl, () =>
+    setEditedSinceSubmit((s) => new Set(s).add("avatar")),
+  );
+  const resetAvatar = avatar.reset;
 
-  const dirty = makeDefault || PERSONA_FIELD_KEYS.some((k) => values[k] !== initialValues[k]);
+  const dirty =
+    makeDefault || avatar.dirty || PERSONA_FIELD_KEYS.some((k) => values[k] !== initialValues[k]);
   useLeaveGuard(dirty);
 
   // 화면이 숨겨질 때(Activity) 저장하지 않은 입력을 처음 값으로 되돌린다
@@ -69,18 +79,19 @@ export function PersonaForm({
     return () => {
       setValues(initialValues);
       setMakeDefault(false);
+      resetAvatar();
       setClientErrors({});
       setEditedSinceSubmit(new Set());
       setSubmitted(false);
     };
-  }, [initialValues]);
+  }, [initialValues, resetAvatar]);
 
   const statuses = Object.fromEntries(
     PERSONA_FIELD_KEYS.map((k) => [k, personaFieldStatus(k, values[k])]),
   ) as Record<PersonaFieldKey, ReturnType<typeof personaFieldStatus>>;
   const anyOver = PERSONA_FIELD_KEYS.some((k) => statuses[k].over);
 
-  function errorFor(key: PersonaFieldKey): string | undefined {
+  function errorFor(key: PersonaFieldKey | "avatar"): string | undefined {
     if (clientErrors[key]) return clientErrors[key];
     if (!submitted || editedSinceSubmit.has(key)) return undefined;
     return state.fieldErrors[key];
@@ -110,15 +121,27 @@ export function PersonaForm({
     if (personaId) fd.set("id", personaId);
     for (const k of PERSONA_FIELD_KEYS) fd.set(k, values[k]);
     if (makeDefault) fd.set("isDefault", "1");
+    avatar.appendTo(fd);
     setEditedSinceSubmit(new Set());
     setSubmitted(true);
     startTransition(() => formAction(fd));
   }
 
-  const hasClientErrors = Object.keys(clientErrors).length > 0;
+  const hasClientErrors = Object.keys(clientErrors).length > 0 || avatar.error !== null;
 
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-8">
+      <div className="flex flex-col gap-2">
+        <span className="text-sm font-medium">사진</span>
+        <p className="text-xs text-muted-foreground">
+          선택. 채팅에서 내 메시지 옆에 보여요. AI에게는 보내지 않아요.
+        </p>
+        <AvatarField
+          id={`${uid}-avatar`}
+          field={avatar}
+          error={avatar.error ?? errorFor("avatar")}
+        />
+      </div>
       {PERSONA_FIELD_KEYS.map((key) => {
         const def = PERSONA_FIELDS[key];
         const hint = HINTS[key];
@@ -219,7 +242,7 @@ export function PersonaForm({
                 : state.error}
           </p>
         ) : null}
-        <Button type="submit" disabled={saving || anyOver} className="self-start">
+        <Button type="submit" disabled={saving || avatar.busy || anyOver} className="self-start">
           {saving ? "저장 중…" : personaId ? "저장" : "만들기"}
         </Button>
       </div>

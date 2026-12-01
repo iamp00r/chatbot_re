@@ -5,12 +5,15 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { requireProfile } from "@/lib/auth/dal";
+import { avatarPathFromUrl } from "@/lib/characters/avatar";
+import { readAvatarInput, removeAvatarObject, uploadAvatar } from "@/lib/characters/avatar-storage";
 import {
   readPersonaForm,
   toPersonaRow,
   validatePersona,
   type PersonaFieldErrors,
 } from "@/lib/personas/fields";
+import { requireSupabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
 export type PersonaFormState = { error: string | null; fieldErrors: PersonaFieldErrors };
@@ -23,6 +26,7 @@ const LIST_PATH = "/personas";
  * 서버 액션은 누구나 직접 부를 수 있는 공개 엔드포인트라 로그인·입력을 여기서 다시 확인하고,
  * 쓰기는 사용자 JWT 클라이언트로 해서 RLS(owner_id = auth.uid())가 최종 방어선이 된다.
  * 기본 페르소나의 "하나만" 규칙은 DB 트리거가 지킨다(`personas_before_write`).
+ * 사진(M1-6)은 캐릭터 아바타와 같은 방식: 새 사진을 먼저 올리고, 행 저장이 실패하면 지우고, 성공하면 옛 사진을 지운다.
  */
 export async function savePersona(
   _prev: PersonaFormState,
@@ -41,8 +45,51 @@ export async function savePersona(
     return { error: "입력 내용을 확인하세요.", fieldErrors: validated.errors };
   }
 
+  const avatarInput = readAvatarInput(formData);
+  if (avatarInput.problem) {
+    return { error: "입력 내용을 확인하세요.", fieldErrors: { avatar: avatarInput.problem } };
+  }
+
   const supabase = await createClient();
-  const row = toPersonaRow(validated.data);
+  const { url: supabaseUrl } = requireSupabaseEnv();
+
+  // 수정이면 옛 사진 주소를 먼저 읽는다(남의 것이면 RLS 때문에 보이지 않는다)
+  let previousAvatarUrl: string | null = null;
+  if (id) {
+    const { data, error } = await supabase
+      .from("personas")
+      .select("avatar_url")
+      .eq("id", id)
+      .eq("owner_id", user.id)
+      .maybeSingle();
+    if (error) {
+      console.error("[personas] 읽기 실패", error);
+      return { error: "저장하지 못했습니다. 잠시 뒤 다시 시도하세요.", fieldErrors: {} };
+    }
+    if (!data) return { error: "페르소나를 찾을 수 없습니다.", fieldErrors: {} };
+    previousAvatarUrl = data.avatar_url;
+  }
+
+  let uploadedPath: string | null = null;
+  let avatarUrl: string | null | undefined = undefined; // undefined = 바꾸지 않음
+  if (avatarInput.file) {
+    const uploaded = await uploadAvatar(supabase, user.id, avatarInput.file, "personas");
+    if (!uploaded) {
+      return {
+        error: "이미지를 올리지 못했습니다.",
+        fieldErrors: { avatar: "이미지를 올리지 못했습니다. 잠시 뒤 다시 시도하세요." },
+      };
+    }
+    uploadedPath = uploaded.path;
+    avatarUrl = uploaded.url;
+  } else if (avatarInput.remove) {
+    avatarUrl = null;
+  }
+
+  const row = {
+    ...toPersonaRow(validated.data),
+    ...(avatarUrl !== undefined ? { avatar_url: avatarUrl } : {}),
+  };
   const { data, error } = id
     ? await supabase.from("personas").update(row).eq("id", id).eq("owner_id", user.id).select("id")
     : await supabase
@@ -52,12 +99,20 @@ export async function savePersona(
 
   if (error) {
     console.error("[personas] 저장 실패", error);
+    if (uploadedPath) await removeAvatarObject(uploadedPath, "personas");
     // 23514: check 위반(글자 수 DB 제약) — 앞의 검증을 우회한 경우에만 생긴다
     if (error.code === "23514") return { error: "입력 내용을 확인하세요.", fieldErrors: {} };
     return { error: "저장하지 못했습니다. 잠시 뒤 다시 시도하세요.", fieldErrors: {} };
   }
   if (id && (data ?? []).length === 0) {
+    if (uploadedPath) await removeAvatarObject(uploadedPath, "personas");
     return { error: "페르소나를 찾을 수 없습니다.", fieldErrors: {} };
+  }
+
+  // 사진을 바꾸거나 지웠으면 옛 파일을 정리한다(실패해도 저장은 끝난 것이라 무시)
+  if (avatarUrl !== undefined) {
+    const oldPath = avatarPathFromUrl(previousAvatarUrl, supabaseUrl, user.id);
+    if (oldPath) await removeAvatarObject(oldPath, "personas");
   }
 
   revalidatePath(LIST_PATH, "layout");
@@ -93,15 +148,20 @@ export async function deletePersona(formData: FormData): Promise<void> {
   if (!parsed.success) redirect(LIST_PATH);
 
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("personas")
     .delete()
     .eq("id", parsed.data)
-    .eq("owner_id", user.id);
+    .eq("owner_id", user.id)
+    .select("avatar_url");
   if (error) {
     console.error("[personas] 삭제 실패", error);
     throw new Error("페르소나를 지우지 못했습니다.");
   }
+
+  const { url: supabaseUrl } = requireSupabaseEnv();
+  const oldPath = avatarPathFromUrl(data?.[0]?.avatar_url, supabaseUrl, user.id);
+  if (oldPath) await removeAvatarObject(oldPath, "personas");
 
   revalidatePath(LIST_PATH, "layout");
   redirect(LIST_PATH);

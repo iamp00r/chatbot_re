@@ -157,6 +157,23 @@ begin
   raise notice 'ok  기본이 아닌 것을 지워도 기본은 그대로';
 end $$;
 
+-- ── 사진 칸(M1-6): 넣을 수 있고, 너무 긴 주소는 막는다 ──
+update public.personas set avatar_url = 'https://example.supabase.co/storage/v1/object/public/avatars/x.webp'
+  where id = '80000000-0000-0000-0000-0000000000a1';
+do $$
+begin
+  if (select avatar_url from public.personas where id = '80000000-0000-0000-0000-0000000000a1') is null then
+    raise exception '페르소나 사진 주소가 저장되어야 함';
+  end if;
+  begin
+    update public.personas set avatar_url = repeat('a', 501)
+      where id = '80000000-0000-0000-0000-0000000000a1';
+    raise exception '501자 사진 주소가 들어가면 안 됨';
+  exception when check_violation then
+    raise notice 'ok  페르소나 사진 주소 저장, 500자 넘으면 거부';
+  end;
+end $$;
+
 -- 페르소나가 하나도 없으면 채팅방 persona_id는 비어 있다
 delete from public.personas;
 insert into public.rooms (id, owner_id, story_id) values

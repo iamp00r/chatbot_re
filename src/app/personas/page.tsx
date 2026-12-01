@@ -3,10 +3,13 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { setDefaultPersona } from "@/app/personas/actions";
+import { ChatAvatar } from "@/components/chat/chat-avatar";
 import { Button } from "@/components/ui/button";
 import { requireProfile } from "@/lib/auth/dal";
+import { isOwnStorageAvatarUrl } from "@/lib/characters/avatar";
 import { josa } from "@/lib/characters/fields";
 import { listMyPersonas } from "@/lib/personas/queries";
+import { requireSupabaseEnv } from "@/lib/supabase/env";
 
 export const metadata: Metadata = { title: "내 페르소나 · Loom" };
 
@@ -37,6 +40,7 @@ export default function PersonasPage() {
 async function PersonaList() {
   const { user, profile } = await requireProfile();
   const personas = await listMyPersonas(user.id);
+  const { url: supabaseUrl } = requireSupabaseEnv();
 
   if (personas.length === 0) {
     return (
@@ -52,6 +56,11 @@ async function PersonaList() {
     <ul className="flex flex-col divide-y rounded-lg border">
       {personas.map((p) => (
         <li key={p.id} className="flex items-center gap-4 p-4">
+          <ChatAvatar
+            url={isOwnStorageAvatarUrl(p.avatarUrl, supabaseUrl) ? p.avatarUrl : null}
+            name={p.name}
+            className="size-10"
+          />
           <Link
             href={`/personas/${p.id}/edit`}
             className="flex min-w-0 flex-1 flex-col hover:underline"

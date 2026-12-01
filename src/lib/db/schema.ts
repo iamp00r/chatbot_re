@@ -173,6 +173,7 @@ export const personas = pgTable("personas", {
   name: text("name").notNull(),
   description: text("description"),
   isDefault: boolean("is_default").notNull().default(false), // 사용자당 하나(부분 유니크 인덱스, M1-3)
+  avatarUrl: text("avatar_url"), // M1-6, Storage `avatars` 버킷 공개 주소
   createdAt: createdAt().notNull(),
   updatedAt: updatedAt().notNull(),
 });

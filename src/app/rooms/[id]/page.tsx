@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: "채팅 · Loom" };
 
 /**
  * 채팅 화면. 저장된 메시지(인트로 포함)를 읽어 `RoomChat`에 넘기고, 입력·스트리밍은 그쪽이 맡는다(M1-5).
- * 서술 형식(*행동*)은 M1-6.
+ * 메시지의 서술 형식·아바타는 M1-6.
  */
 export default function RoomPage({ params }: PageProps<"/rooms/[id]">) {
   return (
@@ -51,8 +51,9 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
       <RoomChat
         roomId={room.id}
         initialMessages={room.messages}
-        characters={room.characters.map((c) => ({ id: c.id, name: c.name }))}
+        characters={room.characters}
         myName={myName}
+        myAvatarUrl={room.personaAvatarUrl}
       />
     </>
   );

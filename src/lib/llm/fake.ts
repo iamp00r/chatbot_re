@@ -7,6 +7,7 @@ import { MockLanguageModelV4 } from "ai/test";
  * E2E용 가짜 채팅 모델. `E2E_FAKE_LLM=1`일 때만 게이트웨이가 쓴다(`fake-flag.ts`).
  * 실제 공급사를 부르지 않고, 마지막 사용자 말을 받아 정해진 답을 조금씩 흘려보낸다.
  * - 사용자 말에 "길게"가 있으면 아주 천천히 길게 답한다(중단 버튼 테스트용)
+ * - "서식"이 있으면 허용·비허용 마크다운이 섞인 답을 한다(서술 형식 표시 테스트용, M1-6)
  * 운영·미리보기 배포에서는 이 환경 변수를 넣지 않는다.
  */
 type PromptPart = { type: string; text?: string };
@@ -31,6 +32,16 @@ function chunk(text: string, size: number): string[] {
   return out;
 }
 
+const FORMAT_REPLY = [
+  '*찻잔을 내려놓는다.* "오늘의 **추천**은요."',
+  "---",
+  "- 유자차",
+  "- 생강차",
+  "1. 따뜻하게",
+  "> 비가 그치면 문을 닫아요.",
+  "# 제목 아님 [링크](https://example.com) <b>굵게 아님</b> ![그림](https://example.com/x.png)",
+].join("\n");
+
 export function fakeChatModel(): LanguageModel {
   return new MockLanguageModelV4({
     provider: "fake",
@@ -40,7 +51,9 @@ export function fakeChatModel(): LanguageModel {
       const slow = said.includes("길게");
       const reply = slow
         ? `*천천히 찻잔을 내려놓는다.* ${"이야기가 길어질 것 같네요. ".repeat(40)}`
-        : `*고개를 끄덕인다.* "${said}"라고 하셨죠? 천천히 말씀해 주세요.`;
+        : said.includes("서식")
+          ? FORMAT_REPLY
+          : `*고개를 끄덕인다.* "${said}"라고 하셨죠? 천천히 말씀해 주세요.`;
       const deltas = chunk(reply, slow ? 4 : 3);
       return {
         stream: simulateReadableStream({
