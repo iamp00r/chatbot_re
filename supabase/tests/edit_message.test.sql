@@ -1,4 +1,5 @@
--- 메시지 수정 테스트 (M1-8): edit_message — 활성 메시지만, 빈 글·글자 수, edited_at, 권한
+-- 메시지 수정·삭제 테스트 (M1-8): edit_message — 활성 메시지만, 빈 글·글자 수, edited_at, 권한
+--                                   delete_message — 그 seq의 후보까지 소프트 삭제, 권한
 -- 한 트랜잭션에서 실행하고 rollback 한다. Supabase SQL Editor에서도 실행할 수 있다.
 
 begin;
@@ -119,6 +120,39 @@ begin
   raise notice 'ok  활성 메시지만 고칠 수 있다';
 end $$;
 
+-- ── 삭제: 그 seq의 후보까지 함께 지우고(소프트 삭제), 활성 경로에서 빠진다 ──
+do $$
+declare
+  v_room uuid := (select id from t_room);
+  v_ai uuid := (select id from public.messages where room_id = v_room and seq = 4 and is_selected);
+  v_seq bigint;
+begin
+  v_seq := public.delete_message(v_room, v_ai);
+  if v_seq <> 4 then
+    raise exception '지운 seq(4)를 돌려줘야 함';
+  end if;
+  if (select count(*) from public.messages where room_id = v_room and seq = 4 and deleted_at is null) <> 0 then
+    raise exception 'seq 4의 후보가 모두 지워져야 함';
+  end if;
+  if (select count(*) from public.messages where room_id = v_room and seq = 4) <> 2 then
+    raise exception '소프트 삭제: 행은 남아 있어야 함';
+  end if;
+  if (select count(*) from public.messages where room_id = v_room and deleted_at is null) <> 4 then
+    raise exception '다른 메시지(1·2·3·5)는 그대로여야 함';
+  end if;
+  begin
+    perform public.delete_message(v_room, v_ai);
+    raise exception '지운 메시지를 다시 지울 수 있으면 안 됨';
+  exception when no_data_found then null;
+  end;
+  begin
+    perform public.edit_message(v_room, v_ai, '지운 뒤 고치기');
+    raise exception '지운 메시지를 고칠 수 있으면 안 됨';
+  exception when no_data_found then null;
+  end;
+  raise notice 'ok  삭제: 그 seq의 후보까지 소프트 삭제, 지운 것은 다시 지우거나 고칠 수 없다';
+end $$;
+
 -- ── 남의 방 ──
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c2","role":"authenticated"}', true);
 do $$
@@ -130,7 +164,12 @@ begin
     raise exception 'B가 A의 방 메시지를 고칠 수 있으면 안 됨';
   exception when no_data_found then null;
   end;
-  raise notice 'ok  남의 방 메시지는 고칠 수 없다';
+  begin
+    perform public.delete_message(v_room, (select id from public.messages where room_id = v_room and seq = 3));
+    raise exception 'B가 A의 방 메시지를 지울 수 있으면 안 됨';
+  exception when no_data_found then null;
+  end;
+  raise notice 'ok  남의 방 메시지는 고치거나 지울 수 없다';
 end $$;
 
 reset role;
@@ -148,6 +187,11 @@ begin
   begin
     perform public.edit_message((select id from t_room), gen_random_uuid(), 'x');
     raise exception 'anon이 edit_message를 부를 수 있으면 안 됨';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.delete_message((select id from t_room), gen_random_uuid());
+    raise exception 'anon이 delete_message를 부를 수 있으면 안 됨';
   exception when insufficient_privilege then null;
   end;
   raise notice 'ok  로그인하지 않으면 부를 수 없다';
