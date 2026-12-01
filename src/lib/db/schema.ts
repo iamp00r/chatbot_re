@@ -9,12 +9,14 @@ import {
   bigint,
   bigserial,
   boolean,
+  foreignKey,
   integer,
   jsonb,
   pgSchema,
   pgTable,
   primaryKey,
   real,
+  smallint,
   text,
   timestamp,
   uuid,
@@ -409,3 +411,63 @@ export const roomSummaries = pgTable("room_summaries", {
   text: text("text").notNull(),
   createdAt: createdAt(),
 });
+
+// ───────────── 모델 블라인드 비교 (M1-13) ─────────────
+
+export const modelComparisons = pgTable("model_comparisons", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id")
+    .notNull()
+    .references(() => profiles.id, { onDelete: "cascade" }),
+  scenarioId: text("scenario_id").notNull(),
+  /** models[0]이 A, models[1]이 B … */
+  models: text("models").array().notNull(),
+  revealedAt: timestamp("revealed_at", { withTimezone: true }),
+  createdAt: createdAt().notNull(),
+});
+
+export const comparisonTurns = pgTable(
+  "comparison_turns",
+  {
+    comparisonId: uuid("comparison_id")
+      .notNull()
+      .references(() => modelComparisons.id, { onDelete: "cascade" }),
+    turn: integer("turn").notNull(),
+    userContent: text("user_content").notNull(),
+    createdAt: createdAt().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.comparisonId, t.turn] })],
+);
+
+export const comparisonReplies = pgTable(
+  "comparison_replies",
+  {
+    comparisonId: uuid("comparison_id").notNull(),
+    turn: integer("turn").notNull(),
+    label: text("label").notNull(),
+    model: text("model").notNull(),
+    content: text("content").notNull().default(""),
+    error: text("error"),
+    generationLogId: uuid("generation_log_id").references(() => generationLogs.id, {
+      onDelete: "set null",
+    }),
+    ttftMs: integer("ttft_ms"),
+    totalMs: integer("total_ms"),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    cachedTokens: integer("cached_tokens"),
+    scoreCharacter: smallint("score_character"),
+    scoreLength: smallint("score_length"),
+    scoreImmersion: smallint("score_immersion"),
+    scoreSpeed: smallint("score_speed"),
+    note: text("note"),
+    createdAt: createdAt().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.comparisonId, t.turn, t.label] }),
+    foreignKey({
+      columns: [t.comparisonId, t.turn],
+      foreignColumns: [comparisonTurns.comparisonId, comparisonTurns.turn],
+    }).onDelete("cascade"),
+  ],
+);
