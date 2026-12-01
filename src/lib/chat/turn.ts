@@ -290,3 +290,81 @@ export async function selectVariant(
   });
   if (error) throw ruleError(error);
 }
+
+export type EditedMessage = { id: string; content: string; editedAt: string | null };
+
+/** 메시지 수정 실패 이유 (DB 함수 edit_message의 오류 코드 → 화면 문구, M1-8) */
+export class EditRuleError extends Error {
+  constructor(
+    readonly code: "not_found" | "invalid" | "too_long",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export type DeletedMessage = {
+  seq: number;
+  /** 같은 seq에 남은 후보 중 대신 선택된 것. 없으면 null(그 seq가 대화에서 빠짐) */
+  selected: { id: string; variant: number; content: string } | null;
+};
+
+/**
+ * DB 함수 delete_message: 화면에 보이는 답(후보) 하나만 소프트 삭제한다(M1-8 검수).
+ * 같은 seq에 후보가 남아 있으면 지운 것 바로 앞(없으면 뒤) 번호가 대신 선택된다.
+ */
+export async function deleteMessage(
+  supabase: SupabaseClient,
+  roomId: string,
+  messageId: string,
+): Promise<DeletedMessage> {
+  const { data, error } = await supabase.rpc("delete_message", {
+    p_room_id: roomId,
+    p_message_id: messageId,
+  });
+  if (error) {
+    if (error.code === "P0002") {
+      throw new EditRuleError("not_found", "메시지를 찾을 수 없어요. 새로고침해 보세요.");
+    }
+    if (error.code === "22023") throw new EditRuleError("invalid", "이 메시지는 지울 수 없어요.");
+    throw new Error(error.message);
+  }
+  const v = data as {
+    seq: number | string;
+    selected: { id: string; variant: number | string; content: string } | null;
+  };
+  return {
+    seq: Number(v.seq),
+    selected: v.selected
+      ? { id: v.selected.id, variant: Number(v.selected.variant), content: v.selected.content }
+      : null,
+  };
+}
+
+/** DB 함수 edit_message: 활성 메시지의 내용을 바꾸고 edited_at을 남긴다(같은 내용이면 그대로) */
+export async function editMessage(
+  supabase: SupabaseClient,
+  roomId: string,
+  messageId: string,
+  content: string,
+): Promise<EditedMessage> {
+  const { data, error } = await supabase.rpc("edit_message", {
+    p_room_id: roomId,
+    p_message_id: messageId,
+    p_content: content,
+  });
+  if (error) {
+    switch (error.code) {
+      case "P0002":
+        throw new EditRuleError("not_found", "메시지를 찾을 수 없어요. 새로고침해 보세요.");
+      case "22023":
+        throw new EditRuleError("invalid", "내용을 입력하세요.");
+      case "22001":
+        throw new EditRuleError("too_long", "글자 수 한도를 넘었어요.");
+      default:
+        throw new Error(error.message);
+    }
+  }
+  const v = data as { id: string; content: string; editedAt: string | null };
+  return { id: v.id, content: v.content, editedAt: v.editedAt };
+}

@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { requireProfile } from "@/lib/auth/dal";
+import { deleteMessage, EditRuleError, editMessage, type EditedMessage } from "@/lib/chat/turn";
+import { readVariants, type RoomVariant } from "@/lib/rooms/queries";
 import { createClient } from "@/lib/supabase/server";
 
 export type StartRoomState = { error: string | null };
@@ -74,4 +76,99 @@ export async function getSavedReply(roomId: string, messageId: string): Promise<
     content: msg.data.content as string,
     aborted: reason === null ? null : reason === "aborted",
   };
+}
+
+export type EditMessageResult = { ok: true; message: EditedMessage } | { ok: false; error: string };
+
+/**
+ * 메시지 수정 (M1-8, F-CH-3). 명세 §9의 `PATCH /rooms/:id/messages/:msgId`를 서버 액션으로 만들었다.
+ * 규칙(활성 메시지만, 빈 글·글자 수, edited_at)은 DB 함수 edit_message가 지키고, 사용자 JWT로 부르므로 RLS가 적용된다.
+ */
+export async function editRoomMessage(
+  roomId: string,
+  messageId: string,
+  content: string,
+): Promise<EditMessageResult> {
+  await requireProfile();
+  if (!idSchema.safeParse(roomId).success || !idSchema.safeParse(messageId).success) {
+    return { ok: false, error: "메시지를 찾을 수 없어요." };
+  }
+  if (typeof content !== "string") return { ok: false, error: "내용을 입력하세요." };
+
+  const supabase = await createClient();
+  try {
+    return { ok: true, message: await editMessage(supabase, roomId, messageId, content) };
+  } catch (error) {
+    if (error instanceof EditRuleError) return { ok: false, error: error.message };
+    console.error("[rooms] 메시지 수정 실패", error);
+    return { ok: false, error: "고치지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+}
+
+export type DeleteMessageResult =
+  | {
+      ok: true;
+      /** 같은 seq에 남은 후보 중 대신 선택된 것. null이면 그 seq가 대화에서 빠졌다 */
+      selected: { id: string; variant: number; content: string } | null;
+      /** 지운 뒤 마지막이 모델이 만든 캐릭터 답이면 그 후보 전체(스와이프용), 아니면 null */
+      lastVariants: { seq: number; variants: RoomVariant[] } | null;
+    }
+  | { ok: false; error: string };
+
+/**
+ * 메시지 삭제 (M1-8 검수에서 추가). 지금 보이는 답(후보) 하나만 소프트 삭제한다(DB 함수 delete_message).
+ * 다시 생성 10개를 다 쓴 뒤에도 몇 개를 지우고 다시 생성할 수 있게 하려는 것(사용자 검수).
+ * 같은 seq에 후보가 남으면 그중 하나가 대신 선택되고, 마지막 답의 후보 목록도 새로 돌려준다.
+ */
+export async function deleteRoomMessage(
+  roomId: string,
+  messageId: string,
+): Promise<DeleteMessageResult> {
+  const { user } = await requireProfile();
+  if (!idSchema.safeParse(roomId).success || !idSchema.safeParse(messageId).success) {
+    return { ok: false, error: "메시지를 찾을 수 없어요." };
+  }
+
+  const supabase = await createClient();
+  let deleted: Awaited<ReturnType<typeof deleteMessage>>;
+  try {
+    deleted = await deleteMessage(supabase, roomId, messageId);
+  } catch (error) {
+    if (error instanceof EditRuleError) return { ok: false, error: error.message };
+    console.error("[rooms] 메시지 삭제 실패", error);
+    return { ok: false, error: "지우지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+
+  try {
+    const [{ data: room }, { data: last }] = await Promise.all([
+      supabase
+        .from("rooms")
+        .select("intro_last_seq")
+        .eq("id", roomId)
+        .eq("owner_id", user.id)
+        .maybeSingle(),
+      supabase
+        .from("messages")
+        .select("seq, role")
+        .eq("room_id", roomId)
+        .eq("is_selected", true)
+        .is("deleted_at", null)
+        .order("seq", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
+    const seq = last ? Number(last.seq) : null;
+    if (seq === null || last?.role !== "character" || seq <= Number(room?.intro_last_seq ?? 0)) {
+      return { ok: true, selected: deleted.selected, lastVariants: null };
+    }
+    return {
+      ok: true,
+      selected: deleted.selected,
+      lastVariants: { seq, variants: await readVariants(supabase, roomId, seq) },
+    };
+  } catch (error) {
+    // 지우기는 끝났다. 후보를 못 읽으면 화면은 지금 보이는 답 하나로 둔다(새로고침하면 맞춰진다)
+    console.warn("[rooms] 삭제 뒤 후보 읽기 실패", error);
+    return { ok: true, selected: deleted.selected, lastVariants: null };
+  }
 }

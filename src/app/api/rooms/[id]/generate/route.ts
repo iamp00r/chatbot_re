@@ -108,10 +108,13 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
   //  - regenerate: 마지막 캐릭터 답의 seq와 다음 variant(인트로·10개 한도는 DB 함수가 거른다)
   let target: { seq: number; variant: number; characterId: string | null };
   let history = turn.history;
+  // 방금 저장한 내 메시지(reply만). data-meta로 알려 줘 화면이 바로 고칠 수 있게 한다(M1-8)
+  let userMessage: { id: string | null; seq: number | null } = { id: null, seq: null };
   try {
     if (body.mode === "reply") {
       const seqs = await beginTurn(supabase, room.id, body.userMessage.content);
       target = { seq: seqs.replySeq, variant: 0, characterId: turn.speaker.id };
+      userMessage = { id: seqs.userMessageId, seq: seqs.userSeq };
       history = [
         ...turn.history,
         {
@@ -202,7 +205,14 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
     execute({ writer }) {
       writer.write({
         type: "data-meta",
-        data: { speakerId, seq: target.seq, variant: target.variant, messageId: replyId },
+        data: {
+          speakerId,
+          seq: target.seq,
+          variant: target.variant,
+          messageId: replyId,
+          userMessageId: userMessage.id,
+          userSeq: userMessage.seq,
+        },
         transient: true,
       });
       writer.merge(

@@ -87,19 +87,7 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
   const introLastSeq = Number(room.intro_last_seq ?? 0);
   const last = messages.at(-1);
   if (last && last.role === "character" && last.seq > introLastSeq) {
-    const { data: vars, error: varError } = await supabase
-      .from("messages")
-      .select("id, variant, content")
-      .eq("room_id", roomId)
-      .eq("seq", last.seq)
-      .is("deleted_at", null)
-      .order("variant", { ascending: true });
-    if (varError) throw new Error(`답 후보를 읽지 못했습니다: ${varError.message}`);
-    last.variants = (vars ?? []).map((v) => ({
-      id: v.id,
-      variant: Number(v.variant),
-      content: v.content,
-    }));
+    last.variants = await readVariants(supabase, roomId, last.seq);
   }
 
   // 아바타는 우리 Storage 버킷 주소만 그린다(avatar_url은 사용자가 PostgREST로 아무 주소나 넣을 수 있다)
@@ -121,6 +109,31 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
       .map((c) => ({ id: c.id, name: c.name, avatarUrl: safeAvatar(c.avatar_url) })),
     messages,
   };
+}
+
+export type RoomVariant = NonNullable<RoomMessage["variants"]>[number];
+
+type ServerClient = Awaited<ReturnType<typeof createClient>>;
+
+/** 한 seq의 후보 전체(variant 순, 지우지 않은 것) — 스와이프용(M1-7) */
+export async function readVariants(
+  supabase: ServerClient,
+  roomId: string,
+  seq: number,
+): Promise<RoomVariant[]> {
+  const { data, error } = await supabase
+    .from("messages")
+    .select("id, variant, content")
+    .eq("room_id", roomId)
+    .eq("seq", seq)
+    .is("deleted_at", null)
+    .order("variant", { ascending: true });
+  if (error) throw new Error(`답 후보를 읽지 못했습니다: ${error.message}`);
+  return (data ?? []).map((v) => ({
+    id: v.id,
+    variant: Number(v.variant),
+    content: v.content,
+  }));
 }
 
 export type RoomSummary = {

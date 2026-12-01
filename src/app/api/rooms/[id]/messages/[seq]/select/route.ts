@@ -10,7 +10,8 @@ import { createClient } from "@/lib/supabase/server";
  * 성공하면 204. 오류는 `{ error: { code, message } }`.
  */
 
-const bodySchema = z.object({ variant: z.number().int().min(0).max(99) });
+// 번호는 지운 후보 다음으로 계속 늘어난다(M1-8: 지우고 다시 생성). 개수 한도(10개)는 DB가 지킨다
+const bodySchema = z.object({ variant: z.number().int().min(0).max(2_147_483_647) });
 
 function fail(status: number, code: string, message: string) {
   return Response.json(
