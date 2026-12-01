@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest";
+
+import { parseExampleDialogue } from "@/lib/characters/example-dialogue";
+import {
+  buildComparePrompt,
+  buildLabelHistory,
+  CompareConfigError,
+  DEFAULT_COMPARE_MODELS,
+  labelOf,
+  parseCompareModels,
+  shuffle,
+  summarize,
+  type CompareReplyRow,
+} from "@/lib/compare/compare";
+import { DEMO_SCENARIO, getScenario } from "@/lib/compare/scenarios";
+
+describe("parseCompareModels", () => {
+  it("비우면 기본 후보 4종", () => {
+    expect(parseCompareModels(undefined)).toEqual(DEFAULT_COMPARE_MODELS);
+    expect(parseCompareModels(" , ")).toEqual(DEFAULT_COMPARE_MODELS);
+    expect(DEFAULT_COMPARE_MODELS).toHaveLength(4);
+  });
+
+  it("쉼표로 나누고 공백을 정리한다", () => {
+    expect(parseCompareModels(" google:a , anthropic:claude-sonnet-5-5 ")).toEqual([
+      "google:a",
+      "anthropic:claude-sonnet-5-5",
+    ]);
+  });
+
+  it("공급사·개수·중복을 검사한다", () => {
+    expect(() => parseCompareModels("openai:gpt,google:a")).toThrow(/openai/);
+    expect(() => parseCompareModels("google:a")).toThrow(CompareConfigError);
+    expect(() => parseCompareModels("google:a,google:a")).toThrow(/두 번/);
+    expect(() => parseCompareModels(Array.from({ length: 7 }, (_, i) => `google:m${i}`).join(","))).toThrow(
+      /2~6/,
+    );
+  });
+});
+
+describe("shuffle · labelOf", () => {
+  it("원소는 그대로, 순서만 섞는다(원본은 그대로)", () => {
+    const src = ["a", "b", "c", "d"];
+    const seq = [0.1, 0.9, 0.5];
+    let i = 0;
+    const out = shuffle(src, () => seq[i++ % seq.length]);
+    expect([...out].sort()).toEqual(src);
+    expect(src).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("0번이 A, 6개를 넘으면 오류", () => {
+    expect(labelOf(0)).toBe("A");
+    expect(labelOf(3)).toBe("D");
+    expect(() => labelOf(6)).toThrow(CompareConfigError);
+  });
+});
+
+describe("시나리오", () => {
+  it("20턴 대본, 예시 대화 형식이 맞고 id로 찾는다", () => {
+    expect(DEMO_SCENARIO.lines).toHaveLength(20);
+    expect(DEMO_SCENARIO.lines.every((l) => l.length > 0 && l.length <= 2000)).toBe(true);
+    const parsed = parseExampleDialogue(DEMO_SCENARIO.character.exampleDialogues);
+    expect(parsed.map((l) => l.role)).toEqual(["user", "narrator", "char", "user", "char"]);
+    expect(getScenario(DEMO_SCENARIO.id)).toBe(DEMO_SCENARIO);
+    expect(getScenario("없음")).toBeNull();
+  });
+});
+
+describe("buildLabelHistory", () => {
+  const turns = [
+    { turn: 2, userContent: "두 번째" },
+    { turn: 1, userContent: "첫 번째" },
+  ];
+  const replies = [
+    { turn: 1, label: "A", content: "A의 답 1" },
+    { turn: 1, label: "B", content: "B의 답 1" },
+    { turn: 2, label: "A", content: "  " },
+  ];
+
+  it("인트로 → 사용자 대사 → 그 후보의 답만, 턴 순서대로. 빈 답은 뺀다", () => {
+    const h = buildLabelHistory(DEMO_SCENARIO, turns, replies, "A");
+    expect(h.map((m) => [m.role, m.content])).toEqual([
+      ["narrator", DEMO_SCENARIO.intro[0].content],
+      ["character", DEMO_SCENARIO.intro[1].content],
+      ["user", "첫 번째"],
+      ["character", "A의 답 1"],
+      ["user", "두 번째"],
+    ]);
+    expect(h.map((m) => m.seq)).toEqual([1, 2, 3, 4, 5]);
+    expect(h[3].characterId).toBe(DEMO_SCENARIO.character.id);
+  });
+
+  it("다른 후보의 답은 섞이지 않는다", () => {
+    const h = buildLabelHistory(DEMO_SCENARIO, turns, replies, "B");
+    expect(h.some((m) => m.content.startsWith("A의"))).toBe(false);
+    expect(h.some((m) => m.content === "B의 답 1")).toBe(true);
+  });
+
+  it("채팅과 같은 프롬프트로 조립한다(이름 치환, 마지막은 사용자 턴)", () => {
+    const h = buildLabelHistory(DEMO_SCENARIO, [{ turn: 1, userContent: "안녕하세요" }], [], "A");
+    const p = buildComparePrompt(DEMO_SCENARIO, h);
+    expect(p.instructions).toContain("서윤하");
+    expect(p.instructions).toContain("한결");
+    expect(p.instructions).not.toContain("{{user}}");
+    const last = p.messages.at(-1)!;
+    expect(last.role).toBe("user");
+    expect(String(last.content)).toContain("안녕하세요");
+  });
+});
+
+describe("summarize", () => {
+  const row = (over: Partial<CompareReplyRow>): CompareReplyRow => ({
+    turn: 1,
+    label: "A",
+    model: "google:x",
+    content: "답",
+    error: null,
+    ttftMs: 1000,
+    totalMs: 2000,
+    inputTokens: 1000,
+    outputTokens: 100,
+    cachedTokens: 0,
+    score_character: null,
+    score_length: null,
+    score_immersion: null,
+    score_speed: null,
+    ...over,
+  });
+  const prices = { "google:x": { input: 1, output: 10 } };
+
+  it("이름표 순서로 점수 평균·시간·토큰·비용을 낸다", () => {
+    const rows = [
+      row({ turn: 1, score_character: 5, score_length: 4, score_immersion: 3, score_speed: 4 }),
+      row({ turn: 2, score_character: 4, ttftMs: 3000, totalMs: 4000 }),
+      row({ turn: 3, error: "boom", ttftMs: null, totalMs: 100, inputTokens: null, outputTokens: null }),
+      row({ label: "B", model: "deepseek:y", score_character: 2 }),
+    ];
+    const [a, b] = summarize(["google:x", "deepseek:y"], rows, prices);
+    expect(a).toMatchObject({
+      label: "A",
+      model: "google:x",
+      replies: 3,
+      errors: 1,
+      scores: { score_character: 4.5, score_length: 4, score_immersion: 3, score_speed: 4 },
+      overall: 3.88, // (4.5 + 4 + 3 + 4) / 4 = 3.875
+      avgTtftMs: 2000, // 오류 답은 시간 평균에서 뺀다
+      avgTotalMs: 3000,
+      inputTokens: 2000,
+      outputTokens: 200,
+      costUsd: 0.004, // 2000×1 + 200×10 = 4000 / 1e6
+    });
+    expect(b).toMatchObject({ label: "B", replies: 1, scores: { score_character: 2, score_length: null } });
+    expect(b.costUsd).toBeNull(); // 단가표에 없음
+  });
+
+  it("점수가 없으면 null", () => {
+    const [a] = summarize(["google:x", "google:z"], [], prices);
+    expect(a.overall).toBeNull();
+    expect(a.avgTtftMs).toBeNull();
+    expect(a.costUsd).toBe(0);
+  });
+});
