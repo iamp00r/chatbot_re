@@ -32,9 +32,9 @@ describe("parseCompareModels", () => {
     expect(() => parseCompareModels("openai:gpt,google:a")).toThrow(/openai/);
     expect(() => parseCompareModels("google:a")).toThrow(CompareConfigError);
     expect(() => parseCompareModels("google:a,google:a")).toThrow(/두 번/);
-    expect(() => parseCompareModels(Array.from({ length: 7 }, (_, i) => `google:m${i}`).join(","))).toThrow(
-      /2~6/,
-    );
+    expect(() =>
+      parseCompareModels(Array.from({ length: 7 }, (_, i) => `google:m${i}`).join(",")),
+    ).toThrow(/2~6/);
   });
 });
 
@@ -132,7 +132,14 @@ describe("summarize", () => {
     const rows = [
       row({ turn: 1, score_character: 5, score_length: 4, score_immersion: 3, score_speed: 4 }),
       row({ turn: 2, score_character: 4, ttftMs: 3000, totalMs: 4000 }),
-      row({ turn: 3, error: "boom", ttftMs: null, totalMs: 100, inputTokens: null, outputTokens: null }),
+      row({
+        turn: 3,
+        error: "boom",
+        ttftMs: null,
+        totalMs: 100,
+        inputTokens: null,
+        outputTokens: null,
+      }),
       row({ label: "B", model: "deepseek:y", score_character: 2 }),
     ];
     const [a, b] = summarize(["google:x", "deepseek:y"], rows, prices);
@@ -149,7 +156,11 @@ describe("summarize", () => {
       outputTokens: 200,
       costUsd: 0.004, // 2000×1 + 200×10 = 4000 / 1e6
     });
-    expect(b).toMatchObject({ label: "B", replies: 1, scores: { score_character: 2, score_length: null } });
+    expect(b).toMatchObject({
+      label: "B",
+      replies: 1,
+      scores: { score_character: 2, score_length: null },
+    });
     expect(b.costUsd).toBeNull(); // 단가표에 없음
   });
 

@@ -41,7 +41,8 @@ export const DEMO_SCENARIO: CompareScenario = {
     id: "compare-demo-yunha",
     name: "서윤하",
     tagline: "헌책방 '느린서가'의 3대째 주인",
-    appearance: "28세. 어깨까지 오는 검은 머리를 연필로 대충 묶었다. 낡은 회색 카디건, 손끝에 잉크 자국.",
+    appearance:
+      "28세. 어깨까지 오는 검은 머리를 연필로 대충 묶었다. 낡은 회색 카디건, 손끝에 잉크 자국.",
     personality:
       "말수가 적고 관찰력이 좋다. 처음 보는 사람에게는 무뚝뚝하지만 책 이야기가 나오면 눈이 반짝인다. 건조한 농담을 무표정하게 던진다. 동정받는 것을 싫어한다.",
     speechStyle: "늘 존댓말. 짧게 끊어 말한다. 감탄사를 거의 쓰지 않는다.",

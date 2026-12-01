@@ -21,6 +21,8 @@
 // - GET    /rest/v1/generation_logs : 본인 로그(owner_id)·본인 방 로그만, `eq`·`gte` 필터, order=created_at.desc, limit
 // - POST   /__e2e/generation_logs : E2E 전용. 가짜 모델 호출의 로그(src/lib/llm/fake-log.ts). 실제 DB에서는 서버 Drizzle이 쓴다
 // - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품만(함수 흉내)
+// - /rest/v1/model_comparisons · comparison_turns · comparison_replies : 모델 비교(M1-13). 내 것만,
+//   공개(revealed_at) 뒤에는 점수·턴을 막는다(RLS 흉내). GET·POST·PATCH·DELETE, eq·in·is.null 필터
 // - POST   /storage/v1/object/avatars/<경로> : 업로드(첫 폴더가 본인 id여야 함 — 저장소 정책 흉내)
 // - DELETE /storage/v1/object/avatars        : {prefixes:[…]} 삭제
 // - GET    /storage/v1/object/public/avatars/<경로> : 올린 파일이 있으면 1×1 PNG
@@ -63,6 +65,12 @@ function pushMessage(row) {
 const avatarObjects = new Set();
 /** @type {Record<string, unknown>[]} */
 const generationLogs = [];
+/** @type {Map<string, Record<string, unknown>>} */
+const comparisons = new Map();
+/** @type {Record<string, unknown>[]} */
+let comparisonTurns = [];
+/** @type {Record<string, unknown>[]} */
+let comparisonReplies = [];
 
 const PNG_1PX = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -815,6 +823,106 @@ async function readBody(req) {
   return text ? JSON.parse(text) : null;
 }
 
+/** 모델 비교 세 테이블(M1-13). RLS 흉내: 내 비교만, 공개 뒤에는 턴·답 추가와 점수 수정을 막는다 */
+async function handleComparisons(req, res, url, claims) {
+  const table = url.pathname.split("/").pop();
+  const returnRows = req.headers.prefer?.includes("return=representation");
+  const mine = (id) => comparisons.get(String(id))?.owner_id === claims.sub;
+  const open = (id) => mine(id) && comparisons.get(String(id))?.revealed_at == null;
+  const rls = () =>
+    send(res, 403, { code: "42501", message: "new row violates row-level security policy" });
+  const pickCols = (rows) => {
+    const select = url.searchParams.get("select");
+    if (!select || select === "*") return rows;
+    const cols = select.split(",").map((c) => c.trim());
+    return rows.map((r) => Object.fromEntries(cols.map((c) => [c, r[c] ?? null])));
+  };
+
+  if (table === "model_comparisons") {
+    const rows = () =>
+      [...comparisons.values()].filter(
+        (c) => c.owner_id === claims.sub && matchesFilters(c, url.searchParams),
+      );
+    if (req.method === "POST") {
+      const body = await readBody(req);
+      const row = {
+        id: randomUUID(),
+        owner_id: claims.sub,
+        scenario_id: body.scenario_id,
+        models: body.models,
+        revealed_at: null,
+        created_at: new Date().toISOString(),
+      };
+      comparisons.set(row.id, row);
+      return returnRows ? sendRows(req, res, pickCols([row]), 201) : send(res, 201);
+    }
+    if (req.method === "PATCH") {
+      const body = await readBody(req);
+      const hit = rows();
+      for (const c of hit) c.revealed_at = body.revealed_at;
+      return returnRows ? sendRows(req, res, pickCols(hit)) : send(res, 204);
+    }
+    if (req.method === "DELETE") {
+      for (const c of rows()) {
+        comparisons.delete(c.id);
+        comparisonTurns = comparisonTurns.filter((t) => t.comparison_id !== c.id);
+        comparisonReplies = comparisonReplies.filter((r) => r.comparison_id !== c.id);
+      }
+      return send(res, 204);
+    }
+    const sorted = rows().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    return sendRows(req, res, pickCols(sorted));
+  }
+
+  const store = table === "comparison_turns" ? comparisonTurns : comparisonReplies;
+  const visible = () =>
+    store.filter((r) => mine(r.comparison_id) && matchesFilters(r, url.searchParams));
+  if (req.method === "POST") {
+    const body = await readBody(req);
+    const list = Array.isArray(body) ? body : [body];
+    if (!list.every((r) => open(r.comparison_id))) return rls();
+    for (const r of list) {
+      if (table === "comparison_turns") {
+        if (comparisonTurns.some((t) => t.comparison_id === r.comparison_id && t.turn === r.turn)) {
+          return send(res, 409, { code: "23505", message: "duplicate key value" });
+        }
+        comparisonTurns.push({ ...r, created_at: new Date().toISOString() });
+      } else {
+        comparisonReplies.push({
+          score_character: null,
+          score_length: null,
+          score_immersion: null,
+          score_speed: null,
+          note: null,
+          ...r,
+        });
+      }
+    }
+    return send(res, 201);
+  }
+  if (req.method === "PATCH") {
+    const body = await readBody(req);
+    const hit = visible().filter((r) => open(r.comparison_id));
+    for (const r of hit) Object.assign(r, body);
+    return returnRows ? sendRows(req, res, pickCols(hit)) : send(res, 204);
+  }
+  if (req.method === "DELETE") {
+    const hit = new Set(visible());
+    if (table === "comparison_turns") {
+      comparisonTurns = comparisonTurns.filter((t) => !hit.has(t));
+      comparisonReplies = comparisonReplies.filter(
+        (r) => ![...hit].some((t) => t.comparison_id === r.comparison_id && t.turn === r.turn),
+      );
+    }
+    return send(res, 204);
+  }
+  const sorted = visible().sort(
+    (a, b) =>
+      Number(a.turn) - Number(b.turn) || String(a.label ?? "").localeCompare(String(b.label ?? "")),
+  );
+  return sendRows(req, res, pickCols(sorted));
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
   const claims = decodeToken(req.headers.authorization);
@@ -954,6 +1062,18 @@ const server = createServer(async (req, res) => {
       if (limit > 0) rows = rows.slice(0, limit);
       sendRows(req, res, rows);
     } else if (req.method === "POST") await handleStartRoom(req, res, claims);
+    if (res.writableEnded) return;
+  }
+
+  if (
+    [
+      "/rest/v1/model_comparisons",
+      "/rest/v1/comparison_turns",
+      "/rest/v1/comparison_replies",
+    ].includes(url.pathname)
+  ) {
+    if (!claims) return send(res, 401, { code: "PGRST301", message: "JWT invalid" });
+    await handleComparisons(req, res, url, claims);
     if (res.writableEnded) return;
   }
 

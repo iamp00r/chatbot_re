@@ -165,7 +165,12 @@ describe("generate", () => {
     vi.stubEnv("LLM_CHAT_MODEL", "");
     await expect(
       generate(
-        { purpose: "chat", logPurpose: "compare", useModel: "openai:gpt" as never, logWriter: writer },
+        {
+          purpose: "chat",
+          logPurpose: "compare",
+          useModel: "openai:gpt" as never,
+          logWriter: writer,
+        },
         { prompt: "x" },
       ),
     ).rejects.toThrow(/openai/);

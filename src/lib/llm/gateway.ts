@@ -15,7 +15,13 @@ import {
 } from "ai";
 import type { z } from "zod";
 
-import { getModelId, parseModelId, type LogPurpose, type ModelId, type ModelPurpose } from "./config";
+import {
+  getModelId,
+  parseModelId,
+  type LogPurpose,
+  type ModelId,
+  type ModelPurpose,
+} from "./config";
 import { FAKE_MODEL_ID, isFakeLlmEnabled } from "./fake-flag";
 import { fakeLogWriter } from "./fake-log";
 import { dbLogWriter, safeWriteLog, type GenerationLogEntry, type LogWriter } from "./log";
