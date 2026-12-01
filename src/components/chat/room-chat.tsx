@@ -6,14 +6,13 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { isSettled, useRoomStream, variantsOf, type ChatMessage } from "@/hooks/use-room-stream";
-import { cn } from "@/lib/utils";
 
-import { ChatAvatar } from "./chat-avatar";
-import { Narration } from "./narration";
+import { MessageItem } from "./message-item";
 
 /**
  * 채팅 화면의 대화 목록 + 입력칸 (M1-5). 메시지는 서술 형식으로 그리고 옆에 아바타를 붙인다(M1-6).
  * 마지막 캐릭터 답(인트로 제외) 아래에는 후보 넘기기(‹ 2/3 ›)와 "다시 생성"(M1-7).
+ * 메시지마다 메뉴(⋯) → 수정(M1-8). 메시지 그리기는 `message-item.tsx`.
  * 서버 컴포넌트(`/rooms/[id]/page.tsx`)가 저장된 메시지를 읽어 넘기고, 이후는 이 컴포넌트가 이어 그린다.
  */
 
@@ -40,7 +39,7 @@ export function RoomChat({
   introLastSeq,
 }: Props) {
   const speakerId = characters[0]?.id ?? null;
-  const { messages, status, error, send, regenerate, selectVariant, stop } = useRoomStream(
+  const { messages, status, error, send, regenerate, selectVariant, edit, stop } = useRoomStream(
     roomId,
     initialMessages,
     speakerId,
@@ -85,6 +84,8 @@ export function RoomChat({
               key={m.seq}
               message={m}
               {...speakerOf(m)}
+              canEdit={!busy && isSettled(m) && isSaved(m)}
+              onEdit={(content) => edit(m.id, content)}
               footer={
                 isLastReply && (
                   <VariantControls
@@ -156,64 +157,6 @@ export function RoomChat({
   );
 }
 
-function MessageItem({
-  message,
-  name,
-  avatarUrl,
-  footer,
-}: {
-  message: ChatMessage;
-  name: string;
-  avatarUrl: string | null;
-  /** 말풍선 아래(마지막 답의 넘기기·다시 생성) */
-  footer?: React.ReactNode;
-}) {
-  if (message.role === "narrator" || message.role === "system") {
-    return (
-      <li className="text-muted-foreground italic">
-        <Narration text={message.content} />
-      </li>
-    );
-  }
-  const isMe = message.role === "user";
-  const status = message.status;
-  return (
-    <li
-      className={cn("flex items-start gap-2", isMe && "flex-row-reverse")}
-      aria-busy={status === "waiting" || status === "streaming" || undefined}
-    >
-      <ChatAvatar url={avatarUrl} name={name} />
-      <div className={cn("flex min-w-0 flex-1 flex-col gap-1", isMe ? "items-end" : "items-start")}>
-        <span className="text-xs text-muted-foreground">{name}</span>
-        {status === "error" ? (
-          <p className="max-w-[85%] rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">
-            답을 받지 못했어요.
-          </p>
-        ) : (
-          <div
-            className={cn(
-              "max-w-[85%] rounded-lg px-3 py-2",
-              isMe ? "bg-primary text-primary-foreground" : "bg-muted",
-            )}
-          >
-            {status === "waiting" ? (
-              <span className="text-muted-foreground">입력 중…</span>
-            ) : (
-              <Narration
-                text={message.content}
-                tone={isMe ? "primary" : "muted"}
-                trailing={status === "streaming" && <span className="ml-0.5 animate-pulse">▍</span>}
-              />
-            )}
-          </div>
-        )}
-        {status === "stopped" && <span className="text-xs text-muted-foreground">중단됨</span>}
-        {footer}
-      </div>
-    </li>
-  );
-}
-
 /** 마지막 캐릭터 답의 후보 넘기기와 다시 생성 (M1-7) */
 function VariantControls({
   message,
@@ -278,4 +221,9 @@ function VariantControls({
       </Button>
     </div>
   );
+}
+
+/** DB에 저장된 메시지인지(보내는 중의 임시 id가 아님) */
+function isSaved(m: ChatMessage): boolean {
+  return !m.id.startsWith("local-") && m.id !== "pending-reply";
 }

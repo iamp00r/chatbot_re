@@ -3,7 +3,7 @@
 import { parseJsonEventStream, uiMessageChunkSchema, type UIMessageChunk } from "ai";
 import { useCallback, useRef, useState } from "react";
 
-import { getSavedReply } from "@/app/rooms/actions";
+import { editRoomMessage, getSavedReply } from "@/app/rooms/actions";
 
 /**
  * 채팅방 스트리밍 훅 (명세서 §5.2). `useChat` 대신 직접 만든다 — 메시지가 seq/variant 구조이고,
@@ -14,11 +14,12 @@ import { getSavedReply } from "@/app/rooms/actions";
  * 다시 생성(M1-7): 마지막 캐릭터 답 자리를 비우고 {mode:"regenerate"}로 같은 흐름. 끝나면 변형 목록에 더한다.
  *  중단했는데 한 글자도 없거나 오류면 원래 답으로 되돌린다(서버도 저장하지 않는다).
  * 고르기(M1-7): 화면을 먼저 바꾸고 POST /api/rooms/:id/messages/:seq/select. 실패하면 되돌린다.
+ * 고치기(M1-8): 서버 액션 editRoomMessage가 저장하면 그 결과(정리된 글, edited_at)로 바꾼다.
  * 중단: fetch를 끊는다(AbortController). 서버는 요청이 끊긴 것을 보고 생성을 멈추고 그때까지의 글을 저장한다.
  *  답이 빨리 끝나면 중단이 서버 생성보다 늦게 도착할 수 있어(M1-5 검수), 잠시 뒤 저장된 글을 읽어 화면을 맞춘다.
  */
 
-export type Variant = { id: string; variant: number; content: string };
+export type Variant = { id: string; variant: number; content: string; editedAt?: string | null };
 
 export type ChatMessage = {
   id: string;
@@ -30,13 +31,23 @@ export type ChatMessage = {
   variant?: number;
   /** 같은 seq의 후보 전체(variant 순). 마지막 캐릭터 답에만 채운다. 없으면 자기 하나 */
   variants?: Variant[];
+  /** 고친 시각(M1-8). 있으면 "수정됨" */
+  editedAt?: string | null;
   /** 답장 상태. 저장된 메시지는 undefined */
   status?: "waiting" | "streaming" | "stopped" | "error";
 };
 
 export type StreamStatus = "idle" | "waiting" | "streaming";
 
-type Meta = { speakerId: string; seq: number; variant: number; messageId: string };
+type Meta = {
+  speakerId: string;
+  seq: number;
+  variant: number;
+  messageId: string;
+  /** 방금 저장한 내 메시지(reply만, M1-8) */
+  userMessageId?: string | null;
+  userSeq?: number | null;
+};
 
 const PENDING_REPLY = "pending-reply";
 /** 중단 뒤 저장된 답을 다시 읽기까지 기다리는 시간. 서버는 중단을 받으면 바로 저장·기록한다 */
@@ -44,7 +55,9 @@ const SYNC_AFTER_STOP_MS = 1500;
 
 /** 메시지의 후보 목록(채워 둔 것이 없으면 자기 하나) */
 export function variantsOf(m: ChatMessage): Variant[] {
-  return m.variants ?? [{ id: m.id, variant: m.variant ?? 0, content: m.content }];
+  return (
+    m.variants ?? [{ id: m.id, variant: m.variant ?? 0, content: m.content, editedAt: m.editedAt }]
+  );
 }
 
 /** 저장이 끝난 답인지(받는 중·오류가 아님). 중단된 답도 저장돼 있다 */
@@ -67,6 +80,8 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const replyIdRef = useRef<string>(PENDING_REPLY);
+  // 보내는 중인 내 메시지의 임시 id. data-meta가 오면 DB id로 바꾼다(바로 고칠 수 있게)
+  const tempUserIdRef = useRef<string | null>(null);
   // 지금 받고 있는 답장의 글(중단했을 때 한 글자라도 받았는지 보려고. state는 바로 읽을 수 없다)
   const replyTextRef = useRef("");
   // 고르기 요청은 순서대로 보낸다(빨리 여러 번 넘겨도 마지막에 고른 것이 저장되게)
@@ -131,18 +146,21 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
           case "data-meta": {
             const meta = chunk.data as Meta;
             const oldId = replyIdRef.current;
+            const tempUserId = tempUserIdRef.current;
             replyIdRef.current = meta.messageId;
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === oldId
-                  ? {
-                      ...m,
-                      id: meta.messageId,
-                      seq: meta.seq,
-                      variant: meta.variant,
-                      characterId: meta.speakerId,
-                    }
-                  : m,
+                m.id === tempUserId && meta.userMessageId
+                  ? { ...m, id: meta.userMessageId, seq: meta.userSeq ?? m.seq }
+                  : m.id === oldId
+                    ? {
+                        ...m,
+                        id: meta.messageId,
+                        seq: meta.seq,
+                        variant: meta.variant,
+                        characterId: meta.speakerId,
+                      }
+                    : m,
               ),
             );
             break;
@@ -223,6 +241,7 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
       setStatus("waiting");
 
       const tempUserId = `local-${Date.now()}`;
+      tempUserIdRef.current = tempUserId;
       replyIdRef.current = PENDING_REPLY;
       setMessages((prev) => {
         const lastSeq = prev.at(-1)?.seq ?? 0;
@@ -347,6 +366,7 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
                   id: v.id,
                   variant: v.variant,
                   content: v.content,
+                  editedAt: v.editedAt,
                   variants: list,
                   status: undefined,
                 }
@@ -373,9 +393,38 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
     [messages, roomId],
   );
 
+  /** 메시지 고치기(M1-8). 실패하면 사용자에게 보여 줄 문구, 성공하면 null */
+  const edit = useCallback(
+    async (messageId: string, content: string): Promise<string | null> => {
+      if (abortRef.current) return "답을 받는 중에는 고칠 수 없어요.";
+      const result = await editRoomMessage(roomId, messageId, content).catch(() => null);
+      if (!result) return "고치지 못했어요. 잠시 뒤 다시 시도하세요.";
+      if (!result.ok) return result.error;
+      const saved = result.message;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id !== saved.id
+            ? m
+            : {
+                ...m,
+                content: saved.content,
+                editedAt: saved.editedAt,
+                variants: m.variants?.map((v) =>
+                  v.id === saved.id
+                    ? { ...v, content: saved.content, editedAt: saved.editedAt }
+                    : v,
+                ),
+              },
+        ),
+      );
+      return null;
+    },
+    [roomId],
+  );
+
   const stop = useCallback(() => {
     abortRef.current?.abort();
   }, []);
 
-  return { messages, status, error, send, regenerate, selectVariant, stop };
+  return { messages, status, error, send, regenerate, selectVariant, edit, stop };
 }

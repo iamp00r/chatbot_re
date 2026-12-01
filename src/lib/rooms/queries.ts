@@ -17,8 +17,10 @@ export type RoomMessage = {
   characterId: string | null;
   content: string;
   variant: number;
+  /** 고친 시각(M1-8). 있으면 "수정됨" */
+  editedAt: string | null;
   /** 같은 seq의 후보 전체(variant 순). 마지막 캐릭터 답에만 채운다(M1-7 스와이프) */
-  variants?: { id: string; variant: number; content: string }[];
+  variants?: { id: string; variant: number; content: string; editedAt: string | null }[];
 };
 
 export type RoomView = {
@@ -67,7 +69,7 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
   // 활성 경로: 되감기로 지운 것(deleted_at)과 고르지 않은 재생성 후보는 뺀다
   const { data: msgs, error: msgError } = await supabase
     .from("messages")
-    .select("id, seq, variant, role, character_id, content")
+    .select("id, seq, variant, role, character_id, content, edited_at")
     .eq("room_id", roomId)
     .eq("is_selected", true)
     .is("deleted_at", null)
@@ -81,6 +83,7 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
     characterId: m.character_id,
     content: m.content,
     variant: Number(m.variant ?? 0),
+    editedAt: m.edited_at ?? null,
   }));
 
   // 마지막이 모델이 만든 캐릭터 답이면 같은 seq의 후보를 모두 읽는다(스와이프)
@@ -89,7 +92,7 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
   if (last && last.role === "character" && last.seq > introLastSeq) {
     const { data: vars, error: varError } = await supabase
       .from("messages")
-      .select("id, variant, content")
+      .select("id, variant, content, edited_at")
       .eq("room_id", roomId)
       .eq("seq", last.seq)
       .is("deleted_at", null)
@@ -99,6 +102,7 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
       id: v.id,
       variant: Number(v.variant),
       content: v.content,
+      editedAt: v.edited_at ?? null,
     }));
   }
 

@@ -240,6 +240,56 @@ test("로그인하지 않으면 후보 고르기 API는 401", async ({ request }
   expect(res.status()).toBe(401);
 });
 
+test('메시지 수정: 내 메시지·AI 메시지를 고치면 "수정됨", 새로고침해도 남는다', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await startRoom(page, context, baseURL!);
+  const room = shown(page);
+  const items = () => shown(page).getByRole("list", { name: "대화" }).locator(":scope > li");
+  await room.getByRole("textbox", { name: "메시지" }).fill("유자차 주세요.");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+
+  // 방금 보낸 내 메시지를 바로 고친다(data-meta로 받은 DB id)
+  await items().nth(2).getByRole("button", { name: "손님의 메시지 메뉴" }).click();
+  await page.getByRole("menuitem", { name: "수정" }).click();
+  const box = room.getByRole("textbox", { name: "메시지 고치기" });
+  await expect(box).toHaveValue("유자차 주세요.");
+  await box.fill("  레몬차 주세요.  ");
+  await room.getByRole("button", { name: "저장" }).click();
+  await expect(box).toHaveCount(0);
+  await expect(items().nth(2)).toContainText("레몬차 주세요.");
+  await expect(items().nth(2)).toContainText("수정됨");
+
+  // AI 메시지: 서술 형식도 그대로 적용된다. 빈 글은 저장할 수 없고, Esc는 취소
+  await items().nth(3).getByRole("button", { name: "리아의 메시지 메뉴" }).click();
+  await page.getByRole("menuitem", { name: "수정" }).click();
+  await box.fill("   ");
+  await expect(room.getByRole("button", { name: "저장" })).toBeDisabled();
+  await box.press("Escape");
+  await expect(box).toHaveCount(0);
+  await expect(items().nth(3)).not.toContainText("수정됨");
+
+  await items().nth(3).getByRole("button", { name: "리아의 메시지 메뉴" }).click();
+  await page.getByRole("menuitem", { name: "수정" }).click();
+  await box.fill("*찻잔을 내민다.* 레몬차 나왔어요.");
+  await box.press("Control+Enter");
+  await expect(box).toHaveCount(0);
+  await expect(items().nth(3).locator("em")).toHaveText("찻잔을 내민다.");
+  await expect(items().nth(3)).toContainText("수정됨");
+
+  // 새로고침해도 고친 내용과 "수정됨"
+  await page.reload();
+  await expect(items().nth(2)).toContainText("레몬차 주세요.");
+  await expect(items().nth(2)).toContainText("수정됨");
+  await expect(items().nth(3)).toContainText("레몬차 나왔어요.");
+  await expect(items().nth(3)).toContainText("수정됨");
+  // 고치지 않은 인트로에는 없다
+  await expect(items().nth(1)).not.toContainText("수정됨");
+});
+
 test("빈 메시지는 보낼 수 없고, 2,000자를 넘으면 막는다", async ({ page, context, baseURL }) => {
   await startRoom(page, context, baseURL!);
   const room = shown(page);
