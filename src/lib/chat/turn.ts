@@ -303,12 +303,21 @@ export class EditRuleError extends Error {
   }
 }
 
-/** DB 함수 delete_message: 화면에 보이는 메시지 하나(그 seq의 후보까지)를 소프트 삭제하고 그 seq를 돌려준다 */
+export type DeletedMessage = {
+  seq: number;
+  /** 같은 seq에 남은 후보 중 대신 선택된 것. 없으면 null(그 seq가 대화에서 빠짐) */
+  selected: { id: string; variant: number; content: string } | null;
+};
+
+/**
+ * DB 함수 delete_message: 화면에 보이는 답(후보) 하나만 소프트 삭제한다(M1-8 검수).
+ * 같은 seq에 후보가 남아 있으면 지운 것 바로 앞(없으면 뒤) 번호가 대신 선택된다.
+ */
 export async function deleteMessage(
   supabase: SupabaseClient,
   roomId: string,
   messageId: string,
-): Promise<number> {
+): Promise<DeletedMessage> {
   const { data, error } = await supabase.rpc("delete_message", {
     p_room_id: roomId,
     p_message_id: messageId,
@@ -320,7 +329,16 @@ export async function deleteMessage(
     if (error.code === "22023") throw new EditRuleError("invalid", "이 메시지는 지울 수 없어요.");
     throw new Error(error.message);
   }
-  return Number(data);
+  const v = data as {
+    seq: number | string;
+    selected: { id: string; variant: number | string; content: string } | null;
+  };
+  return {
+    seq: Number(v.seq),
+    selected: v.selected
+      ? { id: v.selected.id, variant: Number(v.selected.variant), content: v.selected.content }
+      : null,
+  };
 }
 
 /** DB 함수 edit_message: 활성 메시지의 내용을 바꾸고 edited_at을 남긴다(같은 내용이면 그대로) */

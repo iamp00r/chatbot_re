@@ -493,7 +493,7 @@ async function handleEditMessage(req, res, claims) {
   return send(res, 200, { id: msg.id, content: msg.content, editedAt: msg.edited_at ?? null });
 }
 
-/** delete_message 함수 흉내(M1-8): 그 seq의 후보까지 소프트 삭제 */
+/** delete_message 함수 흉내(M1-8): 보이는 답 하나만 소프트 삭제, 남은 후보(앞 번호 우선)를 고른다 */
 async function handleDeleteMessage(req, res, claims) {
   const body = await readBody(req);
   const room = rooms.get(body?.p_room_id);
@@ -504,11 +504,21 @@ async function handleDeleteMessage(req, res, claims) {
     (m) => m.id === body.p_message_id && m.room_id === room.id && m.is_selected && !m.deleted_at,
   );
   if (!msg) return send(res, 400, { code: "P0002", message: "메시지를 찾을 수 없습니다" });
-  const now = new Date().toISOString();
-  for (const m of roomMessages) {
-    if (m.room_id === room.id && m.seq === msg.seq && !m.deleted_at) m.deleted_at = now;
-  }
-  return send(res, 200, msg.seq);
+  msg.deleted_at = new Date().toISOString();
+  msg.is_selected = false;
+  const left = roomMessages
+    .filter((m) => m.room_id === room.id && m.seq === msg.seq && !m.deleted_at)
+    .sort(
+      (a, b) =>
+        Number(a.variant > msg.variant) - Number(b.variant > msg.variant) ||
+        Math.abs(a.variant - msg.variant) - Math.abs(b.variant - msg.variant),
+    );
+  const next = left[0];
+  if (next) next.is_selected = true;
+  return send(res, 200, {
+    seq: msg.seq,
+    selected: next ? { id: next.id, variant: next.variant, content: next.content } : null,
+  });
 }
 
 /** 마지막 활성 메시지(선택된 것 중 seq가 가장 큰 것) */
@@ -537,9 +547,13 @@ async function handleVariants(req, res, url, claims) {
     if (all.length >= 10) {
       return send(res, 400, { code: "54000", message: "답은 10개까지 만들 수 있습니다" });
     }
+    // 번호는 지운 후보까지 보고 정한다(지운 행도 유니크 인덱스에 남아 있다)
+    const everyVariant = roomMessages
+      .filter((m) => m.room_id === room.id && m.seq === last.seq)
+      .map((m) => m.variant);
     return send(res, 200, {
       seq: last.seq,
-      variant: Math.max(...all.map((m) => m.variant)) + 1,
+      variant: Math.max(...everyVariant) + 1,
       characterId: last.character_id,
     });
   }

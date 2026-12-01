@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { devices, expect, test, type BrowserContext, type Page } from "@playwright/test";
 
-import { items, openTools, shown, transcript } from "./support/chat";
+import { items, openMenu, shown, transcript } from "./support/chat";
 import { PNG_1PX } from "./support/images";
 import { FAKE_SUPABASE_URL, signInAs } from "./support/session";
 
@@ -232,103 +232,123 @@ test("로그인하지 않으면 후보 고르기 API는 401", async ({ request }
   expect(res.status()).toBe(401);
 });
 
-test('메시지 수정: 내 메시지·AI 메시지를 고치면 "수정됨", 새로고침해도 남는다', async ({
+test("메시지 수정: 마지막 답은 도구 줄, 위의 메시지는 ⋮ 메뉴로 고친다(고친 표시는 없음)", async ({
   page,
   context,
   baseURL,
 }) => {
   await startRoom(page, context, baseURL!);
   const room = shown(page);
-  const items = () => shown(page).getByRole("list", { name: "대화" }).locator(":scope > li");
   await room.getByRole("textbox", { name: "메시지" }).fill("유자차 주세요.");
   await room.getByRole("button", { name: "보내기" }).click();
   await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
 
-  // 마지막이 아닌 메시지의 도구 줄은 숨어 있다가 말풍선을 누르면 보인다
-  await expect(items().nth(2).getByRole("button", { name: "수정" })).toHaveCount(0);
+  // 마지막이 아닌 메시지에는 도구 줄이 없고, 말풍선 옆 ⋮ 메뉴가 있다
+  await expect(items(page).nth(2).getByRole("toolbar")).toHaveCount(0);
   // 방금 보낸 내 메시지를 바로 고친다(data-meta로 받은 DB id)
-  await (await openTools(page, 2)).getByRole("button", { name: "수정" }).click();
+  await (await openMenu(page, 2)).getByRole("menuitem", { name: "수정" }).click();
   const box = room.getByRole("textbox", { name: "메시지 고치기" });
   await expect(box).toHaveValue("유자차 주세요.");
   await box.fill("  레몬차 주세요.  ");
   await room.getByRole("button", { name: "저장" }).click();
   await expect(box).toHaveCount(0);
-  await expect(items().nth(2)).toContainText("레몬차 주세요.");
-  await expect(items().nth(2)).toContainText("수정됨");
+  await expect(items(page).nth(2).locator("[data-message-body]")).toHaveText("레몬차 주세요.");
 
-  // AI 메시지: 서술 형식도 그대로 적용된다. 빈 글은 저장할 수 없고, Esc는 취소
-  await items().nth(3).getByRole("button", { name: "수정" }).click();
+  // 마지막 AI 답은 도구 줄의 수정. 빈 글은 저장할 수 없고, Esc는 취소
+  const last = items(page).nth(3);
+  await last.getByRole("button", { name: "수정" }).click();
   await box.fill("   ");
   await expect(room.getByRole("button", { name: "저장" })).toBeDisabled();
   await box.press("Escape");
   await expect(box).toHaveCount(0);
-  await expect(items().nth(3)).not.toContainText("수정됨");
 
-  await items().nth(3).getByRole("button", { name: "수정" }).click();
+  await last.getByRole("button", { name: "수정" }).click();
   await box.fill("*찻잔을 내민다.* 레몬차 나왔어요.");
   await box.press("Control+Enter");
   await expect(box).toHaveCount(0);
-  await expect(items().nth(3).locator("em")).toHaveText("찻잔을 내민다.");
-  await expect(items().nth(3)).toContainText("수정됨");
+  await expect(last.locator("em")).toHaveText("찻잔을 내민다.");
 
-  // 새로고침해도 고친 내용과 "수정됨"
+  // 새로고침해도 고친 내용. "수정됨" 같은 표시는 없다
   await page.reload();
-  await expect(items().nth(2)).toContainText("레몬차 주세요.");
-  await expect(items().nth(2)).toContainText("수정됨");
-  await expect(items().nth(3)).toContainText("레몬차 나왔어요.");
-  await expect(items().nth(3)).toContainText("수정됨");
-  // 고치지 않은 인트로에는 없다
-  await expect(items().nth(1)).not.toContainText("수정됨");
+  await expect
+    .poll(() => transcript(page))
+    .toEqual([
+      "문에 달린 종이 울린다.",
+      "리아어서 오세요.",
+      "손님레몬차 주세요.",
+      "리아찻잔을 내민다. 레몬차 나왔어요.",
+    ]);
+  await expect(room.getByText("수정됨")).toHaveCount(0);
 });
 
-test("메시지 삭제: 그 메시지(다시 생성한 답 포함)만 지우고, 새 마지막 답에 도구가 옮겨 간다", async ({
+test("메시지 삭제: 지금 보이는 답 하나만 지우고, 10개를 다 써도 지우면 다시 생성할 수 있다", async ({
   page,
   context,
   baseURL,
 }) => {
   await startRoom(page, context, baseURL!);
   const room = shown(page);
-  const say = async (text: string) => {
-    await room.getByRole("textbox", { name: "메시지" }).fill(text);
-    await room.getByRole("button", { name: "보내기" }).click();
-    await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
-  };
-  await say("다시 하나");
-  await say("다시 둘");
-  await room.getByRole("button", { name: "다시 생성" }).click();
-  await expect(room.getByLabel("답 번호")).toHaveText("2 / 2");
-  await expect(items(page)).toHaveCount(6);
-  const firstReply = (await items(page).nth(3).locator("[data-message-body]").innerText()).trim();
+  const counter = () => room.getByLabel("답 번호");
+  const regen = () => room.getByRole("button", { name: "다시 생성" });
+  const body = (i: number) => items(page).nth(i).locator("[data-message-body]");
+  await room.getByRole("textbox", { name: "메시지" }).fill("다시 하나");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
 
-  // 마지막 답 삭제: 확인 창에 다른 후보도 지워진다고 알린다. 취소하면 그대로
+  // 10개까지 만들면 다시 생성이 꺼진다
+  for (let n = 2; n <= 10; n++) {
+    await expect(regen()).toBeEnabled();
+    await regen().click();
+    await expect(counter()).toHaveText(`${n} / ${n}`);
+  }
+  await expect(regen()).toBeDisabled();
+
+  // 9번째로 넘겨서 지운다 → 그 답만 빠지고 바로 앞(8번째)이 보인다. 메시지 수는 그대로
+  await room.getByRole("button", { name: "이전 답" }).click();
+  await room.getByRole("button", { name: "이전 답" }).click();
+  await expect(counter()).toHaveText("8 / 10");
+  const eighth = (await body(3).innerText()).trim();
+  await room.getByRole("button", { name: "다음 답" }).click();
+  await expect(counter()).toHaveText("9 / 10");
+  const ninth = (await body(3).innerText()).trim();
   page.once("dialog", (d) => {
-    expect(d.message()).toContain("다른 답 1개도 함께");
-    void d.dismiss();
+    expect(d.message()).toContain("다른 답은 남아요");
+    void d.accept();
   });
   await items(page).last().getByRole("button", { name: "삭제" }).click();
-  await expect(items(page)).toHaveCount(6);
-  page.once("dialog", (d) => void d.accept());
-  await items(page).last().getByRole("button", { name: "삭제" }).click();
-  await expect(items(page)).toHaveCount(5);
-
-  // 이제 마지막은 내 메시지: 다시 생성 없음. 그것도 지우면 첫 답이 마지막이 되어 다시 생성이 생긴다
-  await expect(room.getByRole("button", { name: "다시 생성" })).toHaveCount(0);
-  page.once("dialog", (d) => void d.accept());
-  await items(page).last().getByRole("button", { name: "삭제" }).click();
+  await expect(counter()).toHaveText("8 / 9");
+  await expect(body(3)).toHaveText(eighth);
   await expect(items(page)).toHaveCount(4);
-  await expect(items(page).last().getByRole("button", { name: "다시 생성" })).toBeVisible();
 
-  // 가운데(인트로 내레이션)도 말풍선을 눌러 지울 수 있다
+  // 하나를 지웠으니 다시 생성할 수 있다
+  await expect(regen()).toBeEnabled();
+  await regen().click();
+  await expect(counter()).toHaveText("10 / 10");
+  // 받는 중에도 번호는 10/10이다 — 다 받을 때까지(버튼이 다시 켜질 때까지) 기다린다
+  await expect(room.getByRole("button", { name: "이전 답" })).toBeEnabled();
+  await expect(body(3)).toContainText("번째예요");
+  await expect(body(3)).not.toHaveText(ninth);
+
+  // 새로고침해도 지운 답은 없다(10개, 고른 것은 새 답)
+  await expect
+    .poll(
+      async () => {
+        await page.reload();
+        return counter().innerText();
+      },
+      { timeout: 10_000 },
+    )
+    .toBe("10 / 10");
+
+  // 위의 메시지(인트로 내레이션)는 ⋮ 메뉴로 지운다. 후보가 없으면 그 메시지가 빠진다
   page.once("dialog", (d) => void d.accept());
-  await (await openTools(page, 0)).getByRole("button", { name: "삭제" }).click();
+  await (await openMenu(page, 0)).getByRole("menuitem", { name: "삭제" }).click();
   await expect(items(page)).toHaveCount(3);
-
-  // 새로고침해도 지운 것은 없다
   await page.reload();
   await expect(items(page)).toHaveCount(3);
   await expect
-    .poll(() => transcript(page))
-    .toEqual(["리아어서 오세요.", "손님다시 하나", "리아" + firstReply]);
+    .poll(async () => (await transcript(page)).slice(0, 2))
+    .toEqual(["리아어서 오세요.", "손님다시 하나"]);
 });
 
 test("빈 메시지는 보낼 수 없고, 2,000자를 넘으면 막는다", async ({ page, context, baseURL }) => {
@@ -353,7 +373,7 @@ test.describe("휴대폰(터치)", () => {
   const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices["Pixel 5"];
   test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
 
-  test("말풍선을 탭하면 도구 줄이 열리고, 다른 말풍선을 탭하면 옮겨 간다", async ({
+  test("위의 메시지는 ⋮ 메뉴를 탭해 수정, 마지막 답은 도구 줄을 탭해 수정", async ({
     page,
     context,
     baseURL,
@@ -365,15 +385,15 @@ test.describe("휴대폰(터치)", () => {
     await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
     await expect(room.getByRole("button", { name: "다시 생성" })).toBeEnabled();
 
-    const tools = (i: number) => items(page).nth(i).getByRole("toolbar", { name: "메시지 도구" });
-    await expect(tools(2)).toBeHidden();
-    await items(page).nth(2).locator("[data-message-body]").tap();
-    await expect(tools(2)).toBeVisible();
-    await items(page).nth(1).locator("[data-message-body]").tap();
-    await expect(tools(1)).toBeVisible();
-    await expect(tools(2)).toBeHidden();
-
-    await tools(1).getByRole("button", { name: "수정" }).tap();
+    // 위의 메시지: 말풍선 옆 ⋮ 를 탭 → 메뉴 → 수정
+    await expect(items(page).nth(1).getByRole("toolbar")).toHaveCount(0);
+    await items(page).nth(1).getByRole("button", { name: /메뉴$/ }).tap();
+    await page.getByRole("menuitem", { name: "수정" }).tap();
     await expect(room.getByRole("textbox", { name: "메시지 고치기" })).toHaveValue("어서 오세요.");
+    await room.getByRole("button", { name: "취소" }).tap();
+
+    // 마지막 답: 도구 줄이 늘 보이고 아이콘 버튼을 탭해 고친다
+    await items(page).last().getByRole("button", { name: "수정" }).tap();
+    await expect(room.getByRole("textbox", { name: "메시지 고치기" })).toBeVisible();
   });
 });

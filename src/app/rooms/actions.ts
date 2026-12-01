@@ -108,14 +108,17 @@ export async function editRoomMessage(
 export type DeleteMessageResult =
   | {
       ok: true;
-      /** 지운 뒤 마지막이 모델이 만든 캐릭터 답이면 그 후보(스와이프용), 아니면 null */
+      /** 같은 seq에 남은 후보 중 대신 선택된 것. null이면 그 seq가 대화에서 빠졌다 */
+      selected: { id: string; variant: number; content: string } | null;
+      /** 지운 뒤 마지막이 모델이 만든 캐릭터 답이면 그 후보 전체(스와이프용), 아니면 null */
       lastVariants: { seq: number; variants: RoomVariant[] } | null;
     }
   | { ok: false; error: string };
 
 /**
- * 메시지 삭제 (M1-8 검수에서 추가). 그 seq의 후보까지 소프트 삭제한다(DB 함수 delete_message).
- * 마지막 답을 지우면 그 앞의 답이 마지막이 되어 다시 생성·넘기기가 생기므로, 그 후보를 함께 돌려준다.
+ * 메시지 삭제 (M1-8 검수에서 추가). 지금 보이는 답(후보) 하나만 소프트 삭제한다(DB 함수 delete_message).
+ * 다시 생성 10개를 다 쓴 뒤에도 몇 개를 지우고 다시 생성할 수 있게 하려는 것(사용자 검수).
+ * 같은 seq에 후보가 남으면 그중 하나가 대신 선택되고, 마지막 답의 후보 목록도 새로 돌려준다.
  */
 export async function deleteRoomMessage(
   roomId: string,
@@ -127,8 +130,9 @@ export async function deleteRoomMessage(
   }
 
   const supabase = await createClient();
+  let deleted: Awaited<ReturnType<typeof deleteMessage>>;
   try {
-    await deleteMessage(supabase, roomId, messageId);
+    deleted = await deleteMessage(supabase, roomId, messageId);
   } catch (error) {
     if (error instanceof EditRuleError) return { ok: false, error: error.message };
     console.error("[rooms] 메시지 삭제 실패", error);
@@ -155,12 +159,16 @@ export async function deleteRoomMessage(
     ]);
     const seq = last ? Number(last.seq) : null;
     if (seq === null || last?.role !== "character" || seq <= Number(room?.intro_last_seq ?? 0)) {
-      return { ok: true, lastVariants: null };
+      return { ok: true, selected: deleted.selected, lastVariants: null };
     }
-    return { ok: true, lastVariants: { seq, variants: await readVariants(supabase, roomId, seq) } };
+    return {
+      ok: true,
+      selected: deleted.selected,
+      lastVariants: { seq, variants: await readVariants(supabase, roomId, seq) },
+    };
   } catch (error) {
     // 지우기는 끝났다. 후보를 못 읽으면 화면은 지금 보이는 답 하나로 둔다(새로고침하면 맞춰진다)
     console.warn("[rooms] 삭제 뒤 후보 읽기 실패", error);
-    return { ok: true, lastVariants: null };
+    return { ok: true, selected: deleted.selected, lastVariants: null };
   }
 }

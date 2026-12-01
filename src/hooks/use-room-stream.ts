@@ -14,13 +14,14 @@ import { deleteRoomMessage, editRoomMessage, getSavedReply } from "@/app/rooms/a
  * 다시 생성(M1-7): 마지막 캐릭터 답 자리를 비우고 {mode:"regenerate"}로 같은 흐름. 끝나면 변형 목록에 더한다.
  *  중단했는데 한 글자도 없거나 오류면 원래 답으로 되돌린다(서버도 저장하지 않는다).
  * 고르기(M1-7): 화면을 먼저 바꾸고 POST /api/rooms/:id/messages/:seq/select. 실패하면 되돌린다.
- * 고치기(M1-8): 서버 액션 editRoomMessage가 저장하면 그 결과(정리된 글, edited_at)로 바꾼다.
- * 지우기(M1-8 검수에서 추가): deleteRoomMessage가 그 seq를 지우면 목록에서 빼고, 새 마지막 답의 후보를 받아 채운다.
+ * 고치기(M1-8): 서버 액션 editRoomMessage가 저장하면 그 결과(정리된 글)로 바꾼다. "수정됨" 표시는 하지 않는다(검수).
+ * 지우기(M1-8 검수에서 추가): 지금 보이는 답 하나만 지운다. 같은 seq에 남은 답이 대신 보이고, 없으면 그 자리를 뺀다.
+ *  마지막 답이 바뀌면 그 후보 목록을 서버에서 받아 채운다.
  * 중단: fetch를 끊는다(AbortController). 서버는 요청이 끊긴 것을 보고 생성을 멈추고 그때까지의 글을 저장한다.
  *  답이 빨리 끝나면 중단이 서버 생성보다 늦게 도착할 수 있어(M1-5 검수), 잠시 뒤 저장된 글을 읽어 화면을 맞춘다.
  */
 
-export type Variant = { id: string; variant: number; content: string; editedAt?: string | null };
+export type Variant = { id: string; variant: number; content: string };
 
 export type ChatMessage = {
   id: string;
@@ -32,8 +33,6 @@ export type ChatMessage = {
   variant?: number;
   /** 같은 seq의 후보 전체(variant 순). 마지막 캐릭터 답에만 채운다. 없으면 자기 하나 */
   variants?: Variant[];
-  /** 고친 시각(M1-8). 있으면 "수정됨" */
-  editedAt?: string | null;
   /** 답장 상태. 저장된 메시지는 undefined */
   status?: "waiting" | "streaming" | "stopped" | "error";
 };
@@ -56,9 +55,7 @@ const SYNC_AFTER_STOP_MS = 1500;
 
 /** 메시지의 후보 목록(채워 둔 것이 없으면 자기 하나) */
 export function variantsOf(m: ChatMessage): Variant[] {
-  return (
-    m.variants ?? [{ id: m.id, variant: m.variant ?? 0, content: m.content, editedAt: m.editedAt }]
-  );
+  return m.variants ?? [{ id: m.id, variant: m.variant ?? 0, content: m.content }];
 }
 
 /** 저장이 끝난 답인지(받는 중·오류가 아님). 중단된 답도 저장돼 있다 */
@@ -367,7 +364,6 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
                   id: v.id,
                   variant: v.variant,
                   content: v.content,
-                  editedAt: v.editedAt,
                   variants: list,
                   status: undefined,
                 }
@@ -409,11 +405,8 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
             : {
                 ...m,
                 content: saved.content,
-                editedAt: saved.editedAt,
                 variants: m.variants?.map((v) =>
-                  v.id === saved.id
-                    ? { ...v, content: saved.content, editedAt: saved.editedAt }
-                    : v,
+                  v.id === saved.id ? { ...v, content: saved.content } : v,
                 ),
               },
         ),
@@ -430,10 +423,25 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
       const result = await deleteRoomMessage(roomId, messageId).catch(() => null);
       if (!result) return "지우지 못했어요. 잠시 뒤 다시 시도하세요.";
       if (!result.ok) return result.error;
-      const lastVariants = result.lastVariants;
+      const { selected, lastVariants } = result;
       setMessages((prev) => {
         const target = prev.find((m) => m.id === messageId);
-        const rest = target ? prev.filter((m) => m.seq !== target.seq) : prev;
+        if (!target) return prev;
+        // 같은 seq에 남은 답이 있으면 그 답으로 바꾸고, 없으면 그 자리를 뺀다
+        const rest = selected
+          ? prev.map((m) =>
+              m.id === messageId
+                ? {
+                    ...m,
+                    id: selected.id,
+                    variant: selected.variant,
+                    content: selected.content,
+                    status: undefined,
+                    variants: m.variants?.filter((v) => v.id !== messageId),
+                  }
+                : m,
+            )
+          : prev.filter((m) => m.seq !== target.seq);
         if (!lastVariants) return rest;
         return rest.map((m) =>
           m.seq === lastVariants.seq && m.role === "character"

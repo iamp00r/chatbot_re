@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 /**
- * 채팅 화면 E2E 도우미 (M1-8에서 모음). 메시지 li 안에는 도구 줄(다시 생성·수정·삭제) 버튼 글자도 있어서,
+ * 채팅 화면 E2E 도우미 (M1-8에서 모음). 마지막 메시지 li 안에는 도구 줄(다시 생성·수정·삭제) 버튼 글자도 있어서,
  * li 전체 글이 아니라 이름 + 본문(`[data-message-body]`)만 비교한다.
  */
 
@@ -19,16 +19,15 @@ export function items(page: Page) {
 export async function transcript(page: Page) {
   return items(page).evaluateAll((lis) =>
     lis.map((li) => {
-      const name = li.querySelector(":scope > div > div > span")?.textContent ?? "";
+      const name = li.querySelector(":scope > div > span:first-child")?.textContent ?? "";
       const body = li.querySelector("[data-message-body]")?.textContent ?? "";
       return name + body;
     }),
   );
 }
 
-/** 마지막이 아닌 메시지의 도구 줄은 말풍선을 눌러야(포커스) 보인다 */
-export async function openTools(page: Page, index: number) {
-  const item = items(page).nth(index);
-  await item.locator("[data-message-body]").click();
-  return item.getByRole("toolbar", { name: "메시지 도구" });
+/** 마지막이 아닌 메시지의 수정·삭제는 말풍선 옆 ⋮ 메뉴에 있다. 메뉴를 열고 그 메뉴를 돌려준다 */
+export async function openMenu(page: Page, index: number) {
+  await items(page).nth(index).getByRole("button", { name: /메뉴$/ }).click();
+  return page.getByRole("menu");
 }
