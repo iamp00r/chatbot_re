@@ -24,7 +24,7 @@ describe("parseModelId", () => {
   });
 
   it("모르는 공급사는 오류", () => {
-    expect(() => parseModelId("openai:gpt-x")).toThrow(/지원하지 않는 공급사/);
+    expect(() => parseModelId("mistral:large")).toThrow(/지원하지 않는 공급사/);
   });
 });
 
@@ -54,5 +54,7 @@ describe("assertProviderKey", () => {
 
   it("없으면 키 변수 이름을 알려 주는 오류", () => {
     expect(() => assertProviderKey("deepseek:x", {})).toThrow(/DEEPSEEK_API_KEY/);
+    expect(() => assertProviderKey("anthropic:claude-haiku-5-5", {})).toThrow(/ANTHROPIC_API_KEY/);
+    expect(() => assertProviderKey("openai:gpt-6-luna", {})).toThrow(/OPENAI_API_KEY/);
   });
 });

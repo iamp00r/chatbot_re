@@ -29,8 +29,8 @@ description: 사용자에게 PR 검수(미리보기 배포 확인), 환경 변�
    - 상태가 **Ready**가 된 뒤 연다.
 - `NEXT_PUBLIC_*`는 빌드 때 코드에 박히므로 바꾸면 반드시 다시 빌드해야 한다.
 
-## 현재 Vercel 환경 변수 (2026-11-30)
-Supabase 4개(`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`) + LLM 4개(`GOOGLE_GENERATIVE_AI_API_KEY`, `LLM_CHAT_MODEL`, `LLM_EXTRACT_MODEL`, `LLM_SUMMARY_MODEL`, Production·Preview). 새 변수를 추가하면 이 목록을 고친다.
+## 현재 Vercel 환경 변수 (2026-12-01)
+Supabase 4개(`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`) + LLM 4개(`GOOGLE_GENERATIVE_AI_API_KEY`, `LLM_CHAT_MODEL`, `LLM_EXTRACT_MODEL`, `LLM_SUMMARY_MODEL`, Production·Preview) + M1-13 키 2개(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`). `LLM_CHAT_MODEL`은 M1-13 결정으로 `google:gemini-3.5-flash`(사용자가 바꿈). `LLM_COMPARE_MODELS`는 넣지 않음(코드 기본 5종). 새 변수를 추가하면 이 목록을 고친다.
 
 ## Supabase 설정
 - Auth URL: Site URL `https://chatbot-re.vercel.app`, Redirect URLs `http://localhost:3000/**`, `https://chatbot-re.vercel.app/**`, `https://chatbot-re-*-travel-yaho.vercel.app/**`.

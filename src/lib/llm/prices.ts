@@ -8,6 +8,10 @@ import type { ModelId } from "./config";
  * 2026-11-30 확인. 가격은 자주 바뀌므로 비용을 따질 때는 공식 페이지를 다시 확인한다.
  * - Google: https://ai.google.dev/gemini-api/docs/pricing
  * - DeepSeek: https://api-docs.deepseek.com/quick_start/pricing (시간대별 차등. 여기에는 비싼 피크 값을 적는다)
+ * - Anthropic: https://platform.claude.com/docs/en/about-claude/pricing (2026-12-01 추가. Haiku 5.5는 프롬프트 10만 토큰 이하 값,
+ *   캐시 읽기는 입력의 0.1배)
+ * - OpenAI: https://platform.openai.com/docs/pricing (2026-12-01 추가. 공식 페이지는 이 작업 환경에서 열리지 않아
+ *   여러 가격 집계 사이트가 일치하는 값을 적었다. 비용을 따지기 전에 공식 페이지로 다시 확인한다)
  */
 export type ModelPrice = {
   /** 입력(캐시 미적중) */
@@ -23,6 +27,10 @@ export const MODEL_PRICES: Partial<Record<ModelId, ModelPrice>> = {
   "google:gemini-3.1-flash-lite-preview": { input: 0.25, output: 1.5 },
   "google:gemini-3.5-flash": { input: 1.5, output: 9.0 },
   "deepseek:deepseek-v4-flash": { input: 0.28, output: 1.32, cachedInput: 0.0056 },
+  "anthropic:claude-haiku-5-5": { input: 0.1, output: 0.5, cachedInput: 0.01 },
+  "anthropic:claude-sonnet-5-5": { input: 2.0, output: 10.0, cachedInput: 0.1 },
+  "openai:gpt-6-luna": { input: 0.1, output: 0.5, cachedInput: 0.01 },
+  "openai:gpt-6.1-sol": { input: 2.0, output: 10.0 },
 };
 
 export type TokenUsage = {

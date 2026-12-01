@@ -74,3 +74,8 @@ begin
 end
 $$;
 grant execute on function storage.foldername(text) to anon, authenticated, service_role;
+
+-- Supabase처럼 public의 새 테이블에 anon·authenticated 전체 권한을 기본으로 준다(default privileges).
+-- 이게 없으면 "칸 단위 grant만 줬다"는 마이그레이션이 로컬에서는 통과하고 실제 Supabase에서는 뚫린다(M1-13).
+alter default privileges in schema public grant all on tables to anon, authenticated;
+

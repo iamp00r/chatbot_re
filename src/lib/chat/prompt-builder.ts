@@ -62,8 +62,17 @@ export type BuiltPrompt = {
 
 export const DEFAULT_HISTORY_BUDGET = 3000;
 export const MIN_HISTORY_MESSAGES = 4;
-/** 답장 최대 길이 (§8 출력 max_tokens 600) */
-export const MAX_OUTPUT_TOKENS = 600;
+/**
+ * 답장 최대 길이(§8). 길이는 넛지("2~4문단")로 조절하고, 이 값은 잘림을 막는 안전 상한이다.
+ * M1-13 비교에서 600이면 Claude Sonnet의 답 12개 중 8개가 문장 중간에 잘려 2,048로 올렸다.
+ */
+export const MAX_OUTPUT_TOKENS = 2048;
+
+/**
+ * 채팅 답의 추론(thinking) 정도. 롤플레이에는 긴 추론이 필요 없고, 추론은 첫 글자를 늦추고 출력 토큰을 먹는다.
+ * "none" = 끌 수 있으면 끄고, 끌 수 없는 모델은 가장 낮게(AI SDK v7). M1-13 비교도 이 값으로 했다.
+ */
+export const CHAT_REASONING = "none" as const;
 
 /** `{{user}}`·`{{char}}` 자리표시자를 실제 이름으로 */
 export function fillNames(text: string, names: { user: string; char: string }): string {

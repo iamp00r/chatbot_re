@@ -5,7 +5,7 @@
  */
 
 /** 지원하는 공급사. 새 공급사는 여기와 `gateway.ts`의 registry에 함께 추가한다. */
-export const PROVIDERS = ["google", "deepseek"] as const;
+export const PROVIDERS = ["google", "deepseek", "anthropic", "openai"] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
 
 /** 설정으로 모델을 고르는 용도. */
@@ -14,9 +14,9 @@ export type ModelPurpose = (typeof MODEL_PURPOSES)[number];
 
 /**
  * `generation_logs.purpose`에 남는 값. 모델 용도 + 모더레이션 + 검수용 테스트 호출.
- * `test`는 `/api/llm/ping`(M0-5 확인용)에서만 쓴다.
+ * `test`는 `/api/llm/ping`(M0-5 확인용)에서만 쓴다. `compare`는 모델 블라인드 비교(M1-13).
  */
-export type LogPurpose = ModelPurpose | "moderate" | "test";
+export type LogPurpose = ModelPurpose | "moderate" | "test" | "compare";
 
 /** "공급사:모델명" 형식의 모델 ID */
 export type ModelId = `${ProviderId}:${string}`;
@@ -31,6 +31,8 @@ export const MODEL_ENV: Record<ModelPurpose, string> = {
 export const PROVIDER_KEY_ENV: Record<ProviderId, string> = {
   google: "GOOGLE_GENERATIVE_AI_API_KEY",
   deepseek: "DEEPSEEK_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+  openai: "OPENAI_API_KEY",
 };
 
 export class LlmConfigError extends Error {
