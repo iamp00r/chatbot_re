@@ -11,6 +11,7 @@ import {
   rewindRoom,
   type EditedMessage,
 } from "@/lib/chat/turn";
+import { toPromptTrace, type GenerationLogRow, type PromptTrace } from "@/lib/chat/trace";
 import { readVariants, type RoomVariant } from "@/lib/rooms/queries";
 import { createClient } from "@/lib/supabase/server";
 
@@ -222,4 +223,51 @@ export async function rewindRoomTo(roomId: string, seq: number): Promise<RewindR
     removed,
     lastVariants: await readLastReplyVariants(supabase, user.id, roomId),
   };
+}
+
+export type PromptTraceResult = { ok: true; trace: PromptTrace } | { ok: false; error: string };
+
+const TRACE_COLUMNS =
+  "model, prompt, input_tokens, output_tokens, cached_tokens, ttft_ms, total_ms, finish_reason, error, created_at";
+
+/**
+ * 프롬프트 검사기 (M1-10, F-AD-2): 이 답을 만들 때 모델에 실제로 보낸 프롬프트 전체와 토큰·지연.
+ * 명세 §9의 `GET /rooms/:id/messages/:msgId/trace`를 서버 액션으로 만들었다(M1-8 수정·삭제와 같이).
+ * 사용자 JWT로 읽으므로 RLS가 내 방의 메시지·로그만 보여 준다(남의 방이면 "찾을 수 없음").
+ * 한 답에 로그는 하나지만, 혹시 여럿이면 가장 최근 채팅 호출을 보여 준다.
+ */
+export async function getPromptTrace(
+  roomId: string,
+  messageId: string,
+): Promise<PromptTraceResult> {
+  await requireProfile();
+  if (!idSchema.safeParse(roomId).success || !idSchema.safeParse(messageId).success) {
+    return { ok: false, error: "메시지를 찾을 수 없어요." };
+  }
+
+  const supabase = await createClient();
+  const [msg, log] = await Promise.all([
+    supabase.from("messages").select("id").eq("id", messageId).eq("room_id", roomId).maybeSingle(),
+    supabase
+      .from("generation_logs")
+      .select(TRACE_COLUMNS)
+      .eq("message_id", messageId)
+      .eq("room_id", roomId)
+      .eq("purpose", "chat")
+      .order("created_at", { ascending: false })
+      .limit(1),
+  ]);
+  if (msg.error || log.error) {
+    console.error("[rooms] 프롬프트 기록 읽기 실패", msg.error ?? log.error);
+    return { ok: false, error: "기록을 읽지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+  if (!msg.data) return { ok: false, error: "메시지를 찾을 수 없어요." };
+  const row = log.data?.[0] as GenerationLogRow | undefined;
+  if (!row) {
+    return {
+      ok: false,
+      error: "이 메시지의 프롬프트 기록이 없어요. 방금 받은 답이면 잠시 뒤 다시 열어 보세요.",
+    };
+  }
+  return { ok: true, trace: toPromptTrace(row) };
 }

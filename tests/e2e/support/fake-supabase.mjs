@@ -16,7 +16,8 @@
 // - POST   /rest/v1/rpc/begin_regenerate · select_variant : 재생성 예약·후보 고르기(함수 흉내, M1-7)
 // - POST   /rest/v1/rpc/edit_message · delete_message : 메시지 수정·삭제(함수 흉내, M1-8)
 // - POST   /rest/v1/rpc/rewind_room : 되감기(함수 흉내, M1-9)
-// - GET    /rest/v1/generation_logs : 항상 빈 목록(E2E에는 로그를 쓸 DB가 없다)
+// - GET    /rest/v1/generation_logs : 본인 방 로그만, `eq`·`gte` 필터, order=created_at.desc, limit
+// - POST   /__e2e/generation_logs : E2E 전용. 가짜 모델 호출의 로그(src/lib/llm/fake-log.ts). 실제 DB에서는 서버 Drizzle이 쓴다
 // - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품만(함수 흉내)
 // - POST   /storage/v1/object/avatars/<경로> : 업로드(첫 폴더가 본인 id여야 함 — 저장소 정책 흉내)
 // - DELETE /storage/v1/object/avatars        : {prefixes:[…]} 삭제
@@ -45,6 +46,8 @@ const rooms = new Map();
 const roomMessages = [];
 /** @type {Set<string>} */
 const avatarObjects = new Set();
+/** @type {Record<string, unknown>[]} */
+const generationLogs = [];
 
 const PNG_1PX = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -732,6 +735,28 @@ const server = createServer(async (req, res) => {
   const claims = decodeToken(req.headers.authorization);
 
   if (url.pathname === "/health") return send(res, 200, { ok: true });
+  if (url.pathname === "/__e2e/generation_logs" && req.method === "POST") {
+    // 게이트웨이의 GenerationLogEntry(camelCase) → generation_logs 행(snake_case)
+    const e = await readBody(req);
+    const id = randomUUID();
+    generationLogs.push({
+      id,
+      room_id: e.roomId ?? null,
+      message_id: e.messageId ?? null,
+      purpose: e.purpose,
+      model: e.model,
+      prompt: e.prompt,
+      input_tokens: e.inputTokens,
+      output_tokens: e.outputTokens,
+      cached_tokens: e.cachedTokens,
+      ttft_ms: e.ttftMs,
+      total_ms: e.totalMs,
+      finish_reason: e.finishReason,
+      error: e.error,
+      created_at: new Date().toISOString(),
+    });
+    return send(res, 201, { id });
+  }
 
   if (url.pathname === "/auth/v1/user" && req.method === "GET") {
     if (!claims) return send(res, 401, { code: 401, error_code: "bad_jwt", msg: "invalid JWT" });
@@ -829,8 +854,14 @@ const server = createServer(async (req, res) => {
     } else if (url.pathname.startsWith("/rest/v1/rpc/") && !url.pathname.endsWith("start_room")) {
       await handleVariants(req, res, url, claims);
     } else if (url.pathname === "/rest/v1/generation_logs" && req.method === "GET") {
-      // 로그는 서버 Drizzle(DATABASE_URL)로 쓰는데 E2E에는 DB가 없어 남지 않는다 → 사용량 0
-      send(res, 200, []);
+      // 본인 방 로그만(RLS 흉내). 가짜 모델 호출만 남는다(/__e2e/generation_logs)
+      let rows = generationLogs
+        .filter((l) => rooms.get(String(l.room_id))?.owner_id === claims.sub)
+        .filter((l) => matchesFilters(l, url.searchParams));
+      if (url.searchParams.get("order")?.startsWith("created_at.desc")) rows = [...rows].reverse();
+      const limit = Number(url.searchParams.get("limit"));
+      if (limit > 0) rows = rows.slice(0, limit);
+      sendRows(req, res, rows);
     } else if (req.method === "POST") await handleStartRoom(req, res, claims);
     if (res.writableEnded) return;
   }

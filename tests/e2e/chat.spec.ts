@@ -225,6 +225,79 @@ test("다시 생성·후보 넘기기: 마지막 답에서만, 고른 답이 저
   await expect(regen()).toHaveCount(1);
 });
 
+test("프롬프트 보기: 캐릭터 답에서 보낸 프롬프트 전체와 토큰·지연을 본다", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await startRoom(page, context, baseURL!);
+  const room = shown(page);
+  const dialog = page.getByRole("dialog", { name: "프롬프트 보기" });
+
+  // 인트로 인사(모델이 만든 답이 아님)에는 없다
+  await expect(items(page).last().getByRole("button", { name: "프롬프트" })).toHaveCount(0);
+
+  await room.getByRole("textbox", { name: "메시지" }).fill("비가 많이 오네요.");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+
+  // 마지막 답: 도구 줄의 "프롬프트". 답 직후엔 기록이 저장 중일 수 있어 "다시 불러오기"로 다시 읽는다
+  await items(page).last().getByRole("button", { name: "프롬프트" }).click();
+  await expect(dialog).toBeVisible();
+  await expect(async () => {
+    const retry = dialog.getByRole("button", { name: "다시 불러오기" });
+    if (await retry.isVisible()) await retry.click();
+    await expect(dialog.getByText("fake:e2e")).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 10_000 });
+
+  const prompt = dialog.getByRole("list", { name: "보낸 프롬프트" });
+  // 시스템 지시문에 캐릭터 설정·예시 대화, 마지막 user 턴에 내가 한 말
+  await expect(prompt.getByRole("listitem", { name: /^system/ })).toContainText("리아");
+  await expect(prompt.getByRole("listitem", { name: /^system/ })).toContainText(
+    "오늘은 유자차가 좋아요.",
+  );
+  await expect(prompt.getByRole("listitem", { name: /^user/ }).last()).toContainText(
+    "비가 많이 오네요.",
+  );
+  const stats = dialog.getByRole("definition");
+  await expect(dialog.getByLabel("토큰과 지연")).toContainText("입력 토큰100");
+  await expect(dialog.getByLabel("토큰과 지연")).toContainText("다 씀 (stop)");
+  await expect(stats.nth(2)).toHaveText(/\d+(ms|초)/); // 첫 토큰
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  // 다음 말을 보내면 앞 답은 ⋮ 메뉴에서. 내 메시지·인트로 메뉴에는 없다
+  await room.getByRole("textbox", { name: "메시지" }).fill("우산이 없어요.");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  await expect(items(page)).toHaveCount(6);
+
+  let menu = await openMenu(page, 1); // 인트로 인사
+  await expect(menu.getByRole("menuitem", { name: "프롬프트 보기" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  menu = await openMenu(page, 2); // 내 메시지
+  await expect(menu.getByRole("menuitem", { name: "프롬프트 보기" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  menu = await openMenu(page, 3);
+  await menu.getByRole("menuitem", { name: "프롬프트 보기" }).click();
+  await expect(dialog.getByText("fake:e2e")).toBeVisible();
+  await expect(
+    dialog
+      .getByRole("list", { name: "보낸 프롬프트" })
+      .getByRole("listitem", { name: /^user/ })
+      .last(),
+  ).toContainText("비가 많이 오네요.");
+  await dialog.getByRole("button", { name: "닫기" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // 닫은 뒤에도 화면을 그대로 쓸 수 있다(메뉴에서 연 대화 상자가 클릭을 막지 않음)
+  await room.getByRole("textbox", { name: "메시지" }).fill("고마워요.");
+  await expect(room.getByRole("textbox", { name: "메시지" })).toHaveValue("고마워요.");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(items(page)).toHaveCount(8);
+});
+
 test("로그인하지 않으면 후보 고르기 API는 401", async ({ request }) => {
   const res = await request.post(`/api/rooms/${randomUUID()}/messages/3/select`, {
     data: { variant: 0 },
