@@ -16,6 +16,7 @@ import type { z } from "zod";
 
 import { getModelId, type LogPurpose, type ModelId, type ModelPurpose } from "./config";
 import { FAKE_MODEL_ID, isFakeLlmEnabled } from "./fake-flag";
+import { fakeLogWriter } from "./fake-log";
 import { dbLogWriter, safeWriteLog, type GenerationLogEntry, type LogWriter } from "./log";
 
 /**
@@ -81,6 +82,14 @@ async function resolveModel(ctx: CallContext): Promise<ResolvedModel> {
   }
   const modelId: ModelId = getModelId(ctx.purpose);
   return { model: registry.languageModel(modelId), modelId };
+}
+
+/**
+ * 로그 저장 함수. 테스트가 넣은 것 → E2E 가짜 모델이면 가짜 Supabase(`fake-log.ts`, DB가 없어서) → DB.
+ */
+function writerFor(ctx: CallContext, modelId: string): LogWriter {
+  if (ctx.logWriter) return ctx.logWriter;
+  return modelId === FAKE_MODEL_ID ? fakeLogWriter : dbLogWriter;
 }
 
 function modelLabel(model: LanguageModel): string {
@@ -165,7 +174,7 @@ export type GenerateResult = { text: string; metrics: CallMetrics };
 export async function generate(ctx: CallContext, input: PromptInput): Promise<GenerateResult> {
   const prompt = promptForLog(input);
   const { model, modelId } = await resolveOrLog(ctx, prompt);
-  const writer = ctx.logWriter ?? dbLogWriter;
+  const writer = writerFor(ctx, modelId);
   const started = performance.now();
   try {
     const result = await generateText({
@@ -224,7 +233,7 @@ export async function generateStructured<T>(
 ): Promise<StructuredResult<T>> {
   const prompt = promptForLog(input, { schema: input.schemaName });
   const { model, modelId } = await resolveOrLog(ctx, prompt);
-  const writer = ctx.logWriter ?? dbLogWriter;
+  const writer = writerFor(ctx, modelId);
   const started = performance.now();
   // 응답은 왔는데 스키마 검증만 실패한 경우에도 토큰 수를 남기기 위해 밖에 둔다
   let tokens: ReturnType<typeof usageToTokens> = EMPTY_TOKENS;
@@ -311,7 +320,7 @@ export async function stream(
 ): Promise<StreamResult> {
   const prompt = promptForLog(input);
   const { model, modelId } = await resolveOrLog(ctx, prompt);
-  const writer = ctx.logWriter ?? dbLogWriter;
+  const writer = writerFor(ctx, modelId);
   const started = performance.now();
   let ttftMs: number | null = null;
   let text = "";

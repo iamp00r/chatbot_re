@@ -1,6 +1,12 @@
 "use client";
 
-import { EllipsisVerticalIcon, PencilIcon, Trash2Icon, Undo2Icon } from "lucide-react";
+import {
+  EllipsisVerticalIcon,
+  PencilIcon,
+  ScrollTextIcon,
+  Trash2Icon,
+  Undo2Icon,
+} from "lucide-react";
 import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -17,6 +23,7 @@ import { cn } from "@/lib/utils";
 
 import { ChatAvatar } from "./chat-avatar";
 import { Narration } from "./narration";
+import { PromptInspector } from "./prompt-inspector";
 
 /**
  * 도구 줄 버튼 글자. 좁은 화면(휴대폰)에서는 아이콘만 보이고 글자는 스크린 리더용으로 남는다(sm 이상에서 보임)
@@ -39,6 +46,7 @@ export const TOOL_BUTTON =
  *   (호버·탭으로 도구 줄을 여는 방식은 불편하다는 검수 의견)
  * 고치는 중에는 말풍선 자리에 입력칸이 열린다(저장·취소, Esc 취소, Ctrl/⌘+Enter 저장). 고쳤다는 표시는 남기지 않는다.
  * 삭제는 지금 보이는 답 하나만(다시 생성한 다른 답은 남는다).
+ * 모델이 만든 캐릭터 답에는 "프롬프트 보기"(M1-10)도 같은 자리(도구 줄·⋮ 메뉴)에 있다.
  */
 export function MessageItem({
   message,
@@ -51,6 +59,8 @@ export function MessageItem({
   onDelete,
   laterCount,
   onRewind,
+  roomId,
+  canInspect = false,
 }: {
   message: ChatMessage;
   name: string;
@@ -69,10 +79,15 @@ export function MessageItem({
   laterCount: number;
   /** 여기로 되감기(M1-9). 실패하면 보여 줄 문구, 성공하면 null */
   onRewind: () => Promise<string | null>;
+  roomId: string;
+  /** 모델이 만든 캐릭터 답(인트로 제외)이면 "프롬프트 보기"(M1-10) */
+  canInspect?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [inspecting, setInspecting] = useState(false);
+  const inspectable = canInspect && canAct;
   const status = message.status;
   const isNarration = message.role === "narrator" || message.role === "system";
   const isMe = message.role === "user";
@@ -120,6 +135,19 @@ export function MessageItem({
       {variantTools}
       {canAct && (
         <>
+          {inspectable && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={TOOL_BUTTON}
+              title="프롬프트 보기"
+              onClick={() => setInspecting(true)}
+            >
+              <ScrollTextIcon />
+              <ToolLabel>프롬프트</ToolLabel>
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -154,7 +182,11 @@ export function MessageItem({
       onEdit={startEdit}
       onRewind={() => void rewind()}
       onDelete={() => void remove()}
+      onInspect={inspectable ? () => setInspecting(true) : undefined}
     />
+  );
+  const inspector = inspectable && inspecting && (
+    <PromptInspector roomId={roomId} messageId={message.id} onClose={() => setInspecting(false)} />
   );
   const problem = actionError && (
     <p role="alert" className="text-sm text-destructive not-italic">
@@ -187,6 +219,7 @@ export function MessageItem({
         )}
         {toolbar}
         {problem}
+        {inspector}
       </li>
     );
   }
@@ -234,6 +267,7 @@ export function MessageItem({
         )}
         {toolbar}
         {problem}
+        {inspector}
       </div>
     </li>
   );
@@ -245,11 +279,14 @@ function MessageMenu({
   onEdit,
   onRewind,
   onDelete,
+  onInspect,
 }: {
   label: string;
   onEdit: () => void;
   onRewind: () => void;
   onDelete: () => void;
+  /** 캐릭터 답이면 "프롬프트 보기"(M1-10) */
+  onInspect?: () => void;
 }) {
   return (
     <DropdownMenu>
@@ -277,6 +314,12 @@ function MessageMenu({
           <Trash2Icon />
           삭제
         </DropdownMenuItem>
+        {onInspect && (
+          <DropdownMenuItem onSelect={onInspect}>
+            <ScrollTextIcon />
+            프롬프트 보기
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
