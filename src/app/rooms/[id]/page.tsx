@@ -54,6 +54,7 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
         characters={room.characters}
         myName={myName}
         myAvatarUrl={room.personaAvatarUrl}
+        introLastSeq={room.introLastSeq}
       />
     </>
   );

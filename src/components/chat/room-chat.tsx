@@ -1,10 +1,11 @@
 "use client";
 
+import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { useRoomStream, type ChatMessage } from "@/hooks/use-room-stream";
+import { isSettled, useRoomStream, variantsOf, type ChatMessage } from "@/hooks/use-room-stream";
 import { cn } from "@/lib/utils";
 
 import { ChatAvatar } from "./chat-avatar";
@@ -12,10 +13,13 @@ import { Narration } from "./narration";
 
 /**
  * 채팅 화면의 대화 목록 + 입력칸 (M1-5). 메시지는 서술 형식으로 그리고 옆에 아바타를 붙인다(M1-6).
+ * 마지막 캐릭터 답(인트로 제외) 아래에는 후보 넘기기(‹ 2/3 ›)와 "다시 생성"(M1-7).
  * 서버 컴포넌트(`/rooms/[id]/page.tsx`)가 저장된 메시지를 읽어 넘기고, 이후는 이 컴포넌트가 이어 그린다.
  */
 
 export const MAX_MESSAGE_CHARS = 2000;
+/** 같은 seq의 후보는 10개까지(DB 함수 begin_regenerate와 같다) */
+export const MAX_VARIANTS = 10;
 
 type Props = {
   roomId: string;
@@ -23,11 +27,24 @@ type Props = {
   characters: { id: string; name: string; avatarUrl: string | null }[];
   myName: string;
   myAvatarUrl: string | null;
+  /** 인트로 마지막 seq. 이 seq 이하의 답은 다시 만들지 않는다 */
+  introLastSeq: number;
 };
 
-export function RoomChat({ roomId, initialMessages, characters, myName, myAvatarUrl }: Props) {
+export function RoomChat({
+  roomId,
+  initialMessages,
+  characters,
+  myName,
+  myAvatarUrl,
+  introLastSeq,
+}: Props) {
   const speakerId = characters[0]?.id ?? null;
-  const { messages, status, error, send, stop } = useRoomStream(roomId, initialMessages, speakerId);
+  const { messages, status, error, send, regenerate, selectVariant, stop } = useRoomStream(
+    roomId,
+    initialMessages,
+    speakerId,
+  );
   const [draft, setDraft] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
   const busy = status !== "idle";
@@ -60,9 +77,27 @@ export function RoomChat({ roomId, initialMessages, characters, myName, myAvatar
   return (
     <>
       <ol className="flex flex-1 flex-col gap-4" aria-label="대화">
-        {messages.map((m) => (
-          <MessageItem key={m.id} message={m} {...speakerOf(m)} />
-        ))}
+        {messages.map((m, i) => {
+          const isLastReply =
+            i === messages.length - 1 && m.role === "character" && m.seq > introLastSeq;
+          return (
+            <MessageItem
+              key={m.seq}
+              message={m}
+              {...speakerOf(m)}
+              footer={
+                isLastReply && (
+                  <VariantControls
+                    message={m}
+                    busy={busy}
+                    onSelect={selectVariant}
+                    onRegenerate={() => void regenerate()}
+                  />
+                )
+              }
+            />
+          );
+        })}
       </ol>
 
       <form
@@ -125,10 +160,13 @@ function MessageItem({
   message,
   name,
   avatarUrl,
+  footer,
 }: {
   message: ChatMessage;
   name: string;
   avatarUrl: string | null;
+  /** 말풍선 아래(마지막 답의 넘기기·다시 생성) */
+  footer?: React.ReactNode;
 }) {
   if (message.role === "narrator" || message.role === "system") {
     return (
@@ -170,7 +208,74 @@ function MessageItem({
           </div>
         )}
         {status === "stopped" && <span className="text-xs text-muted-foreground">중단됨</span>}
+        {footer}
       </div>
     </li>
+  );
+}
+
+/** 마지막 캐릭터 답의 후보 넘기기와 다시 생성 (M1-7) */
+function VariantControls({
+  message,
+  busy,
+  onSelect,
+  onRegenerate,
+}: {
+  message: ChatMessage;
+  busy: boolean;
+  onSelect: (variant: number) => void;
+  onRegenerate: () => void;
+}) {
+  // 받는 중인 새 답은 아직 목록에 없다 → 목록 끝(다음 번호)에 있는 것으로 센다
+  const list = variantsOf(message);
+  const streaming = !isSettled(message);
+  const count = streaming ? list.length + 1 : list.length;
+  const index = streaming ? count - 1 : list.findIndex((v) => v.variant === (message.variant ?? 0));
+  if (message.status === "error") return null;
+  const full = list.length >= MAX_VARIANTS;
+
+  return (
+    <div className="flex items-center gap-1 text-xs text-muted-foreground">
+      {count > 1 && (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8"
+            aria-label="이전 답"
+            disabled={busy || index <= 0}
+            onClick={() => onSelect(list[index - 1].variant)}
+          >
+            <ChevronLeftIcon />
+          </Button>
+          <span className="min-w-10 text-center tabular-nums" aria-label="답 번호">
+            {index + 1} / {count}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8"
+            aria-label="다음 답"
+            disabled={busy || index >= list.length - 1}
+            onClick={() => onSelect(list[index + 1].variant)}
+          >
+            <ChevronRightIcon />
+          </Button>
+        </>
+      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={busy || full}
+        title={full ? `답은 ${MAX_VARIANTS}개까지 만들 수 있어요` : undefined}
+        onClick={onRegenerate}
+      >
+        <RefreshCwIcon />
+        다시 생성
+      </Button>
+    </div>
   );
 }

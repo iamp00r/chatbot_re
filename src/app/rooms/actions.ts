@@ -45,3 +45,33 @@ export async function startRoom(
 
   redirect(`/rooms/${data}`);
 }
+
+export type SavedReply = { content: string; aborted: boolean | null };
+
+/**
+ * 중단한 답장이 실제로 어떻게 저장됐는지 (M1-7, M1-5 검수에서 미룬 문제).
+ * 답이 빨리 끝나면 중단 요청이 서버 생성보다 늦게 도착해, 화면엔 "중단됨"인데 DB엔 전체 답이 남는다.
+ * 화면이 중단 뒤 잠시 기다렸다가 이것으로 저장된 글과 끝난 이유(generation_logs.finish_reason)를 읽어 맞춘다.
+ * aborted: 로그가 아직 없으면 null. 사용자 JWT로 읽으므로 내 방 메시지·로그만 보인다(RLS).
+ */
+export async function getSavedReply(roomId: string, messageId: string): Promise<SavedReply | null> {
+  await requireProfile();
+  if (!idSchema.safeParse(roomId).success || !idSchema.safeParse(messageId).success) return null;
+
+  const supabase = await createClient();
+  const [msg, log] = await Promise.all([
+    supabase
+      .from("messages")
+      .select("content")
+      .eq("id", messageId)
+      .eq("room_id", roomId)
+      .maybeSingle(),
+    supabase.from("generation_logs").select("finish_reason").eq("message_id", messageId).limit(1),
+  ]);
+  if (msg.error || !msg.data) return null;
+  const reason = log.error ? null : ((log.data?.[0]?.finish_reason as string | null) ?? null);
+  return {
+    content: msg.data.content as string,
+    aborted: reason === null ? null : reason === "aborted",
+  };
+}

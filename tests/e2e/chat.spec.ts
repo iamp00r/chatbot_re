@@ -71,7 +71,9 @@ test("메시지를 보내면 답이 흘러나오고, 새로고침해도 남는�
   await expect(input).toHaveValue("");
 
   // *고개를 끄덕인다.*는 지문(이탤릭)으로 그려져 별표가 보이지 않는다(M1-6)
-  const reply = '리아고개를 끄덕인다. "유자차 한 잔 주세요."라고 하셨죠? 천천히 말씀해 주세요.';
+  // 마지막 캐릭터 답 아래에는 "다시 생성" 버튼이 있다(M1-7)
+  const reply =
+    '리아고개를 끄덕인다. "유자차 한 잔 주세요."라고 하셨죠? 천천히 말씀해 주세요.다시 생성';
   await expect(messages).toHaveText([
     "문에 달린 종이 울린다.",
     "리아어서 오세요.",
@@ -171,6 +173,71 @@ test("메시지 옆 아바타: 캐릭터는 사진이 없으면 첫 글자, 나�
     new RegExp(`^${FAKE_SUPABASE_URL}/storage/v1/object/public/avatars/${userId}/`),
   );
   await expect(items.nth(3).getByTestId("chat-avatar")).toHaveAttribute("data-initial", "리");
+});
+
+test("다시 생성·후보 넘기기: 마지막 답에서만, 고른 답이 저장된다", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await startRoom(page, context, baseURL!);
+  const room = shown(page);
+  const items = () => shown(page).getByRole("list", { name: "대화" }).locator(":scope > li");
+  const regen = () => shown(page).getByRole("button", { name: "다시 생성" });
+  const counter = () => shown(page).getByLabel("답 번호");
+
+  // 인트로 인사는 다시 만들지 않는다
+  await expect(items()).toHaveCount(2);
+  await expect(regen()).toHaveCount(0);
+
+  await room.getByRole("textbox", { name: "메시지" }).fill("다시 해 볼게요.");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  await expect(regen()).toBeEnabled();
+  await expect(counter()).toHaveCount(0); // 후보가 하나면 넘기기는 없다
+  const first = (await items().last().locator("p").first().innerText()).trim();
+  expect(first).toMatch(/번째예요/);
+
+  // 다시 생성 → 같은 자리에 새 답, 2/2
+  await regen().click();
+  await expect(counter()).toHaveText("2 / 2");
+  await expect(regen()).toBeEnabled();
+  const second = (await items().last().locator("p").first().innerText()).trim();
+  expect(second).toMatch(/번째예요/);
+  expect(second).not.toBe(first);
+  await expect(items()).toHaveCount(4); // 메시지가 늘지 않는다
+
+  // 이전 답으로 → 새로고침해도 고른 답
+  await shown(page).getByRole("button", { name: "이전 답" }).click();
+  await expect(counter()).toHaveText("1 / 2");
+  await expect(items().last()).toContainText(first);
+  await expect
+    .poll(
+      async () => {
+        await page.reload();
+        return (await items().last().locator("p").first().innerText()).trim();
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(first);
+  await expect(counter()).toHaveText("1 / 2");
+  await expect(shown(page).getByRole("button", { name: "이전 답" })).toBeDisabled();
+
+  // 다음 말을 보내면 앞 답에는 넘기기·다시 생성이 없다(마지막 답에서만)
+  await room.getByRole("textbox", { name: "메시지" }).fill("고마워요.");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  await expect(items()).toHaveCount(6);
+  await expect(items().nth(3).getByRole("button", { name: "다시 생성" })).toHaveCount(0);
+  await expect(items().nth(3)).toContainText(first);
+  await expect(regen()).toHaveCount(1);
+});
+
+test("로그인하지 않으면 후보 고르기 API는 401", async ({ request }) => {
+  const res = await request.post(`/api/rooms/${randomUUID()}/messages/3/select`, {
+    data: { variant: 0 },
+  });
+  expect(res.status()).toBe(401);
 });
 
 test("빈 메시지는 보낼 수 없고, 2,000자를 넘으면 막는다", async ({ page, context, baseURL }) => {
