@@ -34,6 +34,8 @@ export type CallContext = {
   purpose: ModelPurpose;
   /** 로그에 남길 용도를 따로 정할 때 (예: 검수용 호출은 "test") */
   logPurpose?: LogPurpose;
+  /** 호출한 사용자. 방을 지워도 사용량(일일 한도)이 이 사용자 몫으로 남는다(M1-11) */
+  ownerId?: string | null;
   roomId?: string | null;
   messageId?: string | null;
   injectedMemoryIds?: string[];
@@ -140,6 +142,7 @@ function baseEntry(ctx: CallContext, modelId: string, prompt: unknown) {
     purpose: ctx.logPurpose ?? ctx.purpose,
     model: modelId,
     prompt,
+    ownerId: ctx.ownerId ?? null,
     roomId: ctx.roomId ?? null,
     messageId: ctx.messageId ?? null,
     injectedMemoryIds: ctx.injectedMemoryIds ?? [],

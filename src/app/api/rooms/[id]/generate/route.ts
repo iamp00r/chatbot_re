@@ -162,7 +162,13 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
   let s: Awaited<ReturnType<typeof stream>>;
   try {
     s = await stream(
-      { purpose: "chat", roomId: room.id, injectedMemoryIds: [], injectedEdgeIds: [] },
+      {
+        purpose: "chat",
+        ownerId: user.id,
+        roomId: room.id,
+        injectedMemoryIds: [],
+        injectedEdgeIds: [],
+      },
       {
         instructions: prompt.instructions,
         messages: prompt.messages,

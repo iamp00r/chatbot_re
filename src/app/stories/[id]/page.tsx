@@ -114,8 +114,11 @@ async function StoryView({ params }: { params: Promise<{ id: string }> }) {
                       · 나: {r.personaName ?? profile.nickname}
                     </span>
                   </span>
-                  <time dateTime={r.createdAt} className="shrink-0 text-xs text-muted-foreground">
-                    {formatDate(r.createdAt)}
+                  <time
+                    dateTime={r.lastMessageAt}
+                    className="shrink-0 text-xs text-muted-foreground"
+                  >
+                    {formatDate(r.lastMessageAt)}
                   </time>
                 </Link>
               </li>

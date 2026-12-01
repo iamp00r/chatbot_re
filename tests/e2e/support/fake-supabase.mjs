@@ -10,13 +10,15 @@
 //   기본을 지우면 가장 최근에 고친 것을 기본으로), 여러 칸 order(`is_default.desc,created_at.asc`)
 // - POST   /rest/v1/rpc/start_room : 내 작품만. 방·참여자·인트로 메시지(줄마다 하나), 페르소나 비면 기본(함수 흉내)
 // - GET    /rest/v1/rooms : 본인 방만. select의 stories(…)·personas(…)·room_participants(…characters(…)) 임베드 흉내
+// - PATCH/DELETE /rest/v1/rooms : 본인 방만(M1-11). 제목 1~50자 또는 null. 지우면 메시지도 지우고 로그는 남긴다(프롬프트만 비움)
+// - POST   /rest/v1/rpc/list_my_rooms : 내 채팅방 목록, 최근 대화 순(함수 흉내, M1-11). 메시지가 생기면 last_message_at이 오른다
 // - GET    /rest/v1/messages : 본인 방의 메시지만, order=seq(.desc), limit, `is.null`·`in.(…)` 필터
 // - POST   /rest/v1/messages : 답장 저장(본인 방만, seq·variant 중복 거부)
 // - POST   /rest/v1/rpc/begin_turn : 사용자 메시지 저장 + 답장 seq 예약(함수 흉내)
 // - POST   /rest/v1/rpc/begin_regenerate · select_variant : 재생성 예약·후보 고르기(함수 흉내, M1-7)
 // - POST   /rest/v1/rpc/edit_message · delete_message : 메시지 수정·삭제(함수 흉내, M1-8)
 // - POST   /rest/v1/rpc/rewind_room : 되감기(함수 흉내, M1-9)
-// - GET    /rest/v1/generation_logs : 본인 방 로그만, `eq`·`gte` 필터, order=created_at.desc, limit
+// - GET    /rest/v1/generation_logs : 본인 로그(owner_id)·본인 방 로그만, `eq`·`gte` 필터, order=created_at.desc, limit
 // - POST   /__e2e/generation_logs : E2E 전용. 가짜 모델 호출의 로그(src/lib/llm/fake-log.ts). 실제 DB에서는 서버 Drizzle이 쓴다
 // - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품만(함수 흉내)
 // - POST   /storage/v1/object/avatars/<경로> : 업로드(첫 폴더가 본인 id여야 함 — 저장소 정책 흉내)
@@ -43,7 +45,20 @@ const personas = new Map();
 /** @type {Map<string, Record<string, unknown>>} */
 const rooms = new Map();
 /** @type {Record<string, unknown>[]} */
-const roomMessages = [];
+let roomMessages = [];
+
+let roomClock = 0;
+/** 메시지가 생기면 방의 최근 대화 시각을 올린다(DB 트리거 messages_touch_room 흉내). 같은 밀리초여도 순서가 갈리게 */
+function touchRoom(roomId) {
+  const room = rooms.get(roomId);
+  if (!room) return;
+  roomClock = Math.max(roomClock + 1, Date.now());
+  room.last_message_at = new Date(roomClock).toISOString();
+}
+function pushMessage(row) {
+  roomMessages.push(row);
+  touchRoom(row.room_id);
+}
 /** @type {Set<string>} */
 const avatarObjects = new Set();
 /** @type {Record<string, unknown>[]} */
@@ -346,12 +361,13 @@ async function handleStartRoom(req, res, claims) {
     persona_id: personaId,
     title: story.title,
     created_at: new Date().toISOString(),
+    last_message_at: new Date().toISOString(),
     next_seq: intro.length + 1,
     intro_last_seq: intro.length,
     participants: chars,
   });
   intro.forEach((l, i) => {
-    roomMessages.push({
+    pushMessage({
       id: randomUUID(),
       room_id: id,
       seq: i + 1,
@@ -367,6 +383,44 @@ async function handleStartRoom(req, res, claims) {
 }
 
 async function handleRooms(req, res, url, claims) {
+  const returnRows = req.headers.prefer?.includes("return=representation");
+  const mine = () =>
+    [...rooms.values()].filter(
+      (r) => r.owner_id === claims.sub && matchesFilters(r, url.searchParams),
+    );
+  const pick = (r) => {
+    const st = stories.get(r.story_id);
+    return { id: r.id, title: r.title, stories: st ? { title: st.title } : null };
+  };
+  if (req.method === "PATCH") {
+    // 이름 바꾸기(M1-11): 제목만. rooms_title_len 흉내
+    const body = await readBody(req);
+    if (
+      body?.title !== null &&
+      (typeof body?.title !== "string" || [...body.title].length < 1 || [...body.title].length > 50)
+    ) {
+      return send(res, 400, { code: "23514", message: "violates check constraint" });
+    }
+    const rows = mine();
+    for (const r of rows) r.title = body.title;
+    return returnRows ? sendRows(req, res, rows.map(pick)) : send(res, 204);
+  }
+  if (req.method === "DELETE") {
+    // 지우기(M1-11): 메시지는 함께 지우고, 로그는 남기되 프롬프트를 비운다(rooms_scrub_logs + FK set null 흉내)
+    const rows = mine();
+    for (const r of rows) {
+      rooms.delete(r.id);
+      roomMessages = roomMessages.filter((m) => m.room_id !== r.id);
+      for (const l of generationLogs) {
+        if (l.room_id !== r.id) continue;
+        l.prompt = { deleted: true };
+        l.owner_id = l.owner_id ?? r.owner_id;
+        l.room_id = null;
+        l.message_id = null;
+      }
+    }
+    return returnRows ? sendRows(req, res, rows.map(pick)) : send(res, 204);
+  }
   if (req.method !== "GET") return;
   const select = url.searchParams.get("select") ?? "";
   const rows = [...rooms.values()]
@@ -411,7 +465,7 @@ async function handleMessages(req, res, url, claims) {
     ) {
       return send(res, 409, { code: "23505", message: "duplicate key" });
     }
-    roomMessages.push({
+    pushMessage({
       id: row.id ?? randomUUID(),
       variant,
       is_selected: true,
@@ -435,6 +489,37 @@ async function handleMessages(req, res, url, claims) {
   return sendRows(req, res, rows);
 }
 
+/** list_my_rooms 함수 흉내(M1-11): 내 방, 최근 대화 순, 마지막 메시지 앞부분 */
+async function handleListMyRooms(req, res, claims) {
+  const body = await readBody(req);
+  const limit = Math.min(Math.max(Number(body?.p_limit) || 100, 1), 200);
+  const rows = [...rooms.values()]
+    .filter((r) => r.owner_id === claims.sub)
+    .sort((a, b) => String(b.last_message_at).localeCompare(String(a.last_message_at)))
+    .slice(0, limit)
+    .map((r) => {
+      const story = stories.get(r.story_id);
+      const persona = r.persona_id ? personas.get(r.persona_id) : null;
+      const character = r.participants[0] ? characters.get(r.participants[0]) : null;
+      const last = roomMessages
+        .filter((m) => m.room_id === r.id && m.is_selected && m.deleted_at == null)
+        .sort((a, b) => b.seq - a.seq)[0];
+      return {
+        id: r.id,
+        title: r.title ?? null,
+        story_id: r.story_id,
+        story_title: story?.title ?? null,
+        persona_name: persona?.name ?? null,
+        character_name: character?.name ?? null,
+        character_avatar_url: character?.avatar_url ?? null,
+        last_message_at: r.last_message_at,
+        last_role: last?.role ?? null,
+        last_content: last ? [...String(last.content)].slice(0, 120).join("") : null,
+      };
+    });
+  return send(res, 200, rows);
+}
+
 /** begin_turn 함수 흉내(M1-5): 사용자 메시지 저장 + 답장 seq 예약 */
 async function handleBeginTurn(req, res, claims) {
   const body = await readBody(req);
@@ -451,7 +536,7 @@ async function handleBeginTurn(req, res, claims) {
   let userMessageId = null;
   if (content) {
     userMessageId = randomUUID();
-    roomMessages.push({
+    pushMessage({
       id: userMessageId,
       room_id: room.id,
       seq: start,
@@ -741,6 +826,7 @@ const server = createServer(async (req, res) => {
     const id = randomUUID();
     generationLogs.push({
       id,
+      owner_id: e.ownerId ?? null,
       room_id: e.roomId ?? null,
       message_id: e.messageId ?? null,
       purpose: e.purpose,
@@ -837,6 +923,7 @@ const server = createServer(async (req, res) => {
       "/rest/v1/rpc/edit_message",
       "/rest/v1/rpc/delete_message",
       "/rest/v1/rpc/rewind_room",
+      "/rest/v1/rpc/list_my_rooms",
       "/rest/v1/generation_logs",
     ].includes(url.pathname)
   ) {
@@ -851,12 +938,16 @@ const server = createServer(async (req, res) => {
       await handleDeleteMessage(req, res, claims);
     } else if (url.pathname === "/rest/v1/rpc/rewind_room" && req.method === "POST") {
       await handleRewind(req, res, claims);
+    } else if (url.pathname === "/rest/v1/rpc/list_my_rooms" && req.method === "POST") {
+      await handleListMyRooms(req, res, claims);
     } else if (url.pathname.startsWith("/rest/v1/rpc/") && !url.pathname.endsWith("start_room")) {
       await handleVariants(req, res, url, claims);
     } else if (url.pathname === "/rest/v1/generation_logs" && req.method === "GET") {
       // 본인 방 로그만(RLS 흉내). 가짜 모델 호출만 남는다(/__e2e/generation_logs)
       let rows = generationLogs
-        .filter((l) => rooms.get(String(l.room_id))?.owner_id === claims.sub)
+        .filter(
+          (l) => l.owner_id === claims.sub || rooms.get(String(l.room_id))?.owner_id === claims.sub,
+        )
         .filter((l) => matchesFilters(l, url.searchParams));
       if (url.searchParams.get("order")?.startsWith("created_at.desc")) rows = [...rows].reverse();
       const limit = Number(url.searchParams.get("limit"));

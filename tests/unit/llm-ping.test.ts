@@ -72,7 +72,7 @@ describe("GET /api/llm/ping", () => {
     expect(body).toMatchObject({ ok: true, purpose: "chat", text: "안녕하세요", logId: "log-1" });
     expect(body.estimatedCostUsd).toBeGreaterThan(0);
     expect(generate).toHaveBeenCalledWith(
-      { purpose: "chat", logPurpose: "test" },
+      { purpose: "chat", logPurpose: "test", ownerId: "u1" },
       expect.objectContaining({ maxOutputTokens: 64 }),
     );
   });

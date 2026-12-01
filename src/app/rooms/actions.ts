@@ -12,6 +12,7 @@ import {
   type EditedMessage,
 } from "@/lib/chat/turn";
 import { toPromptTrace, type GenerationLogRow, type PromptTrace } from "@/lib/chat/trace";
+import { displayRoomTitle, normalizeRoomTitle } from "@/lib/rooms/fields";
 import { readVariants, type RoomVariant } from "@/lib/rooms/queries";
 import { createClient } from "@/lib/supabase/server";
 
@@ -223,6 +224,70 @@ export async function rewindRoomTo(roomId: string, seq: number): Promise<RewindR
     removed,
     lastVariants: await readLastReplyVariants(supabase, user.id, roomId),
   };
+}
+
+export type RenameRoomResult =
+  { ok: true; title: string; customTitle: string | null } | { ok: false; error: string };
+
+/**
+ * 채팅방 이름 바꾸기(M1-11, F-CH-8). 비우면 null → 작품 제목으로 보인다.
+ * 사용자 JWT로 고치므로 RLS(rooms_update: 내 방만)와 DB의 길이 제한(rooms_title_len)이 함께 걸린다.
+ * 이름만 바꿔서는 목록 순서(last_message_at)가 바뀌지 않는다.
+ */
+export async function renameRoom(roomId: string, rawTitle: unknown): Promise<RenameRoomResult> {
+  const { user } = await requireProfile();
+  if (!idSchema.safeParse(roomId).success) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  const parsed = normalizeRoomTitle(rawTitle);
+  if (!parsed.ok) return parsed;
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("rooms")
+    .update({ title: parsed.title })
+    .eq("id", roomId)
+    .eq("owner_id", user.id)
+    .select("id, title, stories(title)")
+    .overrideTypes<
+      { id: string; title: string | null; stories: { title: string } | null }[],
+      { merge: false }
+    >();
+  if (error) {
+    console.error("[rooms] 이름 바꾸기 실패", error);
+    return { ok: false, error: "이름을 바꾸지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+  const row = data?.[0];
+  if (!row) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  return {
+    ok: true,
+    title: displayRoomTitle(row.title, row.stories?.title ?? null),
+    customTitle: row.title,
+  };
+}
+
+export type DeleteRoomResult = { ok: true } | { ok: false; error: string };
+
+/**
+ * 채팅방 지우기(M1-11, F-CH-8). 메시지·기억 등 방에 딸린 것은 DB가 함께 지운다(on delete cascade).
+ * 사용량 기록(generation_logs)은 남고 프롬프트 본문만 비워진다(마이그레이션 `20261201000006_room_list.sql`) —
+ * 방을 지워 오늘 토큰 한도를 되돌리지 못하게.
+ */
+export async function deleteRoom(roomId: string): Promise<DeleteRoomResult> {
+  const { user } = await requireProfile();
+  if (!idSchema.safeParse(roomId).success) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("rooms")
+    .delete()
+    .eq("id", roomId)
+    .eq("owner_id", user.id)
+    .select("id");
+  if (error) {
+    console.error("[rooms] 지우기 실패", error);
+    return { ok: false, error: "지우지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+  if (!data?.length) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  return { ok: true };
 }
 
 export type PromptTraceResult = { ok: true; trace: PromptTrace } | { ok: false; error: string };

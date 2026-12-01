@@ -3,11 +3,16 @@ import { Suspense } from "react";
 
 import { signOut } from "@/app/auth/actions";
 import { Button } from "@/components/ui/button";
+import { RoomList } from "@/components/rooms/room-list";
 import { requireProfile } from "@/lib/auth/dal";
+import { listMyRooms } from "@/lib/rooms/queries";
 import { listMyStories } from "@/lib/stories/queries";
 
+/** 홈의 "최근 대화"에 보일 방 수. 전체는 /rooms */
+const RECENT_ROOMS = 3;
+
 /**
- * 홈(F-EX-1): 인사·메뉴, 내 작품(최근에 고친 순). 공개 작품 목록은 공개 기능이 생기면 붙인다.
+ * 홈(F-EX-1): 인사·메뉴, 최근 대화(M1-11, 방 3개), 내 작품(최근에 고친 순). 공개 작품 목록은 공개 기능이 생기면 붙인다.
  */
 export default function Home() {
   return (
@@ -22,6 +27,7 @@ export default function Home() {
       {/* 세션을 읽는 부분만 요청 시점에 스트리밍한다 */}
       <Suspense fallback={<p className="text-sm text-muted-foreground">불러오는 중…</p>}>
         <Greeting />
+        <RecentRooms />
         <MyStories />
       </Suspense>
     </main>
@@ -35,6 +41,9 @@ async function Greeting() {
       <p className="mr-2">
         <span className="font-medium">{profile.nickname}</span>님, 반가워요.
       </p>
+      <Button asChild variant="secondary" size="sm">
+        <Link href="/rooms">내 채팅방</Link>
+      </Button>
       <Button asChild variant="secondary" size="sm">
         <Link href="/characters">내 캐릭터</Link>
       </Button>
@@ -50,6 +59,29 @@ async function Greeting() {
         </Button>
       </form>
     </div>
+  );
+}
+
+async function RecentRooms() {
+  const { profile } = await requireProfile();
+  // 하나 더 읽어 "전체 보기"를 보일지 정한다
+  const rooms = await listMyRooms(RECENT_ROOMS + 1);
+  if (rooms.length === 0) return null;
+
+  return (
+    <section className="flex flex-col gap-4" aria-labelledby="home-recent-rooms">
+      <div className="flex items-center justify-between gap-4">
+        <h2 id="home-recent-rooms" className="text-lg font-semibold">
+          최근 대화
+        </h2>
+        {rooms.length > RECENT_ROOMS && (
+          <Button asChild variant="ghost" size="sm">
+            <Link href="/rooms">전체 보기</Link>
+          </Button>
+        )}
+      </div>
+      <RoomList rooms={rooms.slice(0, RECENT_ROOMS)} myName={profile.nickname} />
+    </section>
   );
 }
 
