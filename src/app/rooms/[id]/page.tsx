@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { z } from "zod";
 
 import { requireProfile } from "@/lib/auth/dal";
+import { AiNotice } from "@/components/chat/ai-notice";
 import { RoomChat } from "@/components/chat/room-chat";
 import { RoomMenu } from "@/components/rooms/room-menu";
 import { getMyRoom } from "@/lib/rooms/queries";
@@ -13,7 +14,7 @@ export const metadata: Metadata = { title: "채팅 · Loom" };
 
 /**
  * 채팅 화면. 저장된 메시지(인트로 포함)를 읽어 `RoomChat`에 넘기고, 입력·스트리밍은 그쪽이 맡는다(M1-5).
- * 메시지의 서술 형식·아바타는 M1-6.
+ * 메시지의 서술 형식·아바타는 M1-6. 상단 AI 생성 표시는 M1-12.
  */
 export default function RoomPage({ params }: PageProps<"/rooms/[id]">) {
   return (
@@ -36,7 +37,7 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <>
-      <header className="flex flex-col gap-1 border-b pb-4">
+      <header className="flex flex-col gap-1">
         <nav className="flex min-w-0 gap-2 text-sm text-muted-foreground">
           <Link href="/rooms" className="hover:underline">
             ← 내 채팅방
@@ -60,6 +61,9 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
           {room.characters.map((c) => c.name).join(", ")} · 나: {myName}
         </p>
       </header>
+
+      {/* AI 생성 표시(M1-12): 스크롤해도 화면 위에 붙어 있다 */}
+      <AiNotice />
 
       <RoomChat
         roomId={room.id}
