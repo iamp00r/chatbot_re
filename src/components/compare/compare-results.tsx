@@ -1,4 +1,4 @@
-import { SCORE_FIELDS, type LabelSummary } from "@/lib/compare/compare";
+import { candidateName, SCORE_FIELDS, type LabelSummary } from "@/lib/compare/compare";
 
 const fmtScore = (v: number | null) => (v === null ? "–" : v.toFixed(2));
 const fmtSec = (ms: number | null) => (ms === null ? "–" : `${(ms / 1000).toFixed(2)}초`);
@@ -34,7 +34,7 @@ export function CompareResults({ summaries }: { summaries: LabelSummary[] }) {
               <tr key={s.label} className="border-t">
                 <td className="px-3 py-2">{i + 1}</td>
                 <td className="px-3 py-2 whitespace-nowrap">
-                  <span className="font-medium">{s.label}</span> · {s.model}
+                  <span className="font-medium">{s.label}</span> · {candidateName(s.model)}
                 </td>
                 {SCORE_FIELDS.map((f) => (
                   <td key={f.key} className="px-3 py-2">

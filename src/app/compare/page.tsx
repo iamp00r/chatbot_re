@@ -4,7 +4,7 @@ import { Suspense } from "react";
 
 import { NewComparisonButton } from "@/components/compare/new-comparison-button";
 import { requireProfile } from "@/lib/auth/dal";
-import { parseCompareModels } from "@/lib/compare/compare";
+import { candidateName, parseCompareModels } from "@/lib/compare/compare";
 import { listMyComparisons } from "@/lib/compare/queries";
 import { DEMO_SCENARIO, getScenario } from "@/lib/compare/scenarios";
 
@@ -53,7 +53,8 @@ async function Comparisons() {
           <p className="text-sm text-destructive">후보 설정 오류: {configError}</p>
         ) : (
           <p className="text-sm text-muted-foreground">
-            후보 {candidates.length}개: {candidates.join(", ")} — 이름표는 비교마다 새로 섞여요.
+            후보 {candidates.length}개: {candidates.map(candidateName).join(", ")} — 이름표는
+            비교마다 새로 섞여요.
           </p>
         )}
         <NewComparisonButton disabled={configError !== null} />
@@ -83,7 +84,7 @@ async function Comparisons() {
                     </span>
                     <span className="truncate text-sm text-muted-foreground">
                       {c.revealedAt
-                        ? `공개됨 · ${c.models.join(", ")}`
+                        ? `공개됨 · ${c.models.map(candidateName).join(", ")}`
                         : `후보 ${c.models.length}개 · 블라인드`}
                     </span>
                   </div>

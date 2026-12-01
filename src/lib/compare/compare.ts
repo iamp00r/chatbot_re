@@ -22,17 +22,65 @@ export type CompareLabel = (typeof COMPARE_LABELS)[number];
 export const MIN_COMPARE_MODELS = 2;
 export const MAX_COMPARE_MODELS = COMPARE_LABELS.length;
 
-/** 기본 후보 5종(2026-12-01 사용자 결정: DeepSeek 빼고 Claude Sonnet·GPT 추가) */
-export const DEFAULT_COMPARE_MODELS: ModelId[] = [
-  "google:gemini-3.5-flash-lite",
-  "google:gemini-3.5-flash",
-  "anthropic:claude-haiku-5-5",
-  "anthropic:claude-sonnet-5-5",
-  "openai:gpt-6-luna",
+/**
+ * 후보 하나 = `"공급사:모델명"` 또는 `"공급사:모델명#추론정도"`(예: `google:gemini-3.5-flash#medium`).
+ * `#` 뒤가 없으면 채팅과 같은 추론 정도(CHAT_REASONING)로 부른다. 같은 모델을 추론만 다르게 나란히 비교할 수 있다.
+ */
+export type CompareCandidate = string;
+
+export const COMPARE_REASONING_LEVELS = ["none", "minimal", "low", "medium", "high"] as const;
+export type CompareReasoning = (typeof COMPARE_REASONING_LEVELS)[number];
+
+/** 비교할 때의 기본 추론 정도: 실제 채팅과 같은 값 */
+export const COMPARE_REASONING: CompareReasoning = CHAT_REASONING;
+
+/**
+ * 기본 후보 4종 — 추론 실효성 비교(2026-12-01 사용자 결정).
+ * 1차 비교(모델 5종, 추론 끔)로 기본 Gemini 3.5 Flash·선택 Claude Sonnet 5.5를 정했고,
+ * 2차로 두 모델을 추론 끔/중간으로 나눠 추론이 답 품질을 올리는지 잰다.
+ * 1차 후보: gemini-3.5-flash-lite, gemini-3.5-flash, claude-haiku-5-5, claude-sonnet-5-5, gpt-6-luna
+ */
+export const DEFAULT_COMPARE_MODELS: CompareCandidate[] = [
+  "google:gemini-3.5-flash#none",
+  "google:gemini-3.5-flash#medium",
+  "anthropic:claude-sonnet-5-5#none",
+  "anthropic:claude-sonnet-5-5#medium",
 ];
 
-/** 비교할 때의 추론 정도: 실제 채팅과 같은 값(모든 후보 같은 조건) */
-export const COMPARE_REASONING = CHAT_REASONING;
+/** 후보 문자열 → 부를 모델과 추론 정도. 형식이 틀리면 오류 */
+export function parseCandidate(candidate: string): {
+  candidate: CompareCandidate;
+  modelId: ModelId;
+  reasoning: CompareReasoning;
+  /** 후보에 추론 정도를 적었는가(화면 표시용) */
+  explicit: boolean;
+} {
+  const [model, level, ...rest] = candidate.trim().split("#");
+  if (rest.length > 0) throw new CompareConfigError(`후보 "${candidate}"에 #이 두 번 있습니다.`);
+  const modelId = parseModelId(model).id;
+  if (level === undefined) {
+    return { candidate: modelId, modelId, reasoning: COMPARE_REASONING, explicit: false };
+  }
+  const reasoning = level.trim() as CompareReasoning;
+  if (!COMPARE_REASONING_LEVELS.includes(reasoning)) {
+    throw new CompareConfigError(
+      `후보 "${candidate}"의 추론 정도는 ${COMPARE_REASONING_LEVELS.join(", ")} 중 하나여야 합니다.`,
+    );
+  }
+  return { candidate: `${modelId}#${reasoning}`, modelId, reasoning, explicit: true };
+}
+
+/** 화면에 보일 후보 이름: `google:gemini-3.5-flash · 추론 medium` */
+export function candidateName(candidate: string): string {
+  const [model, level] = candidate.split("#");
+  return level ? `${model} · 추론 ${level}` : model;
+}
+
+/**
+ * 추론을 켠 후보의 출력 상한 여유. 추론 토큰도 출력 상한(maxOutputTokens)에 포함되는 공급사가 있어,
+ * 상한을 그대로 두면 추론을 켠 쪽만 답이 잘려 불리해진다.
+ */
+export const REASONING_OUTPUT_HEADROOM = 8192;
 
 /** 점수 항목(블라인드). 비용은 점수가 아니라 토큰 기록으로 계산해 결과에서 보여 준다 */
 export const SCORE_FIELDS = [
@@ -51,15 +99,15 @@ export class CompareConfigError extends Error {
 }
 
 /** `LLM_COMPARE_MODELS`(쉼표로 구분) → 후보 목록. 비면 기본 후보. 형식·개수·중복을 검사한다 */
-export function parseCompareModels(raw: string | undefined | null): ModelId[] {
+export function parseCompareModels(raw: string | undefined | null): CompareCandidate[] {
   const items = (raw ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  if (items.length === 0) return [...DEFAULT_COMPARE_MODELS];
-  const ids = items.map((s) => parseModelId(s).id);
+  const source = items.length === 0 ? DEFAULT_COMPARE_MODELS : items;
+  const ids = source.map((s) => parseCandidate(s).candidate);
   if (new Set(ids).size !== ids.length) {
-    throw new CompareConfigError("LLM_COMPARE_MODELS에 같은 모델이 두 번 들어 있습니다.");
+    throw new CompareConfigError("LLM_COMPARE_MODELS에 같은 후보가 두 번 들어 있습니다.");
   }
   if (ids.length < MIN_COMPARE_MODELS || ids.length > MAX_COMPARE_MODELS) {
     throw new CompareConfigError(
@@ -192,14 +240,15 @@ export function summarize(
     const scores = Object.fromEntries(
       SCORE_FIELDS.map((f) => [f.key, round(mean(mine.map((r) => r[f.key])), 2)]),
     ) as Record<ScoreKey, number | null>;
+    const priceKey = model.split("#")[0];
     const costs = mine.map((r) =>
       estimateCostUsd(
-        model,
+        priceKey,
         { inputTokens: r.inputTokens, outputTokens: r.outputTokens, cachedTokens: r.cachedTokens },
         prices,
       ),
     );
-    const costUsd = prices[model]
+    const costUsd = prices[priceKey]
       ? Math.round(costs.reduce((a: number, c) => a + (c ?? 0), 0) * 1e10) / 1e10
       : null;
     return {

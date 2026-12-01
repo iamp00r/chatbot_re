@@ -5,7 +5,9 @@ import {
   buildComparePrompt,
   buildLabelHistory,
   CompareConfigError,
+  candidateName,
   DEFAULT_COMPARE_MODELS,
+  parseCandidate,
   labelOf,
   parseCompareModels,
   shuffle,
@@ -15,10 +17,10 @@ import {
 import { DEMO_SCENARIO, getScenario } from "@/lib/compare/scenarios";
 
 describe("parseCompareModels", () => {
-  it("비우면 기본 후보 5종", () => {
+  it("비우면 기본 후보 4종(Gemini Flash·Sonnet × 추론 끔/중간)", () => {
     expect(parseCompareModels(undefined)).toEqual(DEFAULT_COMPARE_MODELS);
     expect(parseCompareModels(" , ")).toEqual(DEFAULT_COMPARE_MODELS);
-    expect(DEFAULT_COMPARE_MODELS).toHaveLength(5);
+    expect(DEFAULT_COMPARE_MODELS).toHaveLength(4);
   });
 
   it("쉼표로 나누고 공백을 정리한다", () => {
@@ -32,9 +34,41 @@ describe("parseCompareModels", () => {
     expect(() => parseCompareModels("mistral:x,google:a")).toThrow(/mistral/);
     expect(() => parseCompareModels("google:a")).toThrow(CompareConfigError);
     expect(() => parseCompareModels("google:a,google:a")).toThrow(/두 번/);
+    // 추론 정도가 다르면 다른 후보, 같으면 중복
+    expect(parseCompareModels("google:a#none,google:a#medium")).toEqual([
+      "google:a#none",
+      "google:a#medium",
+    ]);
+    expect(() => parseCompareModels("google:a#low,google:a#low")).toThrow(/두 번/);
     expect(() =>
       parseCompareModels(Array.from({ length: 7 }, (_, i) => `google:m${i}`).join(",")),
     ).toThrow(/2~6/);
+  });
+});
+
+describe("parseCandidate · candidateName", () => {
+  it("#뒤는 추론 정도, 없으면 채팅과 같은 none", () => {
+    expect(parseCandidate("google:gemini-3.5-flash#medium")).toMatchObject({
+      candidate: "google:gemini-3.5-flash#medium",
+      modelId: "google:gemini-3.5-flash",
+      reasoning: "medium",
+    });
+    expect(parseCandidate(" anthropic:claude-sonnet-5-5 ")).toMatchObject({
+      candidate: "anthropic:claude-sonnet-5-5",
+      reasoning: "none",
+      explicit: false,
+    });
+  });
+
+  it("모르는 추론 정도·#두 번·모르는 공급사는 오류", () => {
+    expect(() => parseCandidate("google:a#max")).toThrow(CompareConfigError);
+    expect(() => parseCandidate("google:a#low#high")).toThrow(/두 번/);
+    expect(() => parseCandidate("mistral:a#low")).toThrow(/mistral/);
+  });
+
+  it("화면 이름", () => {
+    expect(candidateName("google:a#medium")).toBe("google:a · 추론 medium");
+    expect(candidateName("google:a")).toBe("google:a");
   });
 });
 
@@ -163,6 +197,11 @@ describe("summarize", () => {
       scores: { score_character: 2, score_length: null },
     });
     expect(b.costUsd).toBeNull(); // 단가표에 없음
+  });
+
+  it("추론 정도가 붙은 후보도 모델 단가로 비용을 낸다", () => {
+    const [a] = summarize(["google:x#medium", "google:x#none"], [row({})], prices);
+    expect(a.costUsd).toBe(0.002); // 1000×1 + 100×10
   });
 
   it("점수가 없으면 null", () => {

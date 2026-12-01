@@ -5,8 +5,8 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { signInAs } from "./support/session";
 
 /**
- * 모델 블라인드 비교(M1-13). E2E는 가짜 모델이라 후보 5개가 모두 같은 가짜 답을 하지만,
- * 이름표(A~E)·점수·공개 흐름과 "공개 전에는 모델 이름이 화면에 없다"를 확인한다.
+ * 모델 블라인드 비교(M1-13). E2E는 가짜 모델이라 후보 4개(기본: 2개 모델 × 추론 끔/중간)가 모두 같은 가짜 답을 하지만,
+ * 이름표(A~D)·점수·공개 흐름과 "공개 전에는 모델 이름이 화면에 없다"를 확인한다.
  */
 
 function shown(page: Page) {
@@ -21,7 +21,7 @@ async function signUp(page: Page, context: BrowserContext, baseURL: string, nick
   await expect(page).toHaveURL(/\/$/);
 }
 
-test("비교 시작 → 대본 대사 보내기 → 이름 가린 답 5개에 점수 → 공개하면 모델과 결과", async ({
+test("비교 시작 → 대본 대사 보내기 → 이름 가린 답 4개에 점수 → 공개하면 모델과 결과", async ({
   page,
   context,
   baseURL,
@@ -43,7 +43,7 @@ test("비교 시작 → 대본 대사 보내기 → 이름 가린 답 5개에 �
   // 고쳐 보내면 그 대사가 모든 후보에 간다(가짜 모델은 받은 말을 되풀이한다)
   await box.fill("안녕하세요, 잠깐 비 좀 피할게요.");
   await main.getByRole("button", { name: "모두에게 보내기" }).click();
-  for (const label of ["A", "B", "C", "D", "E"]) {
+  for (const label of ["A", "B", "C", "D"]) {
     const card = main.getByRole("article", { name: `턴 1 ${label}` });
     await expect(card).toContainText("잠깐 비 좀 피할게요");
     await expect(card).toContainText("첫 글자");
@@ -51,7 +51,7 @@ test("비교 시작 → 대본 대사 보내기 → 이름 가린 답 5개에 �
   // 공개 전에는 모델 이름이 화면에 없다
   await expect(main).not.toContainText("gemini");
   await expect(main).not.toContainText("claude");
-  await expect(main).not.toContainText("gpt");
+  await expect(main).not.toContainText("추론");
 
   // 다음 턴은 대본 2번째 줄
   await expect(box).toHaveValue(/읽을 만한 책 하나 추천/);
@@ -86,10 +86,9 @@ test("비교 시작 → 대본 대사 보내기 → 이름 가린 답 5개에 �
 
   const results = shown(page).getByRole("region", { name: "비교 결과" });
   await expect(results).toBeVisible();
-  await expect(results).toContainText("gemini-3.5-flash-lite");
-  await expect(results).toContainText("claude-sonnet-5-5");
-  await expect(results).toContainText("gpt-6-luna");
-  await expect(results.getByRole("row")).toHaveCount(6); // 머리 + 후보 5
+  await expect(results).toContainText("claude-sonnet-5-5 · 추론 medium");
+  await expect(results).toContainText("gemini-3.5-flash · 추론 none");
+  await expect(results.getByRole("row")).toHaveCount(5); // 머리 + 후보 4
   // 공개 뒤에는 입력칸이 없고 점수 버튼이 잠긴다
   await expect(shown(page).getByRole("textbox", { name: "내 대사" })).toHaveCount(0);
   await expect(

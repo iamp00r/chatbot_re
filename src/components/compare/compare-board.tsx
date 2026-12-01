@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { SCORE_FIELDS, type ScoreKey } from "@/lib/compare/compare";
+import { candidateName, SCORE_FIELDS, type ScoreKey } from "@/lib/compare/compare";
 import { cn } from "@/lib/utils";
 
 /** 화면에 넘기는 답. 공개 전에는 model이 null(블라인드) */
@@ -299,7 +299,9 @@ function ReplyCard({
         <span className="font-semibold">
           {reply.label}
           {reply.model && (
-            <span className="ml-2 text-sm font-normal text-muted-foreground">{reply.model}</span>
+            <span className="ml-2 text-sm font-normal text-muted-foreground">
+              {candidateName(reply.model)}
+            </span>
           )}
         </span>
         <span className="text-xs text-muted-foreground">

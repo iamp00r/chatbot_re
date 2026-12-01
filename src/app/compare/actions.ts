@@ -10,15 +10,15 @@ import { getTodayUsage } from "@/lib/chat/turn";
 import {
   buildComparePrompt,
   buildLabelHistory,
-  COMPARE_REASONING,
   labelOf,
+  parseCandidate,
   parseCompareModels,
+  REASONING_OUTPUT_HEADROOM,
   SCORE_FIELDS,
   shuffle,
 } from "@/lib/compare/compare";
 import { getMyComparison } from "@/lib/compare/queries";
 import { DEMO_SCENARIO, getScenario } from "@/lib/compare/scenarios";
-import { parseModelId } from "@/lib/llm/config";
 import { errorToText, stream } from "@/lib/llm/gateway";
 import { createClient } from "@/lib/supabase/server";
 
@@ -110,6 +110,7 @@ export async function runCompareTurn(comparisonId: string, content: string): Pro
   const rows = await Promise.all(
     comparison.models.map(async (model, i) => {
       const label = labelOf(i);
+      const { modelId, reasoning } = parseCandidate(model);
       const prompt = buildComparePrompt(
         scenario,
         buildLabelHistory(scenario, turns, comparison.replies, label),
@@ -121,13 +122,17 @@ export async function runCompareTurn(comparisonId: string, content: string): Pro
             purpose: "chat",
             logPurpose: "compare",
             ownerId: user.id,
-            useModel: parseModelId(model).id,
+            useModel: modelId,
           },
           {
             instructions: prompt.instructions,
             messages: prompt.messages,
-            maxOutputTokens: MAX_OUTPUT_TOKENS,
-            reasoning: COMPARE_REASONING,
+            // 추론을 켠 후보는 추론 토큰 몫만큼 상한을 늘려 답 자체의 상한을 같게 맞춘다
+            maxOutputTokens:
+              reasoning === "none"
+                ? MAX_OUTPUT_TOKENS
+                : MAX_OUTPUT_TOKENS + REASONING_OUTPUT_HEADROOM,
+            reasoning,
           },
           {
             onSettled: async (outcome) => {
