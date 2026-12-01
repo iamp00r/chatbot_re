@@ -290,3 +290,43 @@ export async function selectVariant(
   });
   if (error) throw ruleError(error);
 }
+
+export type EditedMessage = { id: string; content: string; editedAt: string | null };
+
+/** 메시지 수정 실패 이유 (DB 함수 edit_message의 오류 코드 → 화면 문구, M1-8) */
+export class EditRuleError extends Error {
+  constructor(
+    readonly code: "not_found" | "invalid" | "too_long",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** DB 함수 edit_message: 활성 메시지의 내용을 바꾸고 edited_at을 남긴다(같은 내용이면 그대로) */
+export async function editMessage(
+  supabase: SupabaseClient,
+  roomId: string,
+  messageId: string,
+  content: string,
+): Promise<EditedMessage> {
+  const { data, error } = await supabase.rpc("edit_message", {
+    p_room_id: roomId,
+    p_message_id: messageId,
+    p_content: content,
+  });
+  if (error) {
+    switch (error.code) {
+      case "P0002":
+        throw new EditRuleError("not_found", "메시지를 찾을 수 없어요. 새로고침해 보세요.");
+      case "22023":
+        throw new EditRuleError("invalid", "내용을 입력하세요.");
+      case "22001":
+        throw new EditRuleError("too_long", "글자 수 한도를 넘었어요.");
+      default:
+        throw new Error(error.message);
+    }
+  }
+  const v = data as { id: string; content: string; editedAt: string | null };
+  return { id: v.id, content: v.content, editedAt: v.editedAt };
+}

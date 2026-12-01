@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { requireProfile } from "@/lib/auth/dal";
+import { EditRuleError, editMessage, type EditedMessage } from "@/lib/chat/turn";
 import { createClient } from "@/lib/supabase/server";
 
 export type StartRoomState = { error: string | null };
@@ -74,4 +75,31 @@ export async function getSavedReply(roomId: string, messageId: string): Promise<
     content: msg.data.content as string,
     aborted: reason === null ? null : reason === "aborted",
   };
+}
+
+export type EditMessageResult = { ok: true; message: EditedMessage } | { ok: false; error: string };
+
+/**
+ * 메시지 수정 (M1-8, F-CH-3). 명세 §9의 `PATCH /rooms/:id/messages/:msgId`를 서버 액션으로 만들었다.
+ * 규칙(활성 메시지만, 빈 글·글자 수, edited_at)은 DB 함수 edit_message가 지키고, 사용자 JWT로 부르므로 RLS가 적용된다.
+ */
+export async function editRoomMessage(
+  roomId: string,
+  messageId: string,
+  content: string,
+): Promise<EditMessageResult> {
+  await requireProfile();
+  if (!idSchema.safeParse(roomId).success || !idSchema.safeParse(messageId).success) {
+    return { ok: false, error: "메시지를 찾을 수 없어요." };
+  }
+  if (typeof content !== "string") return { ok: false, error: "내용을 입력하세요." };
+
+  const supabase = await createClient();
+  try {
+    return { ok: true, message: await editMessage(supabase, roomId, messageId, content) };
+  } catch (error) {
+    if (error instanceof EditRuleError) return { ok: false, error: error.message };
+    console.error("[rooms] 메시지 수정 실패", error);
+    return { ok: false, error: "고치지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
 }
