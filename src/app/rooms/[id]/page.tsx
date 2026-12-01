@@ -37,7 +37,7 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <>
-      <header className="flex flex-col gap-1">
+      <header className="flex flex-col gap-1 border-b pb-4">
         <nav className="flex min-w-0 gap-2 text-sm text-muted-foreground">
           <Link href="/rooms" className="hover:underline">
             ← 내 채팅방
@@ -62,7 +62,7 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
         </p>
       </header>
 
-      {/* AI 생성 표시(M1-12): 스크롤해도 화면 위에 붙어 있다 */}
+      {/* AI 생성 표시(M1-12): 대화 맨 앞에 한 번 고지, 스크롤하면 함께 올라간다 */}
       <AiNotice />
 
       <RoomChat
