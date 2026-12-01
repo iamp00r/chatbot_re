@@ -351,6 +351,50 @@ test("메시지 삭제: 지금 보이는 답 하나만 지우고, 10개를 다 �
     .toEqual(["리아어서 오세요.", "손님다시 하나"]);
 });
 
+test("여기로 되감기: 그 메시지 뒤가 사라지고, 그 지점부터 다시 이어 간다", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await startRoom(page, context, baseURL!);
+  const room = shown(page);
+  const say = async (text: string) => {
+    await room.getByRole("textbox", { name: "메시지" }).fill(text);
+    await room.getByRole("button", { name: "보내기" }).click();
+    await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  };
+  await say("다시 하나");
+  await say("다시 둘");
+  await expect(items(page)).toHaveCount(6);
+  const firstReply = (await items(page).nth(3).locator("[data-message-body]").innerText()).trim();
+
+  // 마지막 메시지에는 ⋮ 메뉴가 없다(되감을 것이 없다)
+  await expect(items(page).last().getByRole("button", { name: /메뉴$/ })).toHaveCount(0);
+
+  // 첫 답(4번째)으로 되감기: 확인 창에 사라질 수(2개). 취소하면 그대로
+  page.once("dialog", (d) => {
+    expect(d.message()).toContain("메시지 2개가 사라져요");
+    void d.dismiss();
+  });
+  await (await openMenu(page, 3)).getByRole("menuitem", { name: "여기로 되감기" }).click();
+  await expect(items(page)).toHaveCount(6);
+
+  page.once("dialog", (d) => void d.accept());
+  await (await openMenu(page, 3)).getByRole("menuitem", { name: "여기로 되감기" }).click();
+  await expect(items(page)).toHaveCount(4);
+  // 되감은 지점의 답이 마지막이 되어 다시 생성·도구 줄이 생긴다
+  await expect(items(page).last().getByRole("button", { name: "다시 생성" })).toBeVisible();
+
+  // 새로고침해도 되감긴 상태, 그 지점부터 이어서 말할 수 있다
+  await page.reload();
+  await expect(items(page)).toHaveCount(4);
+  await say("셋째로 이어서");
+  await expect(items(page)).toHaveCount(6);
+  await expect
+    .poll(async () => (await transcript(page)).slice(2, 5))
+    .toEqual(["손님다시 하나", "리아" + firstReply, "손님셋째로 이어서"]);
+});
+
 test("빈 메시지는 보낼 수 없고, 2,000자를 넘으면 막는다", async ({ page, context, baseURL }) => {
   await startRoom(page, context, baseURL!);
   const room = shown(page);

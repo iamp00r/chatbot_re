@@ -12,7 +12,7 @@ import { MessageItem, TOOL_BUTTON, ToolLabel } from "./message-item";
 /**
  * 채팅 화면의 대화 목록 + 입력칸 (M1-5). 메시지는 서술 형식으로 그리고 옆에 아바타를 붙인다(M1-6).
  * 마지막 캐릭터 답(인트로 제외) 아래에는 후보 넘기기(‹ 2/3 ›)와 "다시 생성"(M1-7).
- * 그 아래 도구 줄에 수정·삭제(M1-8)도 함께 있고, 위의 메시지들은 말풍선 옆 ⋮ 메뉴로. 메시지 그리기는 `message-item.tsx`.
+ * 그 아래 도구 줄에 수정·삭제(M1-8)도 함께 있고, 위의 메시지들은 말풍선 옆 ⋮ 메뉴(수정·여기로 되감기·삭제). 메시지 그리기는 `message-item.tsx`.
  * 서버 컴포넌트(`/rooms/[id]/page.tsx`)가 저장된 메시지를 읽어 넘기고, 이후는 이 컴포넌트가 이어 그린다.
  */
 
@@ -39,7 +39,7 @@ export function RoomChat({
   introLastSeq,
 }: Props) {
   const speakerId = characters[0]?.id ?? null;
-  const { messages, status, error, send, regenerate, selectVariant, edit, remove, stop } =
+  const { messages, status, error, send, regenerate, selectVariant, edit, remove, rewind, stop } =
     useRoomStream(roomId, initialMessages, speakerId);
   const [draft, setDraft] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
@@ -85,6 +85,8 @@ export function RoomChat({
               canAct={!busy && isSettled(m) && isSaved(m)}
               onEdit={(content) => edit(m.id, content)}
               onDelete={() => remove(m.id)}
+              laterCount={messages.length - 1 - i}
+              onRewind={() => rewind(m.seq)}
               variantTools={
                 isLastReply && (
                   <VariantControls
