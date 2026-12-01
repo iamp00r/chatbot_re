@@ -63,6 +63,7 @@ describe("시나리오", () => {
     expect(parsed.map((l) => l.role)).toEqual(["user", "narrator", "char", "user", "char"]);
     expect(getScenario(DEMO_SCENARIO.id)).toBe(DEMO_SCENARIO);
     expect(getScenario("없음")).toBeNull();
+    expect(getScenario("__proto__")).toBeNull();
   });
 });
 

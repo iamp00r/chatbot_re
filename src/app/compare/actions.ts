@@ -71,6 +71,17 @@ export async function runCompareTurn(comparisonId: string, content: string): Pro
   if (comparison.revealedAt) return { error: "결과를 공개한 비교에는 더 보낼 수 없어요." };
   const scenario = getScenario(comparison.scenarioId);
   if (!scenario) return { error: "시나리오를 찾을 수 없어요." };
+  // 후보는 서버 설정(LLM_COMPARE_MODELS)에 있는 모델만 부른다. 사용자가 DB에 직접 다른 모델 이름을 넣어
+  // 운영자의 API 키로 비싼 모델을 부르는 것을 막는다(보안 검토)
+  let allowed: Set<string>;
+  try {
+    allowed = new Set(parseCompareModels(process.env.LLM_COMPARE_MODELS));
+  } catch {
+    return { error: "후보 모델 설정이 잘못됐어요." };
+  }
+  if (!comparison.models.every((m) => allowed.has(m))) {
+    return { error: "지금 설정에 없는 후보가 들어 있어요. 새 비교를 시작하세요." };
+  }
 
   const turn = (comparison.turns.at(-1)?.turn ?? 0) + 1;
   if (turn > scenario.lines.length) {

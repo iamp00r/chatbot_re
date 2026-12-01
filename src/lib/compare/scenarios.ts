@@ -102,5 +102,5 @@ export const COMPARE_SCENARIOS: Record<string, CompareScenario> = {
 };
 
 export function getScenario(id: string): CompareScenario | null {
-  return COMPARE_SCENARIOS[id] ?? null;
+  return Object.hasOwn(COMPARE_SCENARIOS, id) ? COMPARE_SCENARIOS[id] : null;
 }
