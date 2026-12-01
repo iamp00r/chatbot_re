@@ -104,6 +104,8 @@ export function CompareBoard({
       if (result?.error) setError(result.error);
       setConfirm(null);
       router.refresh();
+      // 공개하면 맨 위의 결과 표를 바로 보게 한다
+      if (kind === "reveal" && !result?.error) window.scrollTo({ top: 0 });
     });
   };
 
