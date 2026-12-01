@@ -196,6 +196,8 @@ export const rooms = pgTable("rooms", {
   nextSeq: seq("next_seq").notNull().default(1),
   introLastSeq: seq("intro_last_seq").notNull().default(0), // 인트로 마지막 seq(M1-7, 재생성 대상에서 뺀다)
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
+  // 최근 대화 시각(M1-11, 목록 정렬). 메시지가 생길 때 트리거가 올린다
+  lastMessageAt: timestamp("last_message_at", { withTimezone: true }).notNull().defaultNow(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -379,8 +381,10 @@ export const memoryJobs = pgTable("memory_jobs", {
 
 export const generationLogs = pgTable("generation_logs", {
   id: uuid("id").primaryKey().defaultRandom(),
-  roomId: uuid("room_id").references(() => rooms.id, { onDelete: "cascade" }),
-  messageId: uuid("message_id").references(() => messages.id, { onDelete: "cascade" }),
+  // 방·메시지를 지워도 사용량 기록은 남는다(M1-11): set null + owner_id
+  ownerId: uuid("owner_id").references(() => profiles.id, { onDelete: "cascade" }),
+  roomId: uuid("room_id").references(() => rooms.id, { onDelete: "set null" }),
+  messageId: uuid("message_id").references(() => messages.id, { onDelete: "set null" }),
   purpose: text("purpose").notNull(), // chat / extract / summarize / moderate
   model: text("model").notNull(),
   prompt: jsonb("prompt").notNull(),

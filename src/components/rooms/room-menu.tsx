@@ -1,0 +1,190 @@
+"use client";
+
+import { EllipsisVerticalIcon, PencilIcon, Trash2Icon } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+
+import { deleteRoom, renameRoom } from "@/app/rooms/actions";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ROOM_TITLE_MAX } from "@/lib/rooms/fields";
+
+/**
+ * 채팅방 ⋮ 메뉴(M1-11, F-CH-8): 이름 바꾸기·지우기. 목록의 줄마다, 채팅 화면 머리에 붙는다.
+ * - 이름 바꾸기: 대화 상자. 비우면 작품 제목으로 돌아간다.
+ * - 지우기: 확인 창. 지우면 목록은 새로 읽고, 채팅 화면에서는 목록(/rooms)으로 간다.
+ */
+export function RoomMenu({
+  roomId,
+  title,
+  customTitle,
+  storyTitle,
+  afterDelete,
+}: {
+  roomId: string;
+  /** 지금 보이는 이름 */
+  title: string;
+  /** 사용자가 정한 이름(없으면 null) — 이름 칸의 처음 값 */
+  customTitle: string | null;
+  storyTitle: string;
+  /** "refresh": 지금 화면을 새로 읽는다(목록) / "list": 목록으로 간다(채팅 화면) */
+  afterDelete: "refresh" | "list";
+}) {
+  const router = useRouter();
+  const [renaming, setRenaming] = useState(false);
+  const [pending, startTransition] = useTransition();
+
+  const onDelete = () => {
+    if (
+      !window.confirm(`"${title}" 채팅방을 지울까요? 대화 내용이 모두 사라지고 되돌릴 수 없어요.`)
+    ) {
+      return;
+    }
+    startTransition(async () => {
+      const result = await deleteRoom(roomId);
+      if (!result.ok) {
+        window.alert(result.error);
+        return;
+      }
+      if (afterDelete === "list") router.replace("/rooms");
+      else router.refresh();
+    });
+  };
+
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8 shrink-0 text-muted-foreground"
+            aria-label={`${title} 채팅방 메뉴`}
+            disabled={pending}
+          >
+            <EllipsisVerticalIcon />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={() => setRenaming(true)}>
+            <PencilIcon />
+            이름 바꾸기
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onDelete}>
+            <Trash2Icon />
+            삭제
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {renaming && (
+        <RenameDialog
+          roomId={roomId}
+          customTitle={customTitle}
+          storyTitle={storyTitle}
+          onClose={() => setRenaming(false)}
+          onSaved={() => {
+            setRenaming(false);
+            router.refresh();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function RenameDialog({
+  roomId,
+  customTitle,
+  storyTitle,
+  onClose,
+  onSaved,
+}: {
+  roomId: string;
+  customTitle: string | null;
+  storyTitle: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [value, setValue] = useState(customTitle ?? storyTitle);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+  const length = [...value.trim()].length;
+
+  const onSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    startTransition(async () => {
+      const result = await renameRoom(roomId, value);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      onSaved();
+    });
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>이름 바꾸기</DialogTitle>
+          <DialogDescription>비워 두면 작품 제목({storyTitle})으로 보여요.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={onSubmit} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="room-title">채팅방 이름</Label>
+            <Input
+              id="room-title"
+              value={value}
+              onChange={(e) => {
+                setValue(e.target.value);
+                setError(null);
+              }}
+              placeholder={storyTitle}
+              autoFocus
+              aria-invalid={length > ROOM_TITLE_MAX || undefined}
+              aria-describedby="room-title-count"
+            />
+            <p
+              id="room-title-count"
+              className={
+                length > ROOM_TITLE_MAX
+                  ? "text-right text-xs text-destructive"
+                  : "text-right text-xs text-muted-foreground"
+              }
+            >
+              {length} / {ROOM_TITLE_MAX}
+            </p>
+          </div>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
+              취소
+            </Button>
+            <Button type="submit" disabled={pending || length > ROOM_TITLE_MAX}>
+              {pending ? "저장 중…" : "저장"}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

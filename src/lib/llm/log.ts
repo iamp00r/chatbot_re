@@ -15,6 +15,8 @@ export type GenerationLogEntry = {
   model: string;
   /** 모델에 보낸 내용 전체 (instructions + messages/prompt, 구조화 출력이면 스키마 이름) */
   prompt: unknown;
+  /** 호출한 사용자(M1-11). 방이 지워져도 사용량을 본인 것으로 읽는다 */
+  ownerId?: string | null;
   roomId?: string | null;
   messageId?: string | null;
   injectedMemoryIds?: string[];
@@ -40,6 +42,7 @@ export const dbLogWriter: LogWriter = async (entry) => {
       purpose: entry.purpose,
       model: entry.model,
       prompt: entry.prompt ?? null,
+      ownerId: entry.ownerId ?? null,
       roomId: entry.roomId ?? null,
       messageId: entry.messageId ?? null,
       injectedMemoryIds: entry.injectedMemoryIds ?? [],

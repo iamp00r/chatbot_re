@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const { text, metrics } = await generate(
-      { purpose, logPurpose: "test" },
+      { purpose, logPurpose: "test", ownerId: user.id },
       {
         instructions: "한국어로 한 문장만 답한다.",
         prompt: "연결 확인입니다. 짧게 인사해 주세요.",

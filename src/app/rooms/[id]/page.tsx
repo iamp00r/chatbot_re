@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { requireProfile } from "@/lib/auth/dal";
 import { RoomChat } from "@/components/chat/room-chat";
+import { RoomMenu } from "@/components/rooms/room-menu";
 import { getMyRoom } from "@/lib/rooms/queries";
 
 export const metadata: Metadata = { title: "채팅 · Loom" };
@@ -36,13 +37,25 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
   return (
     <>
       <header className="flex flex-col gap-1 border-b pb-4">
-        <Link
-          href={`/stories/${room.storyId}`}
-          className="text-sm text-muted-foreground hover:underline"
-        >
-          ← {room.storyTitle}
-        </Link>
-        <h1 className="text-xl font-semibold tracking-tight">{room.title}</h1>
+        <nav className="flex min-w-0 gap-2 text-sm text-muted-foreground">
+          <Link href="/rooms" className="hover:underline">
+            ← 내 채팅방
+          </Link>
+          <span aria-hidden>·</span>
+          <Link href={`/stories/${room.storyId}`} className="truncate hover:underline">
+            작품: {room.storyTitle}
+          </Link>
+        </nav>
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight">{room.title}</h1>
+          <RoomMenu
+            roomId={room.id}
+            title={room.title}
+            customTitle={room.customTitle}
+            storyTitle={room.storyTitle}
+            afterDelete="list"
+          />
+        </div>
         <p className="text-sm text-muted-foreground">
           {room.characters.map((c) => c.name).join(", ")} · 나: {myName}
         </p>

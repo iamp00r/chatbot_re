@@ -1,6 +1,7 @@
 import "server-only";
 
 import { isOwnStorageAvatarUrl } from "@/lib/characters/avatar";
+import { displayRoomTitle } from "@/lib/rooms/fields";
 import { requireSupabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
@@ -23,7 +24,10 @@ export type RoomMessage = {
 
 export type RoomView = {
   id: string;
+  /** 화면에 보일 이름(정한 이름, 없으면 작품 제목) */
   title: string;
+  /** 사용자가 정한 이름. 없으면 null(M1-11 이름 바꾸기 칸의 처음 값) */
+  customTitle: string | null;
   storyId: string;
   storyTitle: string;
   /** 페르소나가 없으면 null(화면에서는 닉네임) */
@@ -97,7 +101,8 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
 
   return {
     id: room.id,
-    title: room.title ?? room.stories?.title ?? "채팅방",
+    title: displayRoomTitle(room.title, room.stories?.title ?? null),
+    customTitle: room.title,
     storyId: room.story_id,
     storyTitle: room.stories?.title ?? "",
     personaName: room.personas?.name ?? null,
@@ -140,20 +145,25 @@ export type RoomSummary = {
   id: string;
   title: string;
   personaName: string | null;
-  createdAt: string;
+  lastMessageAt: string;
 };
 
-/** 이 작품으로 만든 내 채팅방(최근 순). 전체 채팅방 목록은 M1-11. */
+/** 이 작품으로 만든 내 채팅방(최근 대화 순). 전체 채팅방 목록은 `listMyRooms`(M1-11). */
 export async function listMyRoomsForStory(userId: string, storyId: string): Promise<RoomSummary[]> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("rooms")
-    .select("id, title, created_at, personas(name)")
+    .select("id, title, last_message_at, personas(name)")
     .eq("owner_id", userId)
     .eq("story_id", storyId)
-    .order("created_at", { ascending: false })
+    .order("last_message_at", { ascending: false })
     .overrideTypes<
-      { id: string; title: string | null; created_at: string; personas: { name: string } | null }[],
+      {
+        id: string;
+        title: string | null;
+        last_message_at: string;
+        personas: { name: string } | null;
+      }[],
       { merge: false }
     >();
   if (error) throw new Error(`채팅방 목록을 읽지 못했습니다: ${error.message}`);
@@ -161,6 +171,62 @@ export async function listMyRoomsForStory(userId: string, storyId: string): Prom
     id: r.id,
     title: r.title ?? "채팅방",
     personaName: r.personas?.name ?? null,
-    createdAt: r.created_at,
+    lastMessageAt: r.last_message_at,
+  }));
+}
+
+export type RoomListItem = {
+  id: string;
+  /** 화면에 보일 이름(정한 이름, 없으면 작품 제목) */
+  title: string;
+  /** 사용자가 정한 이름. 없으면 null */
+  customTitle: string | null;
+  storyId: string;
+  storyTitle: string;
+  personaName: string | null;
+  characterName: string | null;
+  /** 우리 버킷 주소일 때만, 아니면 null */
+  characterAvatarUrl: string | null;
+  lastMessageAt: string;
+  lastRole: RoomMessage["role"] | null;
+  /** 마지막 메시지 앞부분(최대 120자) */
+  lastContent: string | null;
+};
+
+type RoomListRow = {
+  id: string;
+  title: string | null;
+  story_id: string;
+  story_title: string | null;
+  persona_name: string | null;
+  character_name: string | null;
+  character_avatar_url: string | null;
+  last_message_at: string;
+  last_role: string | null;
+  last_content: string | null;
+};
+
+/**
+ * 내 채팅방 목록(M1-11), 최근 대화 순. DB 함수 `list_my_rooms`(security invoker)가 마지막 메시지까지 한 번에 읽는다.
+ */
+export async function listMyRooms(limit = 100): Promise<RoomListItem[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("list_my_rooms", { p_limit: limit });
+  if (error) throw new Error(`채팅방 목록을 읽지 못했습니다: ${error.message}`);
+  const { url: supabaseUrl } = requireSupabaseEnv();
+  return ((data ?? []) as RoomListRow[]).map((r) => ({
+    id: r.id,
+    title: displayRoomTitle(r.title, r.story_title),
+    customTitle: r.title,
+    storyId: r.story_id,
+    storyTitle: r.story_title ?? "",
+    personaName: r.persona_name,
+    characterName: r.character_name,
+    characterAvatarUrl: isOwnStorageAvatarUrl(r.character_avatar_url, supabaseUrl)
+      ? r.character_avatar_url
+      : null,
+    lastMessageAt: r.last_message_at,
+    lastRole: (r.last_role as RoomMessage["role"] | null) ?? null,
+    lastContent: r.last_content,
   }));
 }
