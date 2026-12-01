@@ -341,6 +341,22 @@ export async function deleteMessage(
   };
 }
 
+/** DB 함수 rewind_room: 그 seq 뒤의 메시지(후보 포함)를 소프트 삭제하고 지운 수를 돌려준다(M1-9) */
+export async function rewindRoom(
+  supabase: SupabaseClient,
+  roomId: string,
+  seq: number,
+): Promise<number> {
+  const { data, error } = await supabase.rpc("rewind_room", { p_room_id: roomId, p_seq: seq });
+  if (error) {
+    if (error.code === "P0002") {
+      throw new EditRuleError("not_found", "메시지를 찾을 수 없어요. 새로고침해 보세요.");
+    }
+    throw new Error(error.message);
+  }
+  return Number(data);
+}
+
 /** DB 함수 edit_message: 활성 메시지의 내용을 바꾸고 edited_at을 남긴다(같은 내용이면 그대로) */
 export async function editMessage(
   supabase: SupabaseClient,

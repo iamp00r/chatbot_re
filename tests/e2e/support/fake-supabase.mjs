@@ -15,6 +15,7 @@
 // - POST   /rest/v1/rpc/begin_turn : 사용자 메시지 저장 + 답장 seq 예약(함수 흉내)
 // - POST   /rest/v1/rpc/begin_regenerate · select_variant : 재생성 예약·후보 고르기(함수 흉내, M1-7)
 // - POST   /rest/v1/rpc/edit_message · delete_message : 메시지 수정·삭제(함수 흉내, M1-8)
+// - POST   /rest/v1/rpc/rewind_room : 되감기(함수 흉내, M1-9)
 // - GET    /rest/v1/generation_logs : 항상 빈 목록(E2E에는 로그를 쓸 DB가 없다)
 // - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품만(함수 흉내)
 // - POST   /storage/v1/object/avatars/<경로> : 업로드(첫 폴더가 본인 id여야 함 — 저장소 정책 흉내)
@@ -521,6 +522,29 @@ async function handleDeleteMessage(req, res, claims) {
   });
 }
 
+/** rewind_room 함수 흉내(M1-9): 그 seq 뒤의 메시지(후보 포함)를 소프트 삭제 */
+async function handleRewind(req, res, claims) {
+  const body = await readBody(req);
+  const room = rooms.get(body?.p_room_id);
+  if (!room || room.owner_id !== claims.sub) {
+    return send(res, 400, { code: "P0002", message: "채팅방을 찾을 수 없습니다" });
+  }
+  const seq = Number(body.p_seq);
+  const active = roomMessages.some(
+    (m) => m.room_id === room.id && m.seq === seq && m.is_selected && !m.deleted_at,
+  );
+  if (!active) return send(res, 400, { code: "P0002", message: "메시지를 찾을 수 없습니다" });
+  const now = new Date().toISOString();
+  let count = 0;
+  for (const m of roomMessages) {
+    if (m.room_id === room.id && m.seq > seq && !m.deleted_at) {
+      m.deleted_at = now;
+      count++;
+    }
+  }
+  return send(res, 200, count);
+}
+
 /** 마지막 활성 메시지(선택된 것 중 seq가 가장 큰 것) */
 function lastActive(roomId) {
   return roomMessages
@@ -787,6 +811,7 @@ const server = createServer(async (req, res) => {
       "/rest/v1/rpc/select_variant",
       "/rest/v1/rpc/edit_message",
       "/rest/v1/rpc/delete_message",
+      "/rest/v1/rpc/rewind_room",
       "/rest/v1/generation_logs",
     ].includes(url.pathname)
   ) {
@@ -799,6 +824,8 @@ const server = createServer(async (req, res) => {
       await handleEditMessage(req, res, claims);
     } else if (url.pathname === "/rest/v1/rpc/delete_message" && req.method === "POST") {
       await handleDeleteMessage(req, res, claims);
+    } else if (url.pathname === "/rest/v1/rpc/rewind_room" && req.method === "POST") {
+      await handleRewind(req, res, claims);
     } else if (url.pathname.startsWith("/rest/v1/rpc/") && !url.pathname.endsWith("start_room")) {
       await handleVariants(req, res, url, claims);
     } else if (url.pathname === "/rest/v1/generation_logs" && req.method === "GET") {

@@ -1,6 +1,6 @@
 "use client";
 
-import { EllipsisVerticalIcon, PencilIcon, Trash2Icon } from "lucide-react";
+import { EllipsisVerticalIcon, PencilIcon, Trash2Icon, Undo2Icon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -35,7 +35,8 @@ export const TOOL_BUTTON =
  *
  * 메시지 도구(M1-8, 검수 2회로 정함):
  * - **마지막 메시지**: 말풍선 아래 도구 줄이 늘 보인다 — 마지막 캐릭터 답이면 후보 넘기기·다시 생성(M1-7)과 수정·삭제.
- * - **그 위의 메시지**: 말풍선 옆 ⋮ 버튼 → 수정·삭제 메뉴. (호버·탭으로 도구 줄을 여는 방식은 불편하다는 검수 의견)
+ * - **그 위의 메시지**: 말풍선 옆 ⋮ 버튼 → 수정·여기로 되감기(M1-9)·삭제 메뉴.
+ *   (호버·탭으로 도구 줄을 여는 방식은 불편하다는 검수 의견)
  * 고치는 중에는 말풍선 자리에 입력칸이 열린다(저장·취소, Esc 취소, Ctrl/⌘+Enter 저장). 고쳤다는 표시는 남기지 않는다.
  * 삭제는 지금 보이는 답 하나만(다시 생성한 다른 답은 남는다).
  */
@@ -48,6 +49,8 @@ export function MessageItem({
   variantTools,
   onEdit,
   onDelete,
+  laterCount,
+  onRewind,
 }: {
   message: ChatMessage;
   name: string;
@@ -62,6 +65,10 @@ export function MessageItem({
   onEdit: (content: string) => Promise<string | null>;
   /** 지우기. 실패하면 보여 줄 문구, 성공하면 null */
   onDelete: () => Promise<string | null>;
+  /** 이 메시지 뒤에 있는 메시지 수(되감기 확인 창에 보여 준다) */
+  laterCount: number;
+  /** 여기로 되감기(M1-9). 실패하면 보여 줄 문구, 성공하면 null */
+  onRewind: () => Promise<string | null>;
 }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -88,6 +95,15 @@ export function MessageItem({
     const failed = await onDelete();
     // 성공하면 이 항목이 바뀌거나(남은 답) 목록에서 빠진다
     setDeleting(false);
+    if (failed) setActionError(failed);
+  }
+
+  async function rewind() {
+    if (!window.confirm(`이 메시지 뒤의 메시지 ${laterCount}개가 사라져요. 여기로 되감을까요?`)) {
+      return;
+    }
+    setActionError(null);
+    const failed = await onRewind();
     if (failed) setActionError(failed);
   }
 
@@ -133,7 +149,12 @@ export function MessageItem({
   );
   // 그 위의 메시지: 말풍선 옆 ⋮ 메뉴
   const menu = !isLast && canAct && !editing && (
-    <MessageMenu label={label} onEdit={startEdit} onDelete={() => void remove()} />
+    <MessageMenu
+      label={label}
+      onEdit={startEdit}
+      onRewind={() => void rewind()}
+      onDelete={() => void remove()}
+    />
   );
   const problem = actionError && (
     <p role="alert" className="text-sm text-destructive not-italic">
@@ -218,14 +239,16 @@ export function MessageItem({
   );
 }
 
-/** 말풍선 옆 ⋮ 메뉴(마지막이 아닌 메시지의 수정·삭제) */
+/** 말풍선 옆 ⋮ 메뉴(마지막이 아닌 메시지의 수정·되감기·삭제) */
 function MessageMenu({
   label,
   onEdit,
+  onRewind,
   onDelete,
 }: {
   label: string;
   onEdit: () => void;
+  onRewind: () => void;
   onDelete: () => void;
 }) {
   return (
@@ -245,6 +268,10 @@ function MessageMenu({
         <DropdownMenuItem onSelect={onEdit}>
           <PencilIcon />
           수정
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onRewind}>
+          <Undo2Icon />
+          여기로 되감기
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={onDelete}>
           <Trash2Icon />

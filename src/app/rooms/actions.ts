@@ -4,7 +4,13 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { requireProfile } from "@/lib/auth/dal";
-import { deleteMessage, EditRuleError, editMessage, type EditedMessage } from "@/lib/chat/turn";
+import {
+  deleteMessage,
+  EditRuleError,
+  editMessage,
+  rewindRoom,
+  type EditedMessage,
+} from "@/lib/chat/turn";
 import { readVariants, type RoomVariant } from "@/lib/rooms/queries";
 import { createClient } from "@/lib/supabase/server";
 
@@ -111,7 +117,7 @@ export type DeleteMessageResult =
       /** 같은 seq에 남은 후보 중 대신 선택된 것. null이면 그 seq가 대화에서 빠졌다 */
       selected: { id: string; variant: number; content: string } | null;
       /** 지운 뒤 마지막이 모델이 만든 캐릭터 답이면 그 후보 전체(스와이프용), 아니면 null */
-      lastVariants: { seq: number; variants: RoomVariant[] } | null;
+      lastVariants: LastReplyVariants;
     }
   | { ok: false; error: string };
 
@@ -139,13 +145,33 @@ export async function deleteRoomMessage(
     return { ok: false, error: "지우지 못했어요. 잠시 뒤 다시 시도하세요." };
   }
 
+  return {
+    ok: true,
+    selected: deleted.selected,
+    lastVariants: await readLastReplyVariants(supabase, user.id, roomId),
+  };
+}
+
+type ServerClient = Awaited<ReturnType<typeof createClient>>;
+export type LastReplyVariants = { seq: number; variants: RoomVariant[] } | null;
+
+/**
+ * 지금 마지막 메시지가 모델이 만든 캐릭터 답이면 그 후보 전체(스와이프용), 아니면 null.
+ * 지우기·되감기로 마지막 메시지가 바뀌면 다시 생성·넘기기가 그 답으로 옮겨 가는데, 화면은 그 후보를 모른다.
+ * 읽기에 실패해도 지우기·되감기는 이미 끝났으므로 null(화면은 보이는 답 하나로, 새로고침하면 맞춰진다).
+ */
+async function readLastReplyVariants(
+  supabase: ServerClient,
+  userId: string,
+  roomId: string,
+): Promise<LastReplyVariants> {
   try {
     const [{ data: room }, { data: last }] = await Promise.all([
       supabase
         .from("rooms")
         .select("intro_last_seq")
         .eq("id", roomId)
-        .eq("owner_id", user.id)
+        .eq("owner_id", userId)
         .maybeSingle(),
       supabase
         .from("messages")
@@ -159,16 +185,41 @@ export async function deleteRoomMessage(
     ]);
     const seq = last ? Number(last.seq) : null;
     if (seq === null || last?.role !== "character" || seq <= Number(room?.intro_last_seq ?? 0)) {
-      return { ok: true, selected: deleted.selected, lastVariants: null };
+      return null;
     }
-    return {
-      ok: true,
-      selected: deleted.selected,
-      lastVariants: { seq, variants: await readVariants(supabase, roomId, seq) },
-    };
+    return { seq, variants: await readVariants(supabase, roomId, seq) };
   } catch (error) {
-    // 지우기는 끝났다. 후보를 못 읽으면 화면은 지금 보이는 답 하나로 둔다(새로고침하면 맞춰진다)
-    console.warn("[rooms] 삭제 뒤 후보 읽기 실패", error);
-    return { ok: true, selected: deleted.selected, lastVariants: null };
+    console.warn("[rooms] 마지막 답 후보 읽기 실패", error);
+    return null;
   }
+}
+
+export type RewindResult =
+  { ok: true; removed: number; lastVariants: LastReplyVariants } | { ok: false; error: string };
+
+/**
+ * 되감기 (M1-9, F-CH-4): 그 seq 뒤의 메시지(재생성 후보 포함)를 소프트 삭제한다(DB 함수 rewind_room).
+ * 명세 §9의 `POST /rooms/:id/rewind`를 서버 액션으로 만들었다(M1-8 수정·삭제와 같이).
+ * 기억 무효화(§6.5)는 M2-8에서 더한다.
+ */
+export async function rewindRoomTo(roomId: string, seq: number): Promise<RewindResult> {
+  const { user } = await requireProfile();
+  if (!idSchema.safeParse(roomId).success || !Number.isSafeInteger(seq) || seq < 1) {
+    return { ok: false, error: "메시지를 찾을 수 없어요." };
+  }
+
+  const supabase = await createClient();
+  let removed: number;
+  try {
+    removed = await rewindRoom(supabase, roomId, seq);
+  } catch (error) {
+    if (error instanceof EditRuleError) return { ok: false, error: error.message };
+    console.error("[rooms] 되감기 실패", error);
+    return { ok: false, error: "되감지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+  return {
+    ok: true,
+    removed,
+    lastVariants: await readLastReplyVariants(supabase, user.id, roomId),
+  };
 }
