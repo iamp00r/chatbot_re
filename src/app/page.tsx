@@ -3,6 +3,7 @@ import { Suspense } from "react";
 
 import { signOut } from "@/app/auth/actions";
 import { Button } from "@/components/ui/button";
+import { RefreshOnReturn } from "@/components/rooms/refresh-on-return";
 import { RoomList } from "@/components/rooms/room-list";
 import { requireProfile } from "@/lib/auth/dal";
 import { listMyRooms } from "@/lib/rooms/queries";
@@ -27,6 +28,8 @@ export default function Home() {
       {/* 세션을 읽는 부분만 요청 시점에 스트리밍한다 */}
       <Suspense fallback={<p className="text-sm text-muted-foreground">불러오는 중…</p>}>
         <Greeting />
+        {/* 채팅방에서 뒤로 가기로 돌아오면 최근 대화를 새로 읽는다(M1-11 검수) */}
+        <RefreshOnReturn />
         <RecentRooms />
         <MyStories />
       </Suspense>

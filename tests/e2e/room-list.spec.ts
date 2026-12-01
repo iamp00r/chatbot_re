@@ -163,3 +163,47 @@ test("남의 채팅방은 목록에 없다", async ({ page, context, baseURL, br
   await expect(shown(otherPage).getByText(/아직 채팅방이 없어요/)).toBeVisible();
   await other.close();
 });
+
+test("뒤로 가기로 돌아와도 목록이 새로 보인다(새로고침 없이)", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const storyUrl = await setUp(page, context, baseURL!);
+
+  // 홈 → 작품 → 대화 시작 → 뒤로(작품) → 뒤로(홈)
+  await page.goto("/");
+  await expect(shown(page).getByRole("region", { name: "최근 대화" })).toHaveCount(0);
+  await shown(page)
+    .getByRole("link", { name: /비 오는 찻집/ })
+    .click();
+  await expect(page).toHaveURL(storyUrl);
+  await expect(shown(page).getByRole("region", { name: "이어서 대화하기" })).toHaveCount(0);
+  await shown(page).getByRole("button", { name: "대화 시작" }).click();
+  await expect(page).toHaveURL(/\/rooms\/[0-9a-f-]{36}$/);
+  const roomA = page.url();
+  await expect(shown(page).getByRole("textbox", { name: "메시지" })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(storyUrl);
+  await expect(
+    shown(page).getByRole("region", { name: "이어서 대화하기" }).getByRole("link"),
+  ).toHaveCount(1);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(
+    shown(page).getByRole("region", { name: "최근 대화" }).getByRole("link"),
+  ).toHaveCount(1);
+
+  // 방을 하나 더 만들고 /rooms → 아래쪽(A)에 들어가 말하기 → 뒤로 → A가 맨 위
+  await startRoom(page, storyUrl);
+  await rename(page, "비 오는 찻집 채팅방 메뉴", "두 번째 방");
+  await page.goto("/rooms");
+  await expect(rows(page).nth(0)).toContainText("두 번째 방");
+  await rows(page).nth(1).getByRole("link").click();
+  await expect(page).toHaveURL(roomA);
+  await send(page, "다녀왔어요.");
+  await page.goBack();
+  await expect(page).toHaveURL(/\/rooms$/);
+  await expect(rows(page).nth(0)).toContainText('"다녀왔어요."라고 하셨죠?');
+  await expect(rows(page).nth(1)).toContainText("두 번째 방");
+});

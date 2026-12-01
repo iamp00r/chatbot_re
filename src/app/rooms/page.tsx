@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 
+import { RefreshOnReturn } from "@/components/rooms/refresh-on-return";
 import { RoomList } from "@/components/rooms/room-list";
 import { requireProfile } from "@/lib/auth/dal";
 import { listMyRooms } from "@/lib/rooms/queries";
@@ -18,6 +19,8 @@ export default function RoomsPage() {
         </Link>
         <h1 className="text-2xl font-semibold tracking-tight">내 채팅방</h1>
       </div>
+      {/* 채팅방에서 뒤로 가기로 돌아오면 목록을 새로 읽는다(M1-11 검수) */}
+      <RefreshOnReturn />
       <Suspense fallback={<p className="text-sm text-muted-foreground">불러오는 중…</p>}>
         <Rooms />
       </Suspense>

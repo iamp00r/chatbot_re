@@ -9,6 +9,7 @@ import { requireProfile } from "@/lib/auth/dal";
 import { parseExampleDialogue } from "@/lib/characters/example-dialogue";
 import { pickDefaultPersona } from "@/lib/personas/fields";
 import { listMyPersonas } from "@/lib/personas/queries";
+import { RefreshOnReturn } from "@/components/rooms/refresh-on-return";
 import { listMyRoomsForStory } from "@/lib/rooms/queries";
 import { VISIBILITY_LABELS } from "@/lib/stories/fields";
 import { getSharedStory } from "@/lib/stories/queries";
@@ -95,6 +96,8 @@ async function StoryView({ params }: { params: Promise<{ id: string }> }) {
         </p>
       )}
 
+      {/* 대화 시작 → 뒤로 가기로 돌아오면 "이어서 대화하기"를 새로 읽는다 */}
+      <RefreshOnReturn />
       {rooms.length > 0 && (
         <section className="flex flex-col gap-2" aria-labelledby="story-rooms">
           <h2 id="story-rooms" className="font-semibold">
