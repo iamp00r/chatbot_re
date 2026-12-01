@@ -478,6 +478,35 @@ test("빈 메시지는 보낼 수 없고, 2,000자를 넘으면 막는다", asyn
   await expect(room.getByText("2,001 / 2,000")).toBeVisible();
 });
 
+test("AI 생성 표시: 대화를 시작하면 맨 앞에 보이고, 스크롤하면 함께 올라가 사라진다", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await startRoom(page, context, baseURL!);
+  const notice = shown(page).getByRole("note", { name: "AI 생성 안내" });
+  await expect(notice).toBeInViewport();
+  await expect(notice).toHaveText("AI가 만든 대화예요. 실제 인물·사실과 다를 수 있어요");
+
+  // 화면을 낮게 하고 두 번 말해 스크롤이 생기게 한 뒤 맨 아래로 → 안내는 따라오지 않는다(몰입, M1-12 검수)
+  await page.setViewportSize({ width: 1280, height: 420 });
+  const input = shown(page).getByRole("textbox", { name: "메시지" });
+  for (const text of ["유자차 한 잔 주세요.", "창가 자리 비어 있나요?"]) {
+    await input.fill(text);
+    await input.press("Enter");
+    await expect(shown(page).getByText(`"${text}"라고 하셨죠?`)).toBeVisible();
+    // 답이 다 끝나 "보내기"가 돌아온 뒤에 다음 말을 보낸다
+    await expect(shown(page).getByRole("button", { name: "보내기" })).toBeVisible();
+  }
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+  await expect(notice).not.toBeInViewport();
+
+  // 맨 위로 올리면 다시 보인다
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(notice).toBeInViewport();
+});
+
 test("로그인하지 않으면 생성 API는 401", async ({ request }) => {
   const res = await request.post(`/api/rooms/${randomUUID()}/generate`, {
     data: { mode: "reply", userMessage: { content: "안녕" } },
