@@ -1,4 +1,9 @@
-import { buildChatPrompt, type BuiltPrompt, type PromptMessage } from "@/lib/chat/prompt-builder";
+import {
+  buildChatPrompt,
+  CHAT_REASONING,
+  type BuiltPrompt,
+  type PromptMessage,
+} from "@/lib/chat/prompt-builder";
 import { parseModelId, type ModelId } from "@/lib/llm/config";
 import { estimateCostUsd, MODEL_PRICES, type ModelPrice } from "@/lib/llm/prices";
 
@@ -26,12 +31,8 @@ export const DEFAULT_COMPARE_MODELS: ModelId[] = [
   "openai:gpt-6-luna",
 ];
 
-/**
- * 비교할 때의 추론(thinking) 정도. 롤플레이 답에는 긴 추론이 필요 없고, 추론 토큰이 답 길이 한도(600)를
- * 먹어 답이 잘리거나 첫 글자가 늦어진다. 모든 후보에 똑같이 "none"(끌 수 없는 모델은 가장 낮게)을 준다.
- * 비교로 고른 모델을 채팅에 쓸 때도 같은 값을 쓴다(docs/decisions/ 기록 참고).
- */
-export const COMPARE_REASONING = "none" as const;
+/** 비교할 때의 추론 정도: 실제 채팅과 같은 값(모든 후보 같은 조건) */
+export const COMPARE_REASONING = CHAT_REASONING;
 
 /** 점수 항목(블라인드). 비용은 점수가 아니라 토큰 기록으로 계산해 결과에서 보여 준다 */
 export const SCORE_FIELDS = [

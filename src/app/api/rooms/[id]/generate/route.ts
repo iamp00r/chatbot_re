@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { getProfile, getSessionUser } from "@/lib/auth/dal";
 import { checkLimits, dailyTokenLimit } from "@/lib/chat/limits";
-import { buildChatPrompt, MAX_OUTPUT_TOKENS } from "@/lib/chat/prompt-builder";
+import { buildChatPrompt, CHAT_REASONING, MAX_OUTPUT_TOKENS } from "@/lib/chat/prompt-builder";
 import {
   beginRegenerate,
   beginTurn,
@@ -173,6 +173,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
         instructions: prompt.instructions,
         messages: prompt.messages,
         maxOutputTokens: MAX_OUTPUT_TOKENS,
+        reasoning: CHAT_REASONING,
         // 브라우저가 요청을 끊으면(중단 버튼·창 닫기) 생성도 멈춘다
         abortSignal: request.signal,
       },
