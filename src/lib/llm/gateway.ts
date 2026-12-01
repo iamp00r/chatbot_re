@@ -1,5 +1,6 @@
 import "server-only";
 
+import { anthropic } from "@ai-sdk/anthropic";
 import { deepseek } from "@ai-sdk/deepseek";
 import { google } from "@ai-sdk/google";
 import {
@@ -14,7 +15,7 @@ import {
 } from "ai";
 import type { z } from "zod";
 
-import { getModelId, type LogPurpose, type ModelId, type ModelPurpose } from "./config";
+import { getModelId, parseModelId, type LogPurpose, type ModelId, type ModelPurpose } from "./config";
 import { FAKE_MODEL_ID, isFakeLlmEnabled } from "./fake-flag";
 import { fakeLogWriter } from "./fake-log";
 import { dbLogWriter, safeWriteLog, type GenerationLogEntry, type LogWriter } from "./log";
@@ -27,7 +28,7 @@ import { dbLogWriter, safeWriteLog, type GenerationLogEntry, type LogWriter } fr
  */
 
 /** "공급사:모델명" → 모델. 공급사 패키지는 API 키를 호출 시점에 환경 변수에서 읽는다. */
-const registry = createProviderRegistry({ google, deepseek });
+const registry = createProviderRegistry({ google, deepseek, anthropic });
 
 export type CallContext = {
   /** 모델을 고를 용도. `logPurpose`가 없으면 로그에도 이 값이 남는다 */
@@ -40,6 +41,11 @@ export type CallContext = {
   messageId?: string | null;
   injectedMemoryIds?: string[];
   injectedEdgeIds?: string[];
+  /**
+   * 환경 변수 대신 이 모델을 부른다(모델 비교 M1-13처럼 여러 모델을 나란히 부를 때).
+   * 형식은 `"공급사:모델명"`. E2E 가짜 모델이 켜져 있으면 그쪽이 우선이다.
+   */
+  useModel?: ModelId;
   /**
    * 테스트·평가용 주입. 운영 코드는 넘기지 않는다.
    * - model: 가짜 모델(`MockLanguageModelV4`) 등. 넘기면 환경 변수를 읽지 않는다
@@ -56,8 +62,12 @@ export type PromptInput = {
   instructions?: string;
   maxOutputTokens?: number;
   temperature?: number;
+  /** 추론(thinking) 정도. 비우면 공급사 기본값. AI SDK가 공급사별 값으로 바꾼다 */
+  reasoning?: ReasoningLevel;
   abortSignal?: AbortSignal;
 } & ({ prompt: string; messages?: never } | { messages: ModelMessage[]; prompt?: never });
+
+export type ReasoningLevel = NonNullable<Parameters<typeof streamText>[0]["reasoning"]>;
 
 export type CallMetrics = {
   /** generation_logs 행 id. 저장에 실패하면 null */
@@ -82,7 +92,7 @@ async function resolveModel(ctx: CallContext): Promise<ResolvedModel> {
     const { fakeChatModel } = await import("./fake");
     return { model: fakeChatModel(), modelId: FAKE_MODEL_ID };
   }
-  const modelId: ModelId = getModelId(ctx.purpose);
+  const modelId: ModelId = ctx.useModel ? parseModelId(ctx.useModel).id : getModelId(ctx.purpose);
   return { model: registry.languageModel(modelId), modelId };
 }
 
@@ -158,7 +168,7 @@ async function resolveOrLog(ctx: CallContext, prompt: unknown): Promise<Resolved
     return await resolveModel(ctx);
   } catch (error) {
     await safeWriteLog(ctx.logWriter ?? dbLogWriter, {
-      ...baseEntry(ctx, ctx.modelId ?? `(미설정:${ctx.purpose})`, prompt),
+      ...baseEntry(ctx, ctx.modelId ?? ctx.useModel ?? `(미설정:${ctx.purpose})`, prompt),
       ...EMPTY_TOKENS,
       ttftMs: null,
       totalMs: 0,
@@ -186,6 +196,7 @@ export async function generate(ctx: CallContext, input: PromptInput): Promise<Ge
       ...pickPrompt(input),
       maxOutputTokens: input.maxOutputTokens,
       temperature: input.temperature,
+      reasoning: input.reasoning,
       abortSignal: input.abortSignal,
     });
     const totalMs = Math.round(performance.now() - started);
@@ -249,6 +260,7 @@ export async function generateStructured<T>(
       output: Output.object({ schema: input.schema, name: input.schemaName }),
       maxOutputTokens: input.maxOutputTokens,
       temperature: input.temperature,
+      reasoning: input.reasoning,
       abortSignal: input.abortSignal,
     });
     tokens = usageToTokens(result.totalUsage);
@@ -367,6 +379,7 @@ export async function stream(
     ...pickPrompt(input),
     maxOutputTokens: input.maxOutputTokens,
     temperature: input.temperature,
+    reasoning: input.reasoning,
     abortSignal: input.abortSignal,
     onChunk: ({ chunk }) => {
       // TTFT = 요청 시작 → 첫 글자(text-delta)

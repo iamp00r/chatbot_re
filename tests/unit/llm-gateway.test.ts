@@ -161,6 +161,18 @@ describe("generate", () => {
     vi.unstubAllEnvs();
   });
 
+  it("useModel이 있으면 환경 변수 대신 그 모델을 고른다(형식이 틀리면 그 이름으로 실패 기록)", async () => {
+    vi.stubEnv("LLM_CHAT_MODEL", "");
+    await expect(
+      generate(
+        { purpose: "chat", logPurpose: "compare", useModel: "openai:gpt" as never, logWriter: writer },
+        { prompt: "x" },
+      ),
+    ).rejects.toThrow(/openai/);
+    expect(logs[0]).toMatchObject({ model: "openai:gpt", purpose: "compare" });
+    vi.unstubAllEnvs();
+  });
+
   it("로그 저장이 실패해도 응답은 돌려준다", async () => {
     const broken: LogWriter = async () => {
       throw new Error("db down");

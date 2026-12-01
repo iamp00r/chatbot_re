@@ -54,5 +54,6 @@ describe("assertProviderKey", () => {
 
   it("없으면 키 변수 이름을 알려 주는 오류", () => {
     expect(() => assertProviderKey("deepseek:x", {})).toThrow(/DEEPSEEK_API_KEY/);
+    expect(() => assertProviderKey("anthropic:claude-haiku-5-5", {})).toThrow(/ANTHROPIC_API_KEY/);
   });
 });
