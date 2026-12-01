@@ -1,5 +1,5 @@
 -- 메시지 수정·삭제 테스트 (M1-8): edit_message — 활성 메시지만, 빈 글·글자 수, edited_at, 권한
---                                   delete_message — 그 seq의 후보까지 소프트 삭제, 권한
+--                                   delete_message — 보이는 답 하나만 소프트 삭제, 남은 후보 선택, 권한
 -- 한 트랜잭션에서 실행하고 rollback 한다. Supabase SQL Editor에서도 실행할 수 있다.
 
 begin;
@@ -120,25 +120,24 @@ begin
   raise notice 'ok  활성 메시지만 고칠 수 있다';
 end $$;
 
--- ── 삭제: 그 seq의 후보까지 함께 지우고(소프트 삭제), 활성 경로에서 빠진다 ──
+-- ── 삭제: 지금 보이는 답 하나만 지우고, 같은 seq의 남은 후보가 대신 선택된다 ──
 do $$
 declare
   v_room uuid := (select id from t_room);
   v_ai uuid := (select id from public.messages where room_id = v_room and seq = 4 and is_selected);
-  v_seq bigint;
+  v jsonb;
 begin
-  v_seq := public.delete_message(v_room, v_ai);
-  if v_seq <> 4 then
-    raise exception '지운 seq(4)를 돌려줘야 함';
+  -- seq 4: 후보 0(고르지 않음)·1(선택). 1을 지우면 바로 앞 번호인 0이 선택된다
+  v := public.delete_message(v_room, v_ai);
+  if (v->>'seq')::bigint <> 4 or (v->'selected'->>'variant')::int <> 0 then
+    raise exception '지운 뒤 남은 후보(0)가 골라져야 함: %', v;
   end if;
-  if (select count(*) from public.messages where room_id = v_room and seq = 4 and deleted_at is null) <> 0 then
-    raise exception 'seq 4의 후보가 모두 지워져야 함';
+  if (select content from public.messages where room_id = v_room and seq = 4 and is_selected and deleted_at is null)
+     <> '고르지 않은 답' then
+    raise exception '남은 후보가 활성 경로에 있어야 함';
   end if;
-  if (select count(*) from public.messages where room_id = v_room and seq = 4) <> 2 then
-    raise exception '소프트 삭제: 행은 남아 있어야 함';
-  end if;
-  if (select count(*) from public.messages where room_id = v_room and deleted_at is null) <> 4 then
-    raise exception '다른 메시지(1·2·3·5)는 그대로여야 함';
+  if (select deleted_at from public.messages where id = v_ai) is null then
+    raise exception '지운 후보는 소프트 삭제(행은 남음)';
   end if;
   begin
     perform public.delete_message(v_room, v_ai);
@@ -150,7 +149,48 @@ begin
     raise exception '지운 메시지를 고칠 수 있으면 안 됨';
   exception when no_data_found then null;
   end;
-  raise notice 'ok  삭제: 그 seq의 후보까지 소프트 삭제, 지운 것은 다시 지우거나 고칠 수 없다';
+
+  -- 마지막 후보까지 지우면 그 seq는 대화에서 빠진다
+  v := public.delete_message(v_room,
+    (select id from public.messages where room_id = v_room and seq = 4 and is_selected and deleted_at is null));
+  if v->'selected' <> 'null'::jsonb then
+    raise exception '남은 후보가 없으면 selected는 null: %', v;
+  end if;
+  if exists (select 1 from public.messages where room_id = v_room and seq = 4 and deleted_at is null) then
+    raise exception 'seq 4는 대화에서 빠져야 함';
+  end if;
+  if (select count(*) from public.messages where room_id = v_room and deleted_at is null) <> 4 then
+    raise exception '다른 메시지(1·2·3·5)는 그대로여야 함';
+  end if;
+  raise notice 'ok  삭제: 지금 보이는 답 하나만, 남은 후보가 대신 선택, 다 지우면 그 seq가 빠진다';
+end $$;
+
+-- ── 10개를 다 쓴 뒤 몇 개를 지우면 다시 생성할 수 있고, 번호는 지운 것과 겹치지 않는다 ──
+do $$
+declare
+  v_room uuid := (select id from t_room);
+  v jsonb;
+begin
+  -- seq 5(마지막 캐릭터 답)에 후보 0~9 (0이 선택)
+  insert into public.messages (room_id, seq, variant, is_selected, role, character_id, content)
+    select v_room, 5, g, false, 'character', 'a0000000-0000-0000-0000-0000000000c1', '답 ' || g
+    from generate_series(1, 9) g;
+  begin
+    perform public.begin_regenerate(v_room);
+    raise exception '10개면 다시 생성할 수 없어야 함';
+  exception when program_limit_exceeded then null;
+  end;
+  perform public.select_variant(v_room, 5, 9);
+  v := public.delete_message(v_room,
+    (select id from public.messages where room_id = v_room and seq = 5 and variant = 9));
+  if (v->'selected'->>'variant')::int <> 8 then
+    raise exception '9를 지우면 8이 골라져야 함: %', v;
+  end if;
+  v := public.begin_regenerate(v_room);
+  if (v->>'variant')::int <> 10 then
+    raise exception '다음 번호는 지운 9와 겹치지 않는 10이어야 함: %', v;
+  end if;
+  raise notice 'ok  10개를 다 써도 지우면 다시 생성할 수 있고, 번호는 겹치지 않는다';
 end $$;
 
 -- ── 남의 방 ──
