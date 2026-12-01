@@ -46,6 +46,8 @@ export default defineConfig({
         NEXT_PUBLIC_SUPABASE_ANON_KEY: "fake-anon-key",
         // 채팅 답장은 가짜 모델로(실제 LLM을 부르지 않는다, src/lib/llm/fake.ts)
         E2E_FAKE_LLM: "1",
+        // 기본 채팅 모델 이름(화면의 "모델: …" 표시용, M1-15). 실제로는 가짜 모델이 답한다
+        LLM_CHAT_MODEL: "google:gemini-3.5-flash",
       },
     },
   ],

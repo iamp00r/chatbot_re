@@ -198,6 +198,8 @@ export const rooms = pgTable("rooms", {
   nextSeq: seq("next_seq").notNull().default(1),
   introLastSeq: seq("intro_last_seq").notNull().default(0), // 인트로 마지막 seq(M1-7, 재생성 대상에서 뺀다)
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
+  // 답할 모델(M1-15). null이면 기본(LLM_CHAT_MODEL). 허용 값은 DB check 제약과 src/lib/chat/models.ts
+  chatModel: text("chat_model"),
   // 최근 대화 시각(M1-11, 목록 정렬). 메시지가 생길 때 트리거가 올린다
   lastMessageAt: timestamp("last_message_at", { withTimezone: true }).notNull().defaultNow(),
   createdAt: createdAt(),

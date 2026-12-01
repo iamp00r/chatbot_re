@@ -10,7 +10,7 @@
 //   기본을 지우면 가장 최근에 고친 것을 기본으로), 여러 칸 order(`is_default.desc,created_at.asc`)
 // - POST   /rest/v1/rpc/start_room : 내 작품만. 방·참여자·인트로 메시지(줄마다 하나), 페르소나 비면 기본(함수 흉내)
 // - GET    /rest/v1/rooms : 본인 방만. select의 stories(…)·personas(…)·room_participants(…characters(…)) 임베드 흉내
-// - PATCH/DELETE /rest/v1/rooms : 본인 방만(M1-11). 제목 1~50자 또는 null. 지우면 메시지도 지우고 로그는 남긴다(프롬프트만 비움)
+// - PATCH/DELETE /rest/v1/rooms : 본인 방만(M1-11). 제목 1~50자 또는 null. 모델(M1-15)은 허용 목록 2개 또는 null. 지우면 메시지도 지우고 로그는 남긴다(프롬프트만 비움)
 // - POST   /rest/v1/rpc/list_my_rooms : 내 채팅방 목록, 최근 대화 순(함수 흉내, M1-11). 메시지가 생기면 last_message_at이 오른다
 // - GET    /rest/v1/messages : 본인 방의 메시지만, order=seq(.desc), limit, `is.null`·`in.(…)` 필터
 // - POST   /rest/v1/messages : 답장 저장(본인 방만, seq·variant 중복 거부)
@@ -46,6 +46,8 @@ let storyCharacters = [];
 const personas = new Map();
 /** @type {Map<string, Record<string, unknown>>} */
 const rooms = new Map();
+/** rooms.chat_model 허용 값(M1-15, src/lib/chat/models.ts·DB check 제약과 같다) */
+const CHAT_MODEL_IDS = ["google:gemini-3.5-flash", "anthropic:claude-sonnet-5-5"];
 /** @type {Record<string, unknown>[]} */
 let roomMessages = [];
 
@@ -368,6 +370,7 @@ async function handleStartRoom(req, res, claims) {
     story_id: story.id,
     persona_id: personaId,
     title: story.title,
+    chat_model: null,
     created_at: new Date().toISOString(),
     last_message_at: new Date().toISOString(),
     next_seq: intro.length + 1,
@@ -401,16 +404,22 @@ async function handleRooms(req, res, url, claims) {
     return { id: r.id, title: r.title, stories: st ? { title: st.title } : null };
   };
   if (req.method === "PATCH") {
-    // 이름 바꾸기(M1-11): 제목만. rooms_title_len 흉내
-    const body = await readBody(req);
-    if (
-      body?.title !== null &&
-      (typeof body?.title !== "string" || [...body.title].length < 1 || [...body.title].length > 50)
-    ) {
+    // 이름 바꾸기(M1-11, rooms_title_len 흉내)·모델 바꾸기(M1-15, rooms_chat_model_allowed 흉내)
+    const body = (await readBody(req)) ?? {};
+    const badTitle =
+      "title" in body &&
+      body.title !== null &&
+      (typeof body.title !== "string" || [...body.title].length < 1 || [...body.title].length > 50);
+    const badModel =
+      "chat_model" in body && body.chat_model !== null && !CHAT_MODEL_IDS.includes(body.chat_model);
+    if (badTitle || badModel) {
       return send(res, 400, { code: "23514", message: "violates check constraint" });
     }
     const rows = mine();
-    for (const r of rows) r.title = body.title;
+    for (const r of rows) {
+      if ("title" in body) r.title = body.title;
+      if ("chat_model" in body) r.chat_model = body.chat_model;
+    }
     return returnRows ? sendRows(req, res, rows.map(pick)) : send(res, 204);
   }
   if (req.method === "DELETE") {

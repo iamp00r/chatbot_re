@@ -11,6 +11,7 @@ import {
   rewindRoom,
   type EditedMessage,
 } from "@/lib/chat/turn";
+import { chatModelLabel, isChatModelId } from "@/lib/chat/models";
 import { toPromptTrace, type GenerationLogRow, type PromptTrace } from "@/lib/chat/trace";
 import { displayRoomTitle, normalizeRoomTitle } from "@/lib/rooms/fields";
 import { readVariants, type RoomVariant } from "@/lib/rooms/queries";
@@ -262,6 +263,37 @@ export async function renameRoom(roomId: string, rawTitle: unknown): Promise<Ren
     title: displayRoomTitle(row.title, row.stories?.title ?? null),
     customTitle: row.title,
   };
+}
+
+export type SetRoomModelResult = { ok: true; label: string } | { ok: false; error: string };
+
+/**
+ * 채팅방 모델 바꾸기(M1-15). 허용 목록(`CHAT_MODELS`) 밖의 값은 서버가 먼저 거절하고, DB check 제약
+ * (`rooms_chat_model_allowed`)이 한 번 더 막는다. 사용자 JWT로 고치므로 RLS(rooms_update: 내 방만)가 걸린다.
+ * 대화 도중에 바꿔도 된다: 생성 API가 매 턴 방에서 모델을 읽으므로 다음 답(다시 생성 포함)부터 바뀐다.
+ * 모델만 바꿔서는 목록 순서(last_message_at)가 바뀌지 않는다.
+ */
+export async function setRoomChatModel(
+  roomId: string,
+  rawModel: unknown,
+): Promise<SetRoomModelResult> {
+  const { user } = await requireProfile();
+  if (!idSchema.safeParse(roomId).success) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  if (!isChatModelId(rawModel)) return { ok: false, error: "고를 수 없는 모델이에요." };
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("rooms")
+    .update({ chat_model: rawModel })
+    .eq("id", roomId)
+    .eq("owner_id", user.id)
+    .select("id");
+  if (error) {
+    console.error("[rooms] 모델 바꾸기 실패", error);
+    return { ok: false, error: "모델을 바꾸지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+  if (!data?.length) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  return { ok: true, label: chatModelLabel(rawModel) };
 }
 
 export type DeleteRoomResult = { ok: true } | { ok: false; error: string };

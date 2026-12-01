@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "채팅 · Loom" };
 
 /**
  * 채팅 화면. 저장된 메시지(인트로 포함)를 읽어 `RoomChat`에 넘기고, 입력·스트리밍은 그쪽이 맡는다(M1-5).
- * 메시지의 서술 형식·아바타는 M1-6. 상단 AI 생성 표시는 M1-12.
+ * 메시지의 서술 형식·아바타는 M1-6. 상단 AI 생성 표시는 M1-12. 머리의 "모델: …"과 ⋮ 메뉴 모델 고르기는 M1-15.
  */
 export default function RoomPage({ params }: PageProps<"/rooms/[id]">) {
   return (
@@ -55,10 +55,12 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
             customTitle={room.customTitle}
             storyTitle={room.storyTitle}
             afterDelete="list"
+            chatModel={room.chatModel}
           />
         </div>
         <p className="text-sm text-muted-foreground">
-          {room.characters.map((c) => c.name).join(", ")} · 나: {myName}
+          {room.characters.map((c) => c.name).join(", ")} · 나: {myName} ·{" "}
+          <span data-testid="room-chat-model">모델: {room.chatModel.label}</span>
         </p>
       </header>
 

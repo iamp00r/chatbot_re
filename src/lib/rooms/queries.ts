@@ -1,6 +1,7 @@
 import "server-only";
 
 import { isOwnStorageAvatarUrl } from "@/lib/characters/avatar";
+import { currentChatModel, type CurrentChatModel } from "@/lib/chat/models";
 import { displayRoomTitle } from "@/lib/rooms/fields";
 import { requireSupabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
@@ -36,6 +37,8 @@ export type RoomView = {
   personaAvatarUrl: string | null;
   /** 인트로 마지막 seq. 이 seq 이하는 다시 생성하지 않는다(M1-7) */
   introLastSeq: number;
+  /** 이 방이 답할 모델(M1-15). 고른 게 없으면 기본 모델 */
+  chatModel: CurrentChatModel;
   characters: RoomCharacter[];
   messages: RoomMessage[];
 };
@@ -45,6 +48,7 @@ type RoomRow = {
   title: string | null;
   story_id: string;
   intro_last_seq: number | string;
+  chat_model: string | null;
   stories: { title: string } | null;
   personas: { name: string; avatar_url: string | null } | null;
   room_participants: {
@@ -54,7 +58,7 @@ type RoomRow = {
 };
 
 const ROOM_SELECT =
-  "id, title, story_id, intro_last_seq, stories(title), personas(name, avatar_url), room_participants(character_id, characters(id, name, avatar_url))";
+  "id, title, story_id, intro_last_seq, chat_model, stories(title), personas(name, avatar_url), room_participants(character_id, characters(id, name, avatar_url))";
 
 export async function getMyRoom(userId: string, roomId: string): Promise<RoomView | null> {
   const supabase = await createClient();
@@ -108,6 +112,7 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
     personaName: room.personas?.name ?? null,
     personaAvatarUrl: safeAvatar(room.personas?.avatar_url),
     introLastSeq,
+    chatModel: currentChatModel(room.chat_model),
     characters: room.room_participants
       .map((p) => p.characters)
       .filter((c): c is NonNullable<typeof c> => c !== null)
