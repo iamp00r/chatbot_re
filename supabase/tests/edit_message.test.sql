@@ -1,0 +1,156 @@
+-- 메시지 수정 테스트 (M1-8): edit_message — 활성 메시지만, 빈 글·글자 수, edited_at, 권한
+-- 한 트랜잭션에서 실행하고 rollback 한다. Supabase SQL Editor에서도 실행할 수 있다.
+
+begin;
+
+insert into auth.users (id, email) values
+  ('00000000-0000-0000-0000-0000000000c1', 'edit-test-a@example.com'),
+  ('00000000-0000-0000-0000-0000000000c2', 'edit-test-b@example.com');
+insert into public.profiles (id, nickname) values
+  ('00000000-0000-0000-0000-0000000000c1', 'A'),
+  ('00000000-0000-0000-0000-0000000000c2', 'B');
+insert into public.characters (id, owner_id, name, example_dialogues) values
+  ('a0000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000c1', '리아', '{{char}}: 안녕');
+insert into public.stories (id, owner_id, title, intro) values
+  ('b0000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000c1', '찻집',
+   E'{{narrator}}: 문이 열린다.\n{{char}}: 어서 오세요.');
+insert into public.story_characters (story_id, character_id) values
+  ('b0000000-0000-0000-0000-0000000000c1', 'a0000000-0000-0000-0000-0000000000c1');
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c1","role":"authenticated"}', true);
+
+create temp table t_room as select public.start_room('b0000000-0000-0000-0000-0000000000c1') as id;
+-- 한 턴: 사용자(3) + 답장(4, 후보 0·1 — 1이 선택됨)
+do $$
+declare
+  v_room uuid := (select id from t_room);
+  v jsonb := public.begin_turn(v_room, '유자차 주세요.');
+begin
+  insert into public.messages (room_id, seq, variant, is_selected, role, character_id, content) values
+    (v_room, 4, 0, false, 'character', 'a0000000-0000-0000-0000-0000000000c1', '고르지 않은 답'),
+    (v_room, 4, 1, true, 'character', 'a0000000-0000-0000-0000-0000000000c1', '고른 답');
+end $$;
+
+-- ── 내 메시지·AI 메시지·인트로 내레이션을 고치면 edited_at이 남는다 ──
+do $$
+declare
+  v_room uuid := (select id from t_room);
+  v_user uuid := (select id from public.messages where room_id = v_room and seq = 3);
+  v_ai uuid := (select id from public.messages where room_id = v_room and seq = 4 and is_selected);
+  v_intro uuid := (select id from public.messages where room_id = v_room and seq = 1);
+  v jsonb;
+begin
+  v := public.edit_message(v_room, v_user, E'  레몬차 주세요.\r\n ');
+  if v->>'content' <> '레몬차 주세요.' or v->>'editedAt' is null then
+    raise exception '내 메시지 수정 결과가 다름: %', v;
+  end if;
+  perform public.edit_message(v_room, v_ai, E'*웃는다.*\n좋아요.');
+  if (select content from public.messages where id = v_ai) <> E'*웃는다.*\n좋아요.'
+     or (select edited_at from public.messages where id = v_ai) is null then
+    raise exception 'AI 메시지 수정이 저장되어야 함';
+  end if;
+  perform public.edit_message(v_room, v_intro, '문이 삐걱 열린다.');
+  if (select edited_at from public.messages where id = v_intro) is null then
+    raise exception '인트로 내레이션도 이 방 안에서는 고칠 수 있어야 함';
+  end if;
+  raise notice 'ok  내 메시지·AI 메시지·내레이션 수정, edited_at 기록';
+end $$;
+
+-- ── 같은 내용이면 바뀌지 않는다 ──
+do $$
+declare
+  v_room uuid := (select id from t_room);
+  v_ai uuid;
+  v jsonb;
+begin
+  insert into public.messages (room_id, seq, variant, role, character_id, content)
+    values (v_room, 5, 0, 'character', 'a0000000-0000-0000-0000-0000000000c1', '그대로')
+    returning id into v_ai;
+  v := public.edit_message(v_room, v_ai, ' 그대로 ');
+  if v->>'editedAt' is not null or (select edited_at from public.messages where id = v_ai) is not null then
+    raise exception '같은 내용이면 edited_at이 남으면 안 됨';
+  end if;
+  raise notice 'ok  같은 내용이면 수정으로 치지 않는다';
+end $$;
+
+-- ── 빈 글·글자 수 ──
+do $$
+declare
+  v_room uuid := (select id from t_room);
+  v_user uuid := (select id from public.messages where room_id = v_room and seq = 3);
+  v_ai uuid := (select id from public.messages where room_id = v_room and seq = 4 and is_selected);
+begin
+  begin
+    perform public.edit_message(v_room, v_user, E' \n ');
+    raise exception '빈 내용으로 고칠 수 있으면 안 됨';
+  exception when invalid_parameter_value then null;
+  end;
+  begin
+    perform public.edit_message(v_room, v_user, repeat('가', 2001));
+    raise exception '내 메시지 2,001자가 들어가면 안 됨';
+  exception when string_data_right_truncation then null;
+  end;
+  perform public.edit_message(v_room, v_ai, repeat('가', 4000));
+  begin
+    perform public.edit_message(v_room, v_ai, repeat('가', 4001));
+    raise exception 'AI 메시지 4,001자가 들어가면 안 됨';
+  exception when string_data_right_truncation then null;
+  end;
+  raise notice 'ok  빈 내용 거부, 내 메시지 2,000자·AI 메시지 4,000자';
+end $$;
+
+-- ── 고르지 않은 후보·다른 방의 메시지는 고칠 수 없다 ──
+do $$
+declare
+  v_room uuid := (select id from t_room);
+  v_hidden uuid := (select id from public.messages where room_id = v_room and seq = 4 and not is_selected);
+begin
+  begin
+    perform public.edit_message(v_room, v_hidden, '몰래');
+    raise exception '고르지 않은 후보를 고칠 수 있으면 안 됨';
+  exception when no_data_found then null;
+  end;
+  begin
+    perform public.edit_message(gen_random_uuid(), v_hidden, '몰래');
+    raise exception '없는 방으로 고칠 수 있으면 안 됨';
+  exception when no_data_found then null;
+  end;
+  raise notice 'ok  활성 메시지만 고칠 수 있다';
+end $$;
+
+-- ── 남의 방 ──
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c2","role":"authenticated"}', true);
+do $$
+declare
+  v_room uuid := (select id from t_room);
+begin
+  begin
+    perform public.edit_message(v_room, gen_random_uuid(), '탈취');
+    raise exception 'B가 A의 방 메시지를 고칠 수 있으면 안 됨';
+  exception when no_data_found then null;
+  end;
+  raise notice 'ok  남의 방 메시지는 고칠 수 없다';
+end $$;
+
+reset role;
+do $$
+begin
+  if (select count(*) from public.messages m join t_room r on m.room_id = r.id where m.content = '탈취') <> 0 then
+    raise exception 'B 때문에 내용이 바뀌면 안 됨';
+  end if;
+end $$;
+
+-- ── 로그인하지 않으면 부를 수 없다 ──
+set local role anon;
+do $$
+begin
+  begin
+    perform public.edit_message((select id from t_room), gen_random_uuid(), 'x');
+    raise exception 'anon이 edit_message를 부를 수 있으면 안 됨';
+  exception when insufficient_privilege then null;
+  end;
+  raise notice 'ok  로그인하지 않으면 부를 수 없다';
+end $$;
+
+rollback;
