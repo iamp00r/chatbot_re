@@ -19,7 +19,7 @@ paths:
 - **AI SDK는 v7**이다. 학습 데이터와 이름이 다르다: `system`→`instructions`, `onFinish`→`onEnd`, `fullStream`→`stream`, `usage.cachedInputTokens`→`usage.inputTokenDetails.cacheReadTokens`, 구조화 출력은 `generateText({ output: Output.object({ schema }) })`, 스키마 불일치는 `NoObjectGeneratedError`. 모를 때는 `node_modules/ai/docs/`를 grep 한다.
 - E2E는 `E2E_FAKE_LLM=1`이면 `chat` 용도가 가짜 모델(`src/lib/llm/fake.ts`)로 돈다.
 - 테스트는 키 없이: `ai/test`의 `MockLanguageModelV4`를 `ctx.model`로, 가짜 저장 함수를 `ctx.logWriter`로 넣는다. 예시는 `tests/unit/llm-gateway.test.ts`.
-- 모델은 `LLM_CHAT_MODEL` 등 `"공급사:모델명"`(공급사 `google` · `deepseek` · `anthropic`). 한 호출만 다른 모델로 부를 때는 `ctx.useModel`, 추론 정도는 입력의 `reasoning`(모델 비교 M1-13 `src/app/compare/actions.ts`). 새 공급사는 `config.ts`의 `PROVIDERS`·`PROVIDER_KEY_ENV`와 `gateway.ts`의 registry에 함께 추가한다.
+- 모델은 `LLM_CHAT_MODEL` 등 `"공급사:모델명"`(공급사 `google` · `deepseek` · `anthropic` · `openai`). 한 호출만 다른 모델로 부를 때는 `ctx.useModel`, 추론 정도는 입력의 `reasoning`(모델 비교 M1-13 `src/app/compare/actions.ts`). 새 공급사는 `config.ts`의 `PROVIDERS`·`PROVIDER_KEY_ENV`와 `gateway.ts`의 registry에 함께 추가한다.
 - 단가는 `src/lib/llm/prices.ts`(2026-11-30 확인). 비용을 말하기 전에 공식 가격 페이지를 다시 확인한다.
 - Gemini 키의 AI Studio 프로젝트는 선불(prepay) 크레딧이다. `Your prepayment credits are depleted`가 나오면 사용자에게 충전을 안내한다(코드 문제 아님).
 - 잠긴(locked) 기억은 자동 파이프라인이 절대 덮어쓰지 않는다. 추출 결과는 Zod 검증 + id 화이트리스트를 거친다.

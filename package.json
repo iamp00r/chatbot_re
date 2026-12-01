@@ -18,6 +18,7 @@
     "@ai-sdk/anthropic": "^4.0.112",
     "@ai-sdk/deepseek": "^3.0.92",
     "@ai-sdk/google": "^4.0.129",
+    "@ai-sdk/openai": "^4.0.126",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.2",
     "ai": "^7.0.185",

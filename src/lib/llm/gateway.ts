@@ -3,6 +3,7 @@ import "server-only";
 import { anthropic } from "@ai-sdk/anthropic";
 import { deepseek } from "@ai-sdk/deepseek";
 import { google } from "@ai-sdk/google";
+import { openai } from "@ai-sdk/openai";
 import {
   createProviderRegistry,
   generateText,
@@ -34,7 +35,7 @@ import { dbLogWriter, safeWriteLog, type GenerationLogEntry, type LogWriter } fr
  */
 
 /** "공급사:모델명" → 모델. 공급사 패키지는 API 키를 호출 시점에 환경 변수에서 읽는다. */
-const registry = createProviderRegistry({ google, deepseek, anthropic });
+const registry = createProviderRegistry({ google, deepseek, anthropic, openai });
 
 export type CallContext = {
   /** 모델을 고를 용도. `logPurpose`가 없으면 로그에도 이 값이 남는다 */

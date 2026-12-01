@@ -168,13 +168,13 @@ describe("generate", () => {
         {
           purpose: "chat",
           logPurpose: "compare",
-          useModel: "openai:gpt" as never,
+          useModel: "mistral:large" as never,
           logWriter: writer,
         },
         { prompt: "x" },
       ),
-    ).rejects.toThrow(/openai/);
-    expect(logs[0]).toMatchObject({ model: "openai:gpt", purpose: "compare" });
+    ).rejects.toThrow(/mistral/);
+    expect(logs[0]).toMatchObject({ model: "mistral:large", purpose: "compare" });
     vi.unstubAllEnvs();
   });
 

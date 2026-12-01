@@ -11,7 +11,7 @@ export function CompareResults({ summaries }: { summaries: LabelSummary[] }) {
     <section aria-label="비교 결과" className="flex flex-col gap-2">
       <h2 className="font-semibold">결과</h2>
       <div className="overflow-x-auto rounded-lg border">
-        <table className="w-full text-sm">
+        <table className="w-full text-sm whitespace-nowrap">
           <thead className="bg-muted/50 text-left">
             <tr>
               <th className="px-3 py-2">순위</th>

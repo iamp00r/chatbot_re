@@ -15,10 +15,10 @@ import {
 import { DEMO_SCENARIO, getScenario } from "@/lib/compare/scenarios";
 
 describe("parseCompareModels", () => {
-  it("비우면 기본 후보 4종", () => {
+  it("비우면 기본 후보 5종", () => {
     expect(parseCompareModels(undefined)).toEqual(DEFAULT_COMPARE_MODELS);
     expect(parseCompareModels(" , ")).toEqual(DEFAULT_COMPARE_MODELS);
-    expect(DEFAULT_COMPARE_MODELS).toHaveLength(4);
+    expect(DEFAULT_COMPARE_MODELS).toHaveLength(5);
   });
 
   it("쉼표로 나누고 공백을 정리한다", () => {
@@ -29,7 +29,7 @@ describe("parseCompareModels", () => {
   });
 
   it("공급사·개수·중복을 검사한다", () => {
-    expect(() => parseCompareModels("openai:gpt,google:a")).toThrow(/openai/);
+    expect(() => parseCompareModels("mistral:x,google:a")).toThrow(/mistral/);
     expect(() => parseCompareModels("google:a")).toThrow(CompareConfigError);
     expect(() => parseCompareModels("google:a,google:a")).toThrow(/두 번/);
     expect(() =>

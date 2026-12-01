@@ -5,7 +5,7 @@
  */
 
 /** 지원하는 공급사. 새 공급사는 여기와 `gateway.ts`의 registry에 함께 추가한다. */
-export const PROVIDERS = ["google", "deepseek", "anthropic"] as const;
+export const PROVIDERS = ["google", "deepseek", "anthropic", "openai"] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
 
 /** 설정으로 모델을 고르는 용도. */
@@ -32,6 +32,7 @@ export const PROVIDER_KEY_ENV: Record<ProviderId, string> = {
   google: "GOOGLE_GENERATIVE_AI_API_KEY",
   deepseek: "DEEPSEEK_API_KEY",
   anthropic: "ANTHROPIC_API_KEY",
+  openai: "OPENAI_API_KEY",
 };
 
 export class LlmConfigError extends Error {

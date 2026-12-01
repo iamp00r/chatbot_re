@@ -17,11 +17,13 @@ export type CompareLabel = (typeof COMPARE_LABELS)[number];
 export const MIN_COMPARE_MODELS = 2;
 export const MAX_COMPARE_MODELS = COMPARE_LABELS.length;
 
+/** 기본 후보 5종(2026-12-01 사용자 결정: DeepSeek 빼고 Claude Sonnet·GPT 추가) */
 export const DEFAULT_COMPARE_MODELS: ModelId[] = [
   "google:gemini-3.5-flash-lite",
   "google:gemini-3.5-flash",
-  "deepseek:deepseek-v4-flash",
   "anthropic:claude-haiku-5-5",
+  "anthropic:claude-sonnet-5-5",
+  "openai:gpt-6-luna",
 ];
 
 /**
