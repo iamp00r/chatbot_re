@@ -16,6 +16,9 @@ export type RoomMessage = {
   role: "user" | "character" | "narrator" | "system";
   characterId: string | null;
   content: string;
+  variant: number;
+  /** 같은 seq의 후보 전체(variant 순). 마지막 캐릭터 답에만 채운다(M1-7 스와이프) */
+  variants?: { id: string; variant: number; content: string }[];
 };
 
 export type RoomView = {
@@ -27,6 +30,8 @@ export type RoomView = {
   personaName: string | null;
   /** 페르소나 사진. 없거나 우리 버킷 주소가 아니면 null */
   personaAvatarUrl: string | null;
+  /** 인트로 마지막 seq. 이 seq 이하는 다시 생성하지 않는다(M1-7) */
+  introLastSeq: number;
   characters: RoomCharacter[];
   messages: RoomMessage[];
 };
@@ -35,6 +40,7 @@ type RoomRow = {
   id: string;
   title: string | null;
   story_id: string;
+  intro_last_seq: number | string;
   stories: { title: string } | null;
   personas: { name: string; avatar_url: string | null } | null;
   room_participants: {
@@ -44,7 +50,7 @@ type RoomRow = {
 };
 
 const ROOM_SELECT =
-  "id, title, story_id, stories(title), personas(name, avatar_url), room_participants(character_id, characters(id, name, avatar_url))";
+  "id, title, story_id, intro_last_seq, stories(title), personas(name, avatar_url), room_participants(character_id, characters(id, name, avatar_url))";
 
 export async function getMyRoom(userId: string, roomId: string): Promise<RoomView | null> {
   const supabase = await createClient();
@@ -61,12 +67,40 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
   // 활성 경로: 되감기로 지운 것(deleted_at)과 고르지 않은 재생성 후보는 뺀다
   const { data: msgs, error: msgError } = await supabase
     .from("messages")
-    .select("id, seq, role, character_id, content")
+    .select("id, seq, variant, role, character_id, content")
     .eq("room_id", roomId)
     .eq("is_selected", true)
     .is("deleted_at", null)
     .order("seq", { ascending: true });
   if (msgError) throw new Error(`메시지를 읽지 못했습니다: ${msgError.message}`);
+
+  const messages: RoomMessage[] = (msgs ?? []).map((m) => ({
+    id: m.id,
+    seq: Number(m.seq),
+    role: m.role as RoomMessage["role"],
+    characterId: m.character_id,
+    content: m.content,
+    variant: Number(m.variant ?? 0),
+  }));
+
+  // 마지막이 모델이 만든 캐릭터 답이면 같은 seq의 후보를 모두 읽는다(스와이프)
+  const introLastSeq = Number(room.intro_last_seq ?? 0);
+  const last = messages.at(-1);
+  if (last && last.role === "character" && last.seq > introLastSeq) {
+    const { data: vars, error: varError } = await supabase
+      .from("messages")
+      .select("id, variant, content")
+      .eq("room_id", roomId)
+      .eq("seq", last.seq)
+      .is("deleted_at", null)
+      .order("variant", { ascending: true });
+    if (varError) throw new Error(`답 후보를 읽지 못했습니다: ${varError.message}`);
+    last.variants = (vars ?? []).map((v) => ({
+      id: v.id,
+      variant: Number(v.variant),
+      content: v.content,
+    }));
+  }
 
   // 아바타는 우리 Storage 버킷 주소만 그린다(avatar_url은 사용자가 PostgREST로 아무 주소나 넣을 수 있다)
   const { url: supabaseUrl } = requireSupabaseEnv();
@@ -80,17 +114,12 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
     storyTitle: room.stories?.title ?? "",
     personaName: room.personas?.name ?? null,
     personaAvatarUrl: safeAvatar(room.personas?.avatar_url),
+    introLastSeq,
     characters: room.room_participants
       .map((p) => p.characters)
       .filter((c): c is NonNullable<typeof c> => c !== null)
       .map((c) => ({ id: c.id, name: c.name, avatarUrl: safeAvatar(c.avatar_url) })),
-    messages: (msgs ?? []).map((m) => ({
-      id: m.id,
-      seq: Number(m.seq),
-      role: m.role as RoomMessage["role"],
-      characterId: m.character_id,
-      content: m.content,
-    })),
+    messages,
   };
 }
 

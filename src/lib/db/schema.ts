@@ -194,6 +194,7 @@ export const rooms = pgTable("rooms", {
   summaryUptoSeq: seq("summary_upto_seq").default(0),
   extractedUptoSeq: seq("extracted_upto_seq").default(0),
   nextSeq: seq("next_seq").notNull().default(1),
+  introLastSeq: seq("intro_last_seq").notNull().default(0), // 인트로 마지막 seq(M1-7, 재생성 대상에서 뺀다)
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
   createdAt: createdAt(),
   updatedAt: updatedAt(),

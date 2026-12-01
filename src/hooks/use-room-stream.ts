@@ -3,14 +3,22 @@
 import { parseJsonEventStream, uiMessageChunkSchema, type UIMessageChunk } from "ai";
 import { useCallback, useRef, useState } from "react";
 
+import { getSavedReply } from "@/app/rooms/actions";
+
 /**
  * 채팅방 스트리밍 훅 (명세서 §5.2). `useChat` 대신 직접 만든다 — 메시지가 seq/variant 구조이고,
  * 다인캐(화자 여럿)·스와이프로 넓혀 가야 하기 때문이다.
  *
- * 흐름: 보내기 → 내 메시지와 빈 답장 칸을 바로 그림 → POST /api/rooms/:id/generate
- *  → 첫 이벤트 data-meta로 답장의 id·seq·화자를 받고 → text-delta를 이어 붙인다.
+ * 보내기(M1-5): 내 메시지와 빈 답장 칸을 바로 그림 → POST /api/rooms/:id/generate {mode:"reply"}
+ *  → 첫 이벤트 data-meta로 답장의 id·seq·variant·화자를 받고 → text-delta를 이어 붙인다.
+ * 다시 생성(M1-7): 마지막 캐릭터 답 자리를 비우고 {mode:"regenerate"}로 같은 흐름. 끝나면 변형 목록에 더한다.
+ *  중단했는데 한 글자도 없거나 오류면 원래 답으로 되돌린다(서버도 저장하지 않는다).
+ * 고르기(M1-7): 화면을 먼저 바꾸고 POST /api/rooms/:id/messages/:seq/select. 실패하면 되돌린다.
  * 중단: fetch를 끊는다(AbortController). 서버는 요청이 끊긴 것을 보고 생성을 멈추고 그때까지의 글을 저장한다.
+ *  답이 빨리 끝나면 중단이 서버 생성보다 늦게 도착할 수 있어(M1-5 검수), 잠시 뒤 저장된 글을 읽어 화면을 맞춘다.
  */
+
+export type Variant = { id: string; variant: number; content: string };
 
 export type ChatMessage = {
   id: string;
@@ -18,6 +26,10 @@ export type ChatMessage = {
   role: "user" | "character" | "narrator" | "system";
   characterId: string | null;
   content: string;
+  /** 같은 seq의 몇 번째 후보인지(0부터). 없으면 0 */
+  variant?: number;
+  /** 같은 seq의 후보 전체(variant 순). 마지막 캐릭터 답에만 채운다. 없으면 자기 하나 */
+  variants?: Variant[];
   /** 답장 상태. 저장된 메시지는 undefined */
   status?: "waiting" | "streaming" | "stopped" | "error";
 };
@@ -27,6 +39,27 @@ export type StreamStatus = "idle" | "waiting" | "streaming";
 type Meta = { speakerId: string; seq: number; variant: number; messageId: string };
 
 const PENDING_REPLY = "pending-reply";
+/** 중단 뒤 저장된 답을 다시 읽기까지 기다리는 시간. 서버는 중단을 받으면 바로 저장·기록한다 */
+const SYNC_AFTER_STOP_MS = 1500;
+
+/** 메시지의 후보 목록(채워 둔 것이 없으면 자기 하나) */
+export function variantsOf(m: ChatMessage): Variant[] {
+  return m.variants ?? [{ id: m.id, variant: m.variant ?? 0, content: m.content }];
+}
+
+/** 저장이 끝난 답인지(받는 중·오류가 아님). 중단된 답도 저장돼 있다 */
+export function isSettled(m: ChatMessage): boolean {
+  return m.status === undefined || m.status === "stopped";
+}
+
+function withVariant(list: Variant[], v: Variant): Variant[] {
+  return [...list.filter((x) => x.variant !== v.variant), v].sort((a, b) => a.variant - b.variant);
+}
+
+async function errorMessage(res: Response, fallback: string): Promise<string> {
+  const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+  return body?.error?.message ?? fallback;
+}
 
 export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId: string | null) {
   const [messages, setMessages] = useState<ChatMessage[]>(initial);
@@ -34,6 +67,10 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const replyIdRef = useRef<string>(PENDING_REPLY);
+  // 지금 받고 있는 답장의 글(중단했을 때 한 글자라도 받았는지 보려고. state는 바로 읽을 수 없다)
+  const replyTextRef = useRef("");
+  // 고르기 요청은 순서대로 보낸다(빨리 여러 번 넘겨도 마지막에 고른 것이 저장되게)
+  const selectChainRef = useRef<Promise<unknown>>(Promise.resolve());
 
   const patchReply = useCallback((patch: (m: ChatMessage) => ChatMessage | null) => {
     setMessages((prev) =>
@@ -44,6 +81,137 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
       }),
     );
   }, []);
+
+  /**
+   * 생성 요청 하나를 보내고 스트림을 읽는다. 결과:
+   * - "rejected": 서버가 받지 않음(한도 초과 등, message 포함) — 아무것도 저장되지 않았다
+   * - "done" | "aborted" | "failed": 스트림을 열었다. 답장 칸은 이미 고쳐 두었다
+   */
+  const run = useCallback(
+    async (
+      body: unknown,
+      controller: AbortController,
+    ): Promise<{ kind: "rejected"; message: string } | { kind: "done" | "aborted" | "failed" }> => {
+      let failed = false;
+      replyTextRef.current = "";
+      try {
+        const res = await fetch(`/api/rooms/${roomId}/generate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          return {
+            kind: "rejected",
+            message: await errorMessage(res, "보내지 못했어요. 잠시 뒤 다시 시도하세요."),
+          };
+        }
+
+        const reader = parseJsonEventStream({
+          stream: res.body,
+          schema: uiMessageChunkSchema,
+        }).getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value.success) continue;
+          handleChunk(value.value);
+        }
+        return { kind: failed ? "failed" : "done" };
+      } catch (err) {
+        if (controller.signal.aborted) return { kind: "aborted" };
+        console.error("[chat] 스트림 오류", err);
+        setError("연결이 끊겼어요. 새로고침하면 저장된 데까지 보여요.");
+        return { kind: "failed" };
+      }
+
+      function handleChunk(chunk: UIMessageChunk) {
+        switch (chunk.type) {
+          case "data-meta": {
+            const meta = chunk.data as Meta;
+            const oldId = replyIdRef.current;
+            replyIdRef.current = meta.messageId;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === oldId
+                  ? {
+                      ...m,
+                      id: meta.messageId,
+                      seq: meta.seq,
+                      variant: meta.variant,
+                      characterId: meta.speakerId,
+                    }
+                  : m,
+              ),
+            );
+            break;
+          }
+          case "text-delta":
+            replyTextRef.current += chunk.delta;
+            setStatus("streaming");
+            patchReply((m) => ({ ...m, content: m.content + chunk.delta, status: "streaming" }));
+            break;
+          case "error":
+            // 서버가 답장을 저장하지 않는다(오류로 끝남)
+            failed = true;
+            setError(chunk.errorText || "답을 받지 못했어요. 잠시 뒤 다시 보내 주세요.");
+            break;
+        }
+      }
+    },
+    [roomId, patchReply],
+  );
+
+  /** 끝난 답장 칸을 저장된 모양으로: 후보 목록에 자기를 더한다 */
+  const settleReply = useCallback(
+    (stopped: boolean) =>
+      patchReply((m) => {
+        const self = { id: m.id, variant: m.variant ?? 0, content: m.content };
+        return {
+          ...m,
+          status: stopped ? "stopped" : undefined,
+          variants: withVariant(m.variants ?? [], self),
+        };
+      }),
+    [patchReply],
+  );
+
+  /**
+   * 중단한 답을 저장된 모양으로 맞춘다. 서버가 이미 끝까지 만들었으면(finish_reason이 aborted가 아님)
+   * 전체 글을 보여 주고 "중단됨"을 뗀다. 로그가 아직 없으면 글만 맞춘다.
+   */
+  const syncStopped = useCallback(
+    (messageId: string) => {
+      if (messageId === PENDING_REPLY) return;
+      setTimeout(() => {
+        getSavedReply(roomId, messageId)
+          .then((saved) => {
+            if (!saved) return;
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== messageId || m.status !== "stopped") return m;
+                const variant = m.variant ?? 0;
+                return {
+                  ...m,
+                  content: saved.content,
+                  status: saved.aborted === false ? undefined : "stopped",
+                  variants: withVariant(m.variants ?? [], {
+                    id: m.id,
+                    variant,
+                    content: saved.content,
+                  }),
+                };
+              }),
+            );
+          })
+          .catch(() => {
+            // 못 읽어도 새로고침하면 저장된 글이 보인다
+          });
+      }, SYNC_AFTER_STOP_MS);
+    },
+    [roomId],
+  );
 
   /** 보내기. 서버가 받지 않았으면(한도 초과 등) false → 입력칸에 글을 되돌린다 */
   const send = useCallback(
@@ -67,91 +235,147 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
             role: "character",
             characterId: speakerId,
             content: "",
+            variants: [],
             status: "waiting",
           },
         ];
       });
 
-      const rollback = (message: string) => {
-        setMessages((prev) => prev.filter((m) => m.id !== tempUserId && m.id !== PENDING_REPLY));
-        setError(message);
-      };
-
       try {
-        const res = await fetch(`/api/rooms/${roomId}/generate`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: "reply", userMessage: { content } }),
-          signal: controller.signal,
-        });
-        if (!res.ok || !res.body) {
-          const body = (await res.json().catch(() => null)) as {
-            error?: { message?: string };
-          } | null;
-          rollback(body?.error?.message ?? "보내지 못했어요. 잠시 뒤 다시 시도하세요.");
-          return false;
+        const result = await run({ mode: "reply", userMessage: { content } }, controller);
+        switch (result.kind) {
+          case "rejected":
+            setMessages((prev) =>
+              prev.filter((m) => m.id !== tempUserId && m.id !== PENDING_REPLY),
+            );
+            setError(result.message);
+            return false;
+          case "done":
+            settleReply(false);
+            return true;
+          case "aborted":
+            // 받은 데까지는 서버가 저장한다. 한 글자도 없으면 서버도 저장하지 않으므로 지운다
+            if (replyTextRef.current.trim()) {
+              settleReply(true);
+              syncStopped(replyIdRef.current);
+            } else patchReply(() => null);
+            return true;
+          case "failed":
+            patchReply((m) => ({ ...m, content: "", status: "error" }));
+            return true;
         }
-
-        const reader = parseJsonEventStream({
-          stream: res.body,
-          schema: uiMessageChunkSchema,
-        }).getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value.success) continue;
-          handleChunk(value.value);
-        }
-        patchReply((m) => (m.status === "error" ? m : { ...m, status: undefined }));
-        return true;
-      } catch (err) {
-        if (controller.signal.aborted) {
-          // 중단: 받은 데까지는 서버가 저장한다. 한 글자도 없으면 서버도 저장하지 않으므로 지운다
-          patchReply((m) => (m.content.trim() ? { ...m, status: "stopped" } : null));
-          return true;
-        }
-        console.error("[chat] 스트림 오류", err);
-        patchReply((m) => ({ ...m, content: "", status: "error" }));
-        setError("연결이 끊겼어요. 새로고침하면 저장된 데까지 보여요.");
-        return true;
       } finally {
         abortRef.current = null;
         setStatus("idle");
       }
-
-      function handleChunk(chunk: UIMessageChunk) {
-        switch (chunk.type) {
-          case "data-meta": {
-            const meta = chunk.data as Meta;
-            const oldId = replyIdRef.current;
-            replyIdRef.current = meta.messageId;
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === oldId
-                  ? { ...m, id: meta.messageId, seq: meta.seq, characterId: meta.speakerId }
-                  : m,
-              ),
-            );
-            break;
-          }
-          case "text-delta":
-            setStatus("streaming");
-            patchReply((m) => ({ ...m, content: m.content + chunk.delta, status: "streaming" }));
-            break;
-          case "error":
-            // 서버가 답장을 저장하지 않는다(오류로 끝남). 받은 글도 지운다
-            patchReply((m) => ({ ...m, content: "", status: "error" }));
-            setError(chunk.errorText || "답을 받지 못했어요. 잠시 뒤 다시 보내 주세요.");
-            break;
-        }
-      }
     },
-    [roomId, speakerId, patchReply],
+    [speakerId, run, patchReply, settleReply, syncStopped],
+  );
+
+  /** 마지막 캐릭터 답 다시 만들기(M1-7). 되는지는 화면이 먼저 거르고, 최종 판단은 서버가 한다 */
+  const regenerate = useCallback(async (): Promise<void> => {
+    if (abortRef.current) return;
+    const original = messages.at(-1);
+    if (!original || original.role !== "character" || !isSettled(original)) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setError(null);
+    setStatus("waiting");
+
+    const restore = () =>
+      setMessages((prev) => prev.map((m) => (m.id === replyIdRef.current ? original : m)));
+
+    replyIdRef.current = PENDING_REPLY;
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === original.id
+          ? {
+              ...original,
+              id: PENDING_REPLY,
+              content: "",
+              variants: variantsOf(original),
+              status: "waiting",
+            }
+          : m,
+      ),
+    );
+
+    try {
+      const result = await run({ mode: "regenerate" }, controller);
+      switch (result.kind) {
+        case "rejected":
+          restore();
+          setError(result.message);
+          break;
+        case "done":
+          settleReply(false);
+          break;
+        case "aborted":
+          // 한 글자도 못 받았으면 서버도 저장하지 않는다 → 원래 답으로
+          if (replyTextRef.current.trim()) {
+            settleReply(true);
+            syncStopped(replyIdRef.current);
+          } else restore();
+          break;
+        case "failed":
+          restore();
+          break;
+      }
+    } finally {
+      abortRef.current = null;
+      setStatus("idle");
+    }
+  }, [messages, run, settleReply, syncStopped]);
+
+  /** 마지막 캐릭터 답의 후보 고르기(M1-7) */
+  const selectVariant = useCallback(
+    (variant: number) => {
+      if (abortRef.current) return;
+      const last = messages.at(-1);
+      if (!last || last.role !== "character" || !isSettled(last)) return;
+      const list = variantsOf(last);
+      const picked = list.find((v) => v.variant === variant);
+      if (!picked || picked.variant === (last.variant ?? 0)) return;
+
+      setError(null);
+      const show = (v: Variant) =>
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.seq === last.seq && m.role === "character"
+              ? {
+                  ...m,
+                  id: v.id,
+                  variant: v.variant,
+                  content: v.content,
+                  variants: list,
+                  status: undefined,
+                }
+              : m,
+          ),
+        );
+      const previous = list.find((v) => v.variant === (last.variant ?? 0)) ?? list[0];
+      show(picked);
+
+      selectChainRef.current = selectChainRef.current.then(async () => {
+        try {
+          const res = await fetch(`/api/rooms/${roomId}/messages/${last.seq}/select`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ variant: picked.variant }),
+          });
+          if (!res.ok) throw new Error(await errorMessage(res, "고르지 못했어요."));
+        } catch (err) {
+          show(previous);
+          setError(err instanceof Error ? err.message : "고르지 못했어요.");
+        }
+      });
+    },
+    [messages, roomId],
   );
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
   }, []);
 
-  return { messages, status, error, send, stop };
+  return { messages, status, error, send, regenerate, selectVariant, stop };
 }

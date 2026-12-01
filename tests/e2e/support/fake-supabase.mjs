@@ -13,6 +13,7 @@
 // - GET    /rest/v1/messages : 본인 방의 메시지만, order=seq(.desc), limit, `is.null`·`in.(…)` 필터
 // - POST   /rest/v1/messages : 답장 저장(본인 방만, seq·variant 중복 거부)
 // - POST   /rest/v1/rpc/begin_turn : 사용자 메시지 저장 + 답장 seq 예약(함수 흉내)
+// - POST   /rest/v1/rpc/begin_regenerate · select_variant : 재생성 예약·후보 고르기(함수 흉내, M1-7)
 // - GET    /rest/v1/generation_logs : 항상 빈 목록(E2E에는 로그를 쓸 DB가 없다)
 // - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품만(함수 흉내)
 // - POST   /storage/v1/object/avatars/<경로> : 업로드(첫 폴더가 본인 id여야 함 — 저장소 정책 흉내)
@@ -341,6 +342,7 @@ async function handleStartRoom(req, res, claims) {
     title: story.title,
     created_at: new Date().toISOString(),
     next_seq: intro.length + 1,
+    intro_last_seq: intro.length,
     participants: chars,
   });
   intro.forEach((l, i) => {
@@ -416,10 +418,13 @@ async function handleMessages(req, res, url, claims) {
     return send(res, 201);
   }
   if (req.method !== "GET") return;
-  const desc = url.searchParams.get("order") === "seq.desc";
+  const order = url.searchParams.get("order") ?? "";
+  const desc = order === "seq.desc";
   let rows = roomMessages
     .filter((m) => ownsRoom(m.room_id) && matchesFilters(m, url.searchParams))
-    .sort((a, b) => (desc ? b.seq - a.seq : a.seq - b.seq));
+    .sort((a, b) =>
+      order.startsWith("variant") ? a.variant - b.variant : desc ? b.seq - a.seq : a.seq - b.seq,
+    );
   const limit = Number(url.searchParams.get("limit"));
   if (limit > 0) rows = rows.slice(0, limit);
   return sendRows(req, res, rows);
@@ -458,6 +463,51 @@ async function handleBeginTurn(req, res, claims) {
     userSeq: content ? start : null,
     replySeq: room.next_seq - 1,
   });
+}
+
+/** 마지막 활성 메시지(선택된 것 중 seq가 가장 큰 것) */
+function lastActive(roomId) {
+  return roomMessages
+    .filter((m) => m.room_id === roomId && m.is_selected && !m.deleted_at)
+    .sort((a, b) => b.seq - a.seq)[0];
+}
+
+/** begin_regenerate·select_variant 함수 흉내(M1-7) */
+async function handleVariants(req, res, url, claims) {
+  const body = await readBody(req);
+  const room = rooms.get(body?.p_room_id);
+  if (!room || room.owner_id !== claims.sub) {
+    return send(res, 400, { code: "P0002", message: "채팅방을 찾을 수 없습니다" });
+  }
+  const last = lastActive(room.id);
+  const sameSeq = (seq) =>
+    roomMessages.filter((m) => m.room_id === room.id && m.seq === seq && !m.deleted_at);
+
+  if (url.pathname.endsWith("/begin_regenerate")) {
+    if (!last || last.role !== "character" || last.seq <= room.intro_last_seq) {
+      return send(res, 400, { code: "22023", message: "마지막 캐릭터 답만 다시 만들 수 있습니다" });
+    }
+    const all = sameSeq(last.seq);
+    if (all.length >= 10) {
+      return send(res, 400, { code: "54000", message: "답은 10개까지 만들 수 있습니다" });
+    }
+    return send(res, 200, {
+      seq: last.seq,
+      variant: Math.max(...all.map((m) => m.variant)) + 1,
+      characterId: last.character_id,
+    });
+  }
+
+  const seq = Number(body.p_seq);
+  if (!last || last.seq !== seq || seq <= room.intro_last_seq) {
+    return send(res, 400, { code: "22023", message: "마지막 캐릭터 답에서만 고를 수 있습니다" });
+  }
+  const all = sameSeq(seq);
+  if (!all.some((m) => m.variant === body.p_variant && m.role === "character")) {
+    return send(res, 400, { code: "P0002", message: "그 답을 찾을 수 없습니다" });
+  }
+  for (const m of all) m.is_selected = m.variant === body.p_variant;
+  return send(res, 204);
 }
 
 async function handleStoryCharacters(req, res, url, claims) {
@@ -673,6 +723,8 @@ const server = createServer(async (req, res) => {
       "/rest/v1/messages",
       "/rest/v1/rpc/start_room",
       "/rest/v1/rpc/begin_turn",
+      "/rest/v1/rpc/begin_regenerate",
+      "/rest/v1/rpc/select_variant",
       "/rest/v1/generation_logs",
     ].includes(url.pathname)
   ) {
@@ -681,6 +733,8 @@ const server = createServer(async (req, res) => {
     else if (url.pathname === "/rest/v1/messages") await handleMessages(req, res, url, claims);
     else if (url.pathname === "/rest/v1/rpc/begin_turn" && req.method === "POST") {
       await handleBeginTurn(req, res, claims);
+    } else if (url.pathname.startsWith("/rest/v1/rpc/") && !url.pathname.endsWith("start_room")) {
+      await handleVariants(req, res, url, claims);
     } else if (url.pathname === "/rest/v1/generation_logs" && req.method === "GET") {
       // 로그는 서버 Drizzle(DATABASE_URL)로 쓰는데 E2E에는 DB가 없어 남지 않는다 → 사용량 0
       send(res, 200, []);

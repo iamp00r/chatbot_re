@@ -204,26 +204,89 @@ export async function beginTurn(
   };
 }
 
-/** 답장 저장. 예약한 seq와 미리 정한 id로 넣는다(스트림 첫 이벤트로 이미 알려 줬다) */
+/**
+ * 답장 저장. 예약한 seq와 미리 정한 id로 넣는다(스트림 첫 이벤트로 이미 알려 줬다).
+ * 재생성(variant > 0)이면 선택 안 된 채로 넣고 `select_variant`로 선택을 옮긴다(M1-7).
+ * 활성 경로에서 seq당 선택은 하나(부분 유니크 인덱스)라 바로 선택된 채로 넣을 수 없다.
+ */
 export async function saveReply(
   supabase: SupabaseClient,
   reply: {
     id: string;
     roomId: string;
     seq: number;
+    variant?: number;
     characterId: string;
     content: string;
     presentCharacterIds: string[];
   },
 ): Promise<void> {
+  const variant = reply.variant ?? 0;
   const { error } = await supabase.from("messages").insert({
     id: reply.id,
     room_id: reply.roomId,
     seq: reply.seq,
+    variant,
+    is_selected: variant === 0,
     role: "character",
     character_id: reply.characterId,
     content: reply.content,
     present_character_ids: reply.presentCharacterIds,
   });
   if (error) throw new Error(`답장을 저장하지 못했습니다: ${error.message}`);
+  if (variant > 0) await selectVariant(supabase, reply.roomId, reply.seq, variant);
+}
+
+export type RegenerateTarget = { seq: number; variant: number; characterId: string | null };
+
+/** 재생성 실패 이유(DB 함수의 오류 코드 → 화면 문구) */
+export class TurnRuleError extends Error {
+  constructor(
+    readonly code: "not_found" | "not_regenerable" | "variant_limit",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function ruleError(error: { code?: string; message: string }): Error {
+  switch (error.code) {
+    case "P0002":
+      return new TurnRuleError("not_found", "채팅방이나 답을 찾을 수 없어요.");
+    case "22023":
+      return new TurnRuleError(
+        "not_regenerable",
+        "마지막 캐릭터 답만 다시 만들거나 고를 수 있어요.",
+      );
+    case "54000":
+      return new TurnRuleError("variant_limit", "답은 10개까지 만들 수 있어요.");
+    default:
+      return new Error(error.message);
+  }
+}
+
+/** DB 함수 begin_regenerate: 마지막 캐릭터 답인지·10개 한도를 확인하고 다음 variant를 돌려준다(M1-7) */
+export async function beginRegenerate(
+  supabase: SupabaseClient,
+  roomId: string,
+): Promise<RegenerateTarget> {
+  const { data, error } = await supabase.rpc("begin_regenerate", { p_room_id: roomId });
+  if (error) throw ruleError(error);
+  const v = data as { seq: number | string; variant: number; characterId: string | null };
+  return { seq: Number(v.seq), variant: Number(v.variant), characterId: v.characterId };
+}
+
+/** DB 함수 select_variant: 마지막 seq에서 고른 변형으로 선택을 옮긴다(M1-7) */
+export async function selectVariant(
+  supabase: SupabaseClient,
+  roomId: string,
+  seq: number,
+  variant: number,
+): Promise<void> {
+  const { error } = await supabase.rpc("select_variant", {
+    p_room_id: roomId,
+    p_seq: seq,
+    p_variant: variant,
+  });
+  if (error) throw ruleError(error);
 }

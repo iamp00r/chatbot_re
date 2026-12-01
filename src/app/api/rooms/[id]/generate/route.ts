@@ -6,11 +6,13 @@ import { getProfile, getSessionUser } from "@/lib/auth/dal";
 import { checkLimits, dailyTokenLimit } from "@/lib/chat/limits";
 import { buildChatPrompt, MAX_OUTPUT_TOKENS } from "@/lib/chat/prompt-builder";
 import {
+  beginRegenerate,
   beginTurn,
   getOwnedRoom,
   getTodayUsage,
   loadTurnContext,
   saveReply,
+  TurnRuleError,
 } from "@/lib/chat/turn";
 import { LlmConfigError } from "@/lib/llm/config";
 import { stream } from "@/lib/llm/gateway";
@@ -25,21 +27,34 @@ import { createClient } from "@/lib/supabase/server";
  * 답장 저장: 스트림이 끝나면(완료) 전체 텍스트를, 사용자가 중단하면(요청 끊김 → abort) 그때까지의 텍스트를
  * 예약해 둔 seq에 저장한다. 그다음 게이트웨이가 generation_logs를 남긴다(message_id 연결).
  *
- * M1-5 범위: mode=reply만. 이어 말하기·재생성(continue/regenerate), 기억 검색·추출, 모더레이션은 뒤 단계.
+ * mode
+ * - reply(M1-5): 사용자 메시지를 저장하고 다음 seq에 답한다.
+ * - regenerate(M1-7): 마지막 캐릭터 답을 다시 만든다. 같은 seq의 다음 variant로 저장하고 선택을 옮긴다.
+ *   프롬프트에는 그 seq 앞까지만 넣는다(다시 만들 답과 그 이전 변형은 보지 않는다).
+ * 이어 말하기(continue, M3), 기억 검색·추출, 모더레이션은 뒤 단계.
  */
 
 export const maxDuration = 60;
 
-const bodySchema = z.object({
-  mode: z.literal("reply").default("reply"),
-  userMessage: z.object({
-    content: z
-      .string()
-      .transform((s) => s.replace(/\r\n?/g, "\n").trim())
-      .refine((s) => s.length > 0, "메시지를 입력하세요.")
-      .refine((s) => [...s].length <= 2000, "메시지는 2,000자까지예요."),
-  }),
-});
+const bodySchema = z.preprocess(
+  // mode를 빼고 보내면 reply(M1-5 요청 모양 그대로)
+  (v) => (v && typeof v === "object" && !("mode" in v) ? { ...v, mode: "reply" } : v),
+  z.discriminatedUnion("mode", [
+    z.object({
+      mode: z.literal("reply"),
+      userMessage: z.object({
+        content: z
+          .string()
+          .transform((s) => s.replace(/\r\n?/g, "\n").trim())
+          .refine((s) => s.length > 0, "메시지를 입력하세요.")
+          .refine((s) => [...s].length <= 2000, "메시지는 2,000자까지예요."),
+      }),
+    }),
+    z.object({ mode: z.literal("regenerate") }),
+  ]),
+);
+
+const RULE_STATUS = { not_found: 404, not_regenerable: 409, variant_limit: 409 } as const;
 
 function fail(status: number, code: string, message: string) {
   return Response.json(
@@ -88,29 +103,57 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
   if (!limit.ok) return fail(429, limit.code, limit.message);
   if (!turn) return fail(409, "no_character", "이 작품에 등장 캐릭터가 없어요.");
 
-  // 2. 사용자 메시지 저장 + 답장 자리 예약
-  let seqs: Awaited<ReturnType<typeof beginTurn>>;
+  // 2. 답장 자리 정하기
+  //  - reply: 사용자 메시지 저장 + 다음 seq 예약
+  //  - regenerate: 마지막 캐릭터 답의 seq와 다음 variant(인트로·10개 한도는 DB 함수가 거른다)
+  let target: { seq: number; variant: number; characterId: string | null };
+  let history = turn.history;
   try {
-    seqs = await beginTurn(supabase, room.id, body.userMessage.content);
+    if (body.mode === "reply") {
+      const seqs = await beginTurn(supabase, room.id, body.userMessage.content);
+      target = { seq: seqs.replySeq, variant: 0, characterId: turn.speaker.id };
+      history = [
+        ...turn.history,
+        {
+          seq: seqs.userSeq ?? seqs.replySeq - 1,
+          role: "user" as const,
+          characterId: null,
+          content: body.userMessage.content,
+        },
+      ];
+    } else {
+      target = await beginRegenerate(supabase, room.id);
+      history = turn.history.filter((m) => m.seq < target.seq);
+    }
   } catch (error) {
-    console.error("[generate] begin_turn 실패", error);
-    return fail(500, "save_failed", "메시지를 저장하지 못했어요. 잠시 뒤 다시 보내 주세요.");
+    if (error instanceof TurnRuleError)
+      return fail(RULE_STATUS[error.code], error.code, error.message);
+    console.error(`[generate] ${body.mode} 시작 실패`, error);
+    return fail(
+      500,
+      "save_failed",
+      body.mode === "reply"
+        ? "메시지를 저장하지 못했어요. 잠시 뒤 다시 보내 주세요."
+        : "다시 만들지 못했어요. 잠시 뒤 다시 시도하세요.",
+    );
   }
 
-  // 5. 프롬프트 조립 (3. 화자 선택, 4. 기억 검색은 M2·M3)
-  const history = [
-    ...turn.history,
-    {
-      seq: seqs.userSeq ?? seqs.replySeq - 1,
-      role: "user" as const,
-      characterId: null,
-      content: body.userMessage.content,
-    },
-  ];
-  const prompt = buildChatPrompt({ ...turn, history, historyBudget: historyBudget() });
-  const speakerId = turn.speaker.id;
+  // 3. 화자: 재생성이면 원래 답한 캐릭터(다인캐 화자 선택은 M3)
+  const cast = [turn.speaker, ...(turn.others ?? [])];
+  const speaker = cast.find((c) => c.id === target.characterId) ?? turn.speaker;
+  const others = cast.filter((c) => c.id !== speaker.id);
+
+  // 5. 프롬프트 조립 (4. 기억 검색은 M2)
+  const prompt = buildChatPrompt({
+    ...turn,
+    speaker,
+    others,
+    history,
+    historyBudget: historyBudget(),
+  });
+  const speakerId = speaker.id;
   const replyId = crypto.randomUUID();
-  const presentCharacterIds = [turn.speaker, ...(turn.others ?? [])].map((c) => c.id);
+  const presentCharacterIds = cast.map((c) => c.id);
 
   // 6. LLM 스트리밍. 끝나거나 중단되면 답장을 저장하고 그 id로 로그를 남긴다
   let s: Awaited<ReturnType<typeof stream>>;
@@ -132,7 +175,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
           await saveReply(supabase, {
             id: replyId,
             roomId: room.id,
-            seq: seqs.replySeq,
+            seq: target.seq,
+            variant: target.variant,
             characterId: speakerId,
             content,
             presentCharacterIds,
@@ -158,7 +202,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
     execute({ writer }) {
       writer.write({
         type: "data-meta",
-        data: { speakerId, seq: seqs.replySeq, variant: 0, messageId: replyId },
+        data: { speakerId, seq: target.seq, variant: target.variant, messageId: replyId },
         transient: true,
       });
       writer.merge(
