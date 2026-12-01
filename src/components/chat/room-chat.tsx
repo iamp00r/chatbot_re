@@ -7,12 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { isSettled, useRoomStream, variantsOf, type ChatMessage } from "@/hooks/use-room-stream";
 
-import { MessageItem } from "./message-item";
+import { MessageItem, TOOL_BUTTON, ToolLabel } from "./message-item";
 
 /**
  * 채팅 화면의 대화 목록 + 입력칸 (M1-5). 메시지는 서술 형식으로 그리고 옆에 아바타를 붙인다(M1-6).
  * 마지막 캐릭터 답(인트로 제외) 아래에는 후보 넘기기(‹ 2/3 ›)와 "다시 생성"(M1-7).
- * 메시지마다 메뉴(⋯) → 수정(M1-8). 메시지 그리기는 `message-item.tsx`.
+ * 그 아래 도구 줄에 수정·삭제(M1-8)도 함께 있다. 메시지 그리기는 `message-item.tsx`.
  * 서버 컴포넌트(`/rooms/[id]/page.tsx`)가 저장된 메시지를 읽어 넘기고, 이후는 이 컴포넌트가 이어 그린다.
  */
 
@@ -39,12 +39,11 @@ export function RoomChat({
   introLastSeq,
 }: Props) {
   const speakerId = characters[0]?.id ?? null;
-  const { messages, status, error, send, regenerate, selectVariant, edit, stop } = useRoomStream(
-    roomId,
-    initialMessages,
-    speakerId,
-  );
+  const { messages, status, error, send, regenerate, selectVariant, edit, remove, stop } =
+    useRoomStream(roomId, initialMessages, speakerId);
   const [draft, setDraft] = useState("");
+  // 말풍선을 눌러 도구 줄을 연 메시지(seq). 한 번에 하나
+  const [openSeq, setOpenSeq] = useState<number | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const busy = status !== "idle";
   const length = [...draft].length;
@@ -84,9 +83,13 @@ export function RoomChat({
               key={m.seq}
               message={m}
               {...speakerOf(m)}
-              canEdit={!busy && isSettled(m) && isSaved(m)}
+              isLast={i === messages.length - 1}
+              toolsOpen={openSeq === m.seq}
+              onToggleTools={() => setOpenSeq((s) => (s === m.seq ? null : m.seq))}
+              canAct={!busy && isSettled(m) && isSaved(m)}
               onEdit={(content) => edit(m.id, content)}
-              footer={
+              onDelete={() => remove(m.id)}
+              variantTools={
                 isLastReply && (
                   <VariantControls
                     message={m}
@@ -177,29 +180,30 @@ function VariantControls({
   if (message.status === "error") return null;
   const full = list.length >= MAX_VARIANTS;
 
+  // 메시지 도구 줄(message-item.tsx) 안에 수정·삭제와 나란히 들어간다
   return (
-    <div className="flex items-center gap-1 text-xs text-muted-foreground">
+    <>
       {count > 1 && (
         <>
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="size-8"
+            className="size-7"
             aria-label="이전 답"
             disabled={busy || index <= 0}
             onClick={() => onSelect(list[index - 1].variant)}
           >
             <ChevronLeftIcon />
           </Button>
-          <span className="min-w-10 text-center tabular-nums" aria-label="답 번호">
+          <span className="min-w-9 text-center tabular-nums" aria-label="답 번호">
             {index + 1} / {count}
           </span>
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="size-8"
+            className="size-7"
             aria-label="다음 답"
             disabled={busy || index >= list.length - 1}
             onClick={() => onSelect(list[index + 1].variant)}
@@ -212,14 +216,15 @@ function VariantControls({
         type="button"
         variant="ghost"
         size="sm"
+        className={TOOL_BUTTON}
         disabled={busy || full}
-        title={full ? `답은 ${MAX_VARIANTS}개까지 만들 수 있어요` : undefined}
+        title={full ? `답은 ${MAX_VARIANTS}개까지 만들 수 있어요` : "다시 생성"}
         onClick={onRegenerate}
       >
         <RefreshCwIcon />
-        다시 생성
+        <ToolLabel>다시 생성</ToolLabel>
       </Button>
-    </div>
+    </>
   );
 }
 

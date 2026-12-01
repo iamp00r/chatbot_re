@@ -4,7 +4,8 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { requireProfile } from "@/lib/auth/dal";
-import { EditRuleError, editMessage, type EditedMessage } from "@/lib/chat/turn";
+import { deleteMessage, EditRuleError, editMessage, type EditedMessage } from "@/lib/chat/turn";
+import { readVariants, type RoomVariant } from "@/lib/rooms/queries";
 import { createClient } from "@/lib/supabase/server";
 
 export type StartRoomState = { error: string | null };
@@ -101,5 +102,65 @@ export async function editRoomMessage(
     if (error instanceof EditRuleError) return { ok: false, error: error.message };
     console.error("[rooms] 메시지 수정 실패", error);
     return { ok: false, error: "고치지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+}
+
+export type DeleteMessageResult =
+  | {
+      ok: true;
+      /** 지운 뒤 마지막이 모델이 만든 캐릭터 답이면 그 후보(스와이프용), 아니면 null */
+      lastVariants: { seq: number; variants: RoomVariant[] } | null;
+    }
+  | { ok: false; error: string };
+
+/**
+ * 메시지 삭제 (M1-8 검수에서 추가). 그 seq의 후보까지 소프트 삭제한다(DB 함수 delete_message).
+ * 마지막 답을 지우면 그 앞의 답이 마지막이 되어 다시 생성·넘기기가 생기므로, 그 후보를 함께 돌려준다.
+ */
+export async function deleteRoomMessage(
+  roomId: string,
+  messageId: string,
+): Promise<DeleteMessageResult> {
+  const { user } = await requireProfile();
+  if (!idSchema.safeParse(roomId).success || !idSchema.safeParse(messageId).success) {
+    return { ok: false, error: "메시지를 찾을 수 없어요." };
+  }
+
+  const supabase = await createClient();
+  try {
+    await deleteMessage(supabase, roomId, messageId);
+  } catch (error) {
+    if (error instanceof EditRuleError) return { ok: false, error: error.message };
+    console.error("[rooms] 메시지 삭제 실패", error);
+    return { ok: false, error: "지우지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+
+  try {
+    const [{ data: room }, { data: last }] = await Promise.all([
+      supabase
+        .from("rooms")
+        .select("intro_last_seq")
+        .eq("id", roomId)
+        .eq("owner_id", user.id)
+        .maybeSingle(),
+      supabase
+        .from("messages")
+        .select("seq, role")
+        .eq("room_id", roomId)
+        .eq("is_selected", true)
+        .is("deleted_at", null)
+        .order("seq", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
+    const seq = last ? Number(last.seq) : null;
+    if (seq === null || last?.role !== "character" || seq <= Number(room?.intro_last_seq ?? 0)) {
+      return { ok: true, lastVariants: null };
+    }
+    return { ok: true, lastVariants: { seq, variants: await readVariants(supabase, roomId, seq) } };
+  } catch (error) {
+    // 지우기는 끝났다. 후보를 못 읽으면 화면은 지금 보이는 답 하나로 둔다(새로고침하면 맞춰진다)
+    console.warn("[rooms] 삭제 뒤 후보 읽기 실패", error);
+    return { ok: true, lastVariants: null };
   }
 }

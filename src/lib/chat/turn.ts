@@ -303,6 +303,26 @@ export class EditRuleError extends Error {
   }
 }
 
+/** DB 함수 delete_message: 화면에 보이는 메시지 하나(그 seq의 후보까지)를 소프트 삭제하고 그 seq를 돌려준다 */
+export async function deleteMessage(
+  supabase: SupabaseClient,
+  roomId: string,
+  messageId: string,
+): Promise<number> {
+  const { data, error } = await supabase.rpc("delete_message", {
+    p_room_id: roomId,
+    p_message_id: messageId,
+  });
+  if (error) {
+    if (error.code === "P0002") {
+      throw new EditRuleError("not_found", "메시지를 찾을 수 없어요. 새로고침해 보세요.");
+    }
+    if (error.code === "22023") throw new EditRuleError("invalid", "이 메시지는 지울 수 없어요.");
+    throw new Error(error.message);
+  }
+  return Number(data);
+}
+
 /** DB 함수 edit_message: 활성 메시지의 내용을 바꾸고 edited_at을 남긴다(같은 내용이면 그대로) */
 export async function editMessage(
   supabase: SupabaseClient,

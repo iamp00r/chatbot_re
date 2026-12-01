@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
+import { items, transcript } from "./support/chat";
 import { signInAs } from "./support/session";
 
 /** 보이는 화면만(Next.js가 떠난 화면을 숨겨 DOM에 남기므로). characters.spec.ts 참고 */
@@ -78,12 +79,10 @@ test("홈의 내 작품 → 작품 상세에서 대화 시작 → 기본 페르�
   const room = shown(page);
   await expect(room.getByRole("heading", { name: "비 오는 찻집" })).toBeVisible();
   await expect(room.getByText("리아 · 나: 하윤")).toBeVisible();
-  const messages = room.getByRole("list", { name: "대화" }).getByRole("listitem");
-  await expect(messages).toHaveText([
-    "문에 달린 종이 울린다.",
-    "리아어서 오세요.",
-    "하윤우산을 접는다.",
-  ]);
+  await expect(items(page)).toHaveCount(3);
+  await expect
+    .poll(() => transcript(page))
+    .toEqual(["문에 달린 종이 울린다.", "리아어서 오세요.", "하윤우산을 접는다."]);
 
   // 다른 페르소나를 골라 시작할 수도 있다
   await page.goto(storyUrl);

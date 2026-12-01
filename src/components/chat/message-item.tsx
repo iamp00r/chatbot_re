@@ -1,17 +1,11 @@
 "use client";
 
-import { EllipsisIcon, PencilIcon } from "lucide-react";
+import { PencilIcon, Trash2Icon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
-import type { ChatMessage } from "@/hooks/use-room-stream";
+import { variantsOf, type ChatMessage } from "@/hooks/use-room-stream";
 import { checkEdit, editLimit, normalizeEdit } from "@/lib/chat/edit";
 import { cn } from "@/lib/utils";
 
@@ -19,41 +13,130 @@ import { ChatAvatar } from "./chat-avatar";
 import { Narration } from "./narration";
 
 /**
+ * 도구 줄 버튼 글자. 좁은 화면(휴대폰)에서는 아이콘만 보이고 글자는 스크린 리더용으로 남는다(sm 이상에서 보임)
+ * — 넘기기·다시 생성·수정·삭제가 한 줄에 들어가게.
+ */
+export function ToolLabel({ children }: { children: React.ReactNode }) {
+  return <span className="sr-only sm:not-sr-only">{children}</span>;
+}
+
+/** 도구 줄 버튼(작게) */
+export const TOOL_BUTTON =
+  "h-7 gap-1 px-2 text-xs has-[>svg]:px-2 [&_svg:not([class*='size-'])]:size-3.5";
+
+/**
  * 대화 목록의 메시지 하나 (M1-5~). 말풍선(캐릭터·나) 또는 회색 내레이션.
- * 메시지마다 메뉴(⋯)가 있고, 지금은 "수정"(M1-8)만 있다. 되감기(M1-9)·프롬프트 보기(M1-10)가 여기에 붙는다.
+ *
+ * 말풍선 아래 **도구 줄**(M1-8 검수에서 정함): 마지막 답이면 후보 넘기기·다시 생성(M1-7)과 함께 수정·삭제.
+ * 마지막 메시지의 도구 줄은 늘 보이고, 다른 메시지는 말풍선을 누르면(탭) 열린다 — 메시지마다 버튼이 늘 떠 있으면
+ * 대화가 어지럽다. 데스크톱은 마우스를 올려도, 키보드는 Tab으로 말풍선에 와도 보인다.
+ * 열림은 state(`toolsOpen`)로 둔다: iOS Safari는 버튼을 눌러도 포커스를 주지 않아, 포커스로만 열면
+ * 누르는 순간 도구 줄이 사라져 버튼이 눌리지 않는다.
  * 고치는 중에는 말풍선 자리에 입력칸이 열린다(저장·취소, Esc 취소, Ctrl/⌘+Enter 저장).
  */
 export function MessageItem({
   message,
   name,
   avatarUrl,
-  footer,
-  canEdit,
+  isLast,
+  toolsOpen,
+  onToggleTools,
+  canAct,
+  variantTools,
   onEdit,
+  onDelete,
 }: {
   message: ChatMessage;
   name: string;
   avatarUrl: string | null;
-  /** 말풍선 아래(마지막 답의 넘기기·다시 생성) */
-  footer?: React.ReactNode;
-  /** 지금 고칠 수 있는지(저장이 끝난 메시지이고 답을 받는 중이 아님) */
-  canEdit: boolean;
+  /** 마지막 메시지면 도구 줄이 늘 보인다 */
+  isLast: boolean;
+  /** 말풍선을 눌러 도구 줄을 연 메시지인지 */
+  toolsOpen: boolean;
+  /** 말풍선을 누르면 도구 줄 열기·닫기 */
+  onToggleTools: () => void;
+  /** 지금 고치거나 지울 수 있는지(저장이 끝난 메시지이고 답을 받는 중이 아님) */
+  canAct: boolean;
+  /** 마지막 캐릭터 답의 후보 넘기기·다시 생성(M1-7) */
+  variantTools?: React.ReactNode;
   /** 고치기. 실패하면 보여 줄 문구, 성공하면 null */
   onEdit: (content: string) => Promise<string | null>;
+  /** 지우기. 실패하면 보여 줄 문구, 성공하면 null */
+  onDelete: () => Promise<string | null>;
 }) {
   const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const status = message.status;
   const isNarration = message.role === "narrator" || message.role === "system";
   const isMe = message.role === "user";
-  const label = isNarration ? "내레이션" : `${name}의 메시지`;
 
-  const menu = canEdit && !editing && (
-    <MessageMenu label={label}>
-      <DropdownMenuItem onSelect={() => setEditing(true)}>
-        <PencilIcon />
-        수정
-      </DropdownMenuItem>
-    </MessageMenu>
+  async function remove() {
+    const others = variantsOf(message).length - 1;
+    const question =
+      others > 0
+        ? `이 메시지를 지울까요? 다시 생성한 다른 답 ${others}개도 함께 지워져요.`
+        : "이 메시지를 지울까요?";
+    if (!window.confirm(question)) return;
+    setDeleting(true);
+    setActionError(null);
+    const failed = await onDelete();
+    // 성공하면 이 항목이 목록에서 빠진다
+    if (failed) {
+      setDeleting(false);
+      setActionError(failed);
+    }
+  }
+
+  const hasTools = !editing && (variantTools || canAct);
+  const tools = hasTools && (
+    <div
+      role="toolbar"
+      aria-label="메시지 도구"
+      className={cn(
+        "flex flex-wrap items-center gap-0.5 text-xs text-muted-foreground not-italic",
+        isMe && "justify-end",
+        // 숨길 때는 자리도 비운다(메시지 사이가 벌어지지 않게)
+        !isLast && !toolsOpen && "hidden group-focus-within:flex group-hover:flex",
+      )}
+    >
+      {variantTools}
+      {canAct && (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={TOOL_BUTTON}
+            title="수정"
+            onClick={() => {
+              setActionError(null);
+              setEditing(true);
+            }}
+          >
+            <PencilIcon />
+            <ToolLabel>수정</ToolLabel>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={TOOL_BUTTON}
+            title="삭제"
+            disabled={deleting}
+            onClick={() => void remove()}
+          >
+            <Trash2Icon />
+            <ToolLabel>{deleting ? "지우는 중…" : "삭제"}</ToolLabel>
+          </Button>
+        </>
+      )}
+    </div>
+  );
+  const problem = actionError && (
+    <p role="alert" className="text-sm text-destructive not-italic">
+      {actionError}
+    </p>
   );
   const edited = message.editedAt && !editing && (
     <span className="text-xs text-muted-foreground not-italic">수정됨</span>
@@ -64,37 +147,58 @@ export function MessageItem({
       initial={message.content}
       onCancel={() => setEditing(false)}
       onSave={async (content) => {
-        const problem = await onEdit(content);
-        if (!problem) setEditing(false);
-        return problem;
+        const failed = await onEdit(content);
+        if (!failed) setEditing(false);
+        return failed;
       }}
     />
   );
+  // 말풍선을 누르면 도구 줄이 열린다. 마지막 메시지는 늘 보이므로 대상이 아니다
+  const toggleable = !isLast && canAct && !editing;
+  const bodyProps = {
+    "data-message-body": "",
+    tabIndex: toggleable ? 0 : undefined,
+    "aria-expanded": toggleable ? toolsOpen : undefined,
+    onClick: toggleable ? onToggleTools : undefined,
+    onKeyDown: toggleable
+      ? (e: React.KeyboardEvent<HTMLElement>) => {
+          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            onToggleTools();
+          }
+        }
+      : undefined,
+  };
 
   if (isNarration) {
     return (
-      <li className="flex items-start gap-1 text-muted-foreground italic">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          {editor || <Narration text={message.content} />}
-          {edited}
-        </div>
-        {menu}
+      <li className="group flex flex-col gap-1 text-muted-foreground italic">
+        {editor || (
+          <div
+            {...bodyProps}
+            className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <Narration text={message.content} />
+          </div>
+        )}
+        {edited}
+        {tools}
+        {problem}
       </li>
     );
   }
 
   return (
     <li
-      className={cn("flex items-start gap-2", isMe && "flex-row-reverse")}
+      className={cn("group flex items-start gap-2", isMe && "flex-row-reverse")}
       aria-busy={status === "waiting" || status === "streaming" || undefined}
     >
       <ChatAvatar url={avatarUrl} name={name} />
       <div className={cn("flex min-w-0 flex-1 flex-col gap-1", isMe ? "items-end" : "items-start")}>
-        <div className={cn("flex items-center gap-1", isMe && "flex-row-reverse")}>
-          <span className="text-xs text-muted-foreground">{name}</span>
-          {edited && <span className="text-xs text-muted-foreground">·</span>}
+        <div className="flex items-center gap-1 text-xs text-muted-foreground">
+          <span>{name}</span>
+          {edited && <span>·</span>}
           {edited}
-          {menu}
         </div>
         {editor ||
           (status === "error" ? (
@@ -103,8 +207,9 @@ export function MessageItem({
             </p>
           ) : (
             <div
+              {...bodyProps}
               className={cn(
-                "max-w-[85%] rounded-lg px-3 py-2",
+                "max-w-[85%] rounded-lg px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                 isMe ? "bg-primary text-primary-foreground" : "bg-muted",
               )}
             >
@@ -124,29 +229,10 @@ export function MessageItem({
         {status === "stopped" && !editing && (
           <span className="text-xs text-muted-foreground">중단됨</span>
         )}
-        {!editing && footer}
+        {tools}
+        {problem}
       </div>
     </li>
-  );
-}
-
-/** 메시지 메뉴(⋯). 항목은 children으로 받는다 */
-function MessageMenu({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-6 text-muted-foreground"
-          aria-label={`${label} 메뉴`}
-        >
-          <EllipsisIcon />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">{children}</DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 

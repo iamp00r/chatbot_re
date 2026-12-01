@@ -3,7 +3,7 @@
 import { parseJsonEventStream, uiMessageChunkSchema, type UIMessageChunk } from "ai";
 import { useCallback, useRef, useState } from "react";
 
-import { editRoomMessage, getSavedReply } from "@/app/rooms/actions";
+import { deleteRoomMessage, editRoomMessage, getSavedReply } from "@/app/rooms/actions";
 
 /**
  * 채팅방 스트리밍 훅 (명세서 §5.2). `useChat` 대신 직접 만든다 — 메시지가 seq/variant 구조이고,
@@ -15,6 +15,7 @@ import { editRoomMessage, getSavedReply } from "@/app/rooms/actions";
  *  중단했는데 한 글자도 없거나 오류면 원래 답으로 되돌린다(서버도 저장하지 않는다).
  * 고르기(M1-7): 화면을 먼저 바꾸고 POST /api/rooms/:id/messages/:seq/select. 실패하면 되돌린다.
  * 고치기(M1-8): 서버 액션 editRoomMessage가 저장하면 그 결과(정리된 글, edited_at)로 바꾼다.
+ * 지우기(M1-8 검수에서 추가): deleteRoomMessage가 그 seq를 지우면 목록에서 빼고, 새 마지막 답의 후보를 받아 채운다.
  * 중단: fetch를 끊는다(AbortController). 서버는 요청이 끊긴 것을 보고 생성을 멈추고 그때까지의 글을 저장한다.
  *  답이 빨리 끝나면 중단이 서버 생성보다 늦게 도착할 수 있어(M1-5 검수), 잠시 뒤 저장된 글을 읽어 화면을 맞춘다.
  */
@@ -422,9 +423,32 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
     [roomId],
   );
 
+  /** 메시지 지우기. 실패하면 사용자에게 보여 줄 문구, 성공하면 null */
+  const remove = useCallback(
+    async (messageId: string): Promise<string | null> => {
+      if (abortRef.current) return "답을 받는 중에는 지울 수 없어요.";
+      const result = await deleteRoomMessage(roomId, messageId).catch(() => null);
+      if (!result) return "지우지 못했어요. 잠시 뒤 다시 시도하세요.";
+      if (!result.ok) return result.error;
+      const lastVariants = result.lastVariants;
+      setMessages((prev) => {
+        const target = prev.find((m) => m.id === messageId);
+        const rest = target ? prev.filter((m) => m.seq !== target.seq) : prev;
+        if (!lastVariants) return rest;
+        return rest.map((m) =>
+          m.seq === lastVariants.seq && m.role === "character"
+            ? { ...m, variants: lastVariants.variants }
+            : m,
+        );
+      });
+      return null;
+    },
+    [roomId],
+  );
+
   const stop = useCallback(() => {
     abortRef.current?.abort();
   }, []);
 
-  return { messages, status, error, send, regenerate, selectVariant, edit, stop };
+  return { messages, status, error, send, regenerate, selectVariant, edit, remove, stop };
 }
