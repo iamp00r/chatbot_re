@@ -4,7 +4,7 @@ import { EllipsisVerticalIcon, PencilIcon, Trash2Icon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
-import { deleteRoom, renameRoom } from "@/app/rooms/actions";
+import { deleteRoom, renameRoom, setRoomChatModel } from "@/app/rooms/actions";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,16 +17,23 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { CHAT_MODELS, type CurrentChatModel } from "@/lib/chat/models";
 import { ROOM_TITLE_MAX } from "@/lib/rooms/fields";
 
 /**
  * 채팅방 ⋮ 메뉴(M1-11, F-CH-8): 이름 바꾸기·지우기. 목록의 줄마다, 채팅 화면 머리에 붙는다.
  * - 이름 바꾸기: 대화 상자. 비우면 작품 제목으로 돌아간다.
  * - 지우기: 확인 창. 지우면 목록은 새로 읽고, 채팅 화면에서는 목록(/rooms)으로 간다.
+ * - 답할 모델(M1-15, 채팅 화면만 `chatModel`을 넘긴다): 고르면 바로 저장하고 화면을 새로 읽는다.
+ *   대화 도중에도 바꿀 수 있고, 다음 답(다시 생성 포함)부터 새 모델이 답한다.
  */
 export function RoomMenu({
   roomId,
@@ -34,6 +41,7 @@ export function RoomMenu({
   customTitle,
   storyTitle,
   afterDelete,
+  chatModel,
 }: {
   roomId: string;
   /** 지금 보이는 이름 */
@@ -43,6 +51,8 @@ export function RoomMenu({
   storyTitle: string;
   /** "refresh": 지금 화면을 새로 읽는다(목록) / "list": 목록으로 간다(채팅 화면) */
   afterDelete: "refresh" | "list";
+  /** 지금 답할 모델. 넘기면 메뉴에 모델 고르기가 붙는다(채팅 화면) */
+  chatModel?: CurrentChatModel;
 }) {
   const router = useRouter();
   const [renaming, setRenaming] = useState(false);
@@ -62,6 +72,18 @@ export function RoomMenu({
       }
       if (afterDelete === "list") router.replace("/rooms");
       else router.refresh();
+    });
+  };
+
+  const onPickModel = (modelId: string) => {
+    if (modelId === chatModel?.id) return;
+    startTransition(async () => {
+      const result = await setRoomChatModel(roomId, modelId);
+      if (!result.ok) {
+        window.alert(result.error);
+        return;
+      }
+      router.refresh();
     });
   };
 
@@ -89,6 +111,22 @@ export function RoomMenu({
             <Trash2Icon />
             삭제
           </DropdownMenuItem>
+          {chatModel && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>답할 모델</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={chatModel.id ?? ""} onValueChange={onPickModel}>
+                {CHAT_MODELS.map((m) => (
+                  <DropdownMenuRadioItem key={m.id} value={m.id}>
+                    <span className="flex flex-col">
+                      <span>{m.label}</span>
+                      <span className="text-xs text-muted-foreground">{m.note}</span>
+                    </span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       {renaming && (

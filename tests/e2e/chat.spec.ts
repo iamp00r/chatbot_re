@@ -543,3 +543,70 @@ test.describe("휴대폰(터치)", () => {
     await expect(room.getByRole("textbox", { name: "메시지 고치기" })).toBeVisible();
   });
 });
+
+test("답할 모델: 새 방은 기본(Gemini), ⋮에서 Sonnet으로 바꾸면 다음 답·다시 생성부터 그 모델, 새로고침해도 유지", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await startRoom(page, context, baseURL!);
+  const room = shown(page);
+  const label = room.getByTestId("room-chat-model");
+  const dialog = page.getByRole("dialog", { name: "프롬프트 보기" });
+  const send = async (text: string) => {
+    await room.getByRole("textbox", { name: "메시지" }).fill(text);
+    await room.getByRole("button", { name: "보내기" }).click();
+    await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  };
+  // 마지막 답의 프롬프트 검사기에 남은 모델 이름(가짜 모델은 고른 모델을 `fake:e2e@…`로 남긴다)
+  const lastModel = async (expected: string | RegExp) => {
+    await items(page).last().getByRole("button", { name: "프롬프트" }).click();
+    await expect(async () => {
+      const retry = dialog.getByRole("button", { name: "다시 불러오기" });
+      if (await retry.isVisible()) await retry.click();
+      await expect(dialog.getByText(expected)).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  };
+  const pick = async (name: string) => {
+    await room.getByRole("button", { name: "비 오는 찻집 채팅방 메뉴" }).click();
+    const item = page.getByRole("menuitemradio", { name: new RegExp(name) });
+    await item.click();
+  };
+
+  // 새 방: 기본 모델(방에 고른 값 없음 → 로그에도 기본 경로)
+  await expect(label).toHaveText("모델: Gemini 3.5 Flash");
+  await room.getByRole("button", { name: "비 오는 찻집 채팅방 메뉴" }).click();
+  await expect(page.getByRole("menuitemradio", { name: /Gemini 3\.5 Flash/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  await send("안녕하세요.");
+  await lastModel(/^fake:e2e · /);
+
+  // 대화 도중 Sonnet으로 → 머리 표시가 바뀌고, 다음 답부터 Sonnet
+  await pick("Claude Sonnet 5.5");
+  await expect(label).toHaveText("모델: Claude Sonnet 5.5");
+  await send("비가 오네요.");
+  await lastModel(/^fake:e2e@anthropic:claude-sonnet-5-5 · /);
+
+  // 새로고침해도 유지, 메뉴에도 Sonnet이 골라져 있다
+  await page.reload();
+  await expect(label).toHaveText("모델: Claude Sonnet 5.5");
+  await room.getByRole("button", { name: "비 오는 찻집 채팅방 메뉴" }).click();
+  await expect(page.getByRole("menuitemradio", { name: /Claude Sonnet 5\.5/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+
+  // Gemini로 돌리고 다시 생성 → 같은 자리의 새 후보는 Gemini가 만든다
+  await pick("Gemini 3.5 Flash");
+  await expect(label).toHaveText("모델: Gemini 3.5 Flash");
+  await room.getByRole("button", { name: "다시 생성" }).click();
+  await expect(room.getByLabel("답 번호")).toHaveText("2 / 2");
+  await expect(room.getByRole("button", { name: "다시 생성" })).toBeEnabled();
+  await lastModel(/^fake:e2e@google:gemini-3.5-flash · /);
+});

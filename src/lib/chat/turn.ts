@@ -17,6 +17,8 @@ export type TurnRoom = {
   id: string;
   storyId: string;
   personaId: string | null;
+  /** 이 방이 고른 모델(M1-15). null이면 기본 모델. 허용 목록 검사는 `roomChatModel`이 한다 */
+  chatModel: string | null;
 };
 
 export async function getOwnedRoom(
@@ -26,13 +28,18 @@ export async function getOwnedRoom(
 ): Promise<TurnRoom | null> {
   const { data, error } = await supabase
     .from("rooms")
-    .select("id, story_id, persona_id")
+    .select("id, story_id, persona_id, chat_model")
     .eq("id", roomId)
     .eq("owner_id", userId)
     .maybeSingle();
   if (error) throw new Error(`채팅방을 읽지 못했습니다: ${error.message}`);
   if (!data) return null;
-  return { id: data.id, storyId: data.story_id, personaId: data.persona_id };
+  return {
+    id: data.id,
+    storyId: data.story_id,
+    personaId: data.persona_id,
+    chatModel: data.chat_model ?? null,
+  };
 }
 
 /** 오늘(한국 시간) 이 사용자 채팅방들의 LLM 사용 기록 (RLS: 내 방 로그만 보인다) */

@@ -23,7 +23,7 @@ import {
   type ModelId,
   type ModelPurpose,
 } from "./config";
-import { FAKE_MODEL_ID, isFakeLlmEnabled } from "./fake-flag";
+import { FAKE_MODEL_ID, isFakeLlmEnabled, isFakeModelId } from "./fake-flag";
 import { fakeLogWriter } from "./fake-log";
 import { dbLogWriter, safeWriteLog, type GenerationLogEntry, type LogWriter } from "./log";
 
@@ -97,7 +97,9 @@ async function resolveModel(ctx: CallContext): Promise<ResolvedModel> {
   // E2E 전용 가짜 모델(실제 공급사를 부르지 않는다). 운영에서는 이 환경 변수를 넣지 않는다.
   if (ctx.purpose === "chat" && isFakeLlmEnabled()) {
     const { fakeChatModel } = await import("./fake");
-    return { model: fakeChatModel(), modelId: FAKE_MODEL_ID };
+    // 고른 모델이 있으면 로그에 함께 남긴다(`fake:e2e@anthropic:…`) — E2E가 모델 선택이 끝까지 전달되는지 본다(M1-15)
+    const modelId = ctx.useModel ? `${FAKE_MODEL_ID}@${ctx.useModel}` : FAKE_MODEL_ID;
+    return { model: fakeChatModel(), modelId };
   }
   const modelId: ModelId = ctx.useModel ? parseModelId(ctx.useModel).id : getModelId(ctx.purpose);
   return { model: registry.languageModel(modelId), modelId };
@@ -108,7 +110,7 @@ async function resolveModel(ctx: CallContext): Promise<ResolvedModel> {
  */
 function writerFor(ctx: CallContext, modelId: string): LogWriter {
   if (ctx.logWriter) return ctx.logWriter;
-  return modelId === FAKE_MODEL_ID ? fakeLogWriter : dbLogWriter;
+  return isFakeModelId(modelId) ? fakeLogWriter : dbLogWriter;
 }
 
 function modelLabel(model: LanguageModel): string {

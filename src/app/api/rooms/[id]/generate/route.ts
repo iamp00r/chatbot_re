@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { getProfile, getSessionUser } from "@/lib/auth/dal";
 import { checkLimits, dailyTokenLimit } from "@/lib/chat/limits";
+import { roomChatModel } from "@/lib/chat/models";
 import { buildChatPrompt, CHAT_REASONING, MAX_OUTPUT_TOKENS } from "@/lib/chat/prompt-builder";
 import {
   beginRegenerate,
@@ -31,6 +32,7 @@ import { createClient } from "@/lib/supabase/server";
  * - reply(M1-5): 사용자 메시지를 저장하고 다음 seq에 답한다.
  * - regenerate(M1-7): 마지막 캐릭터 답을 다시 만든다. 같은 seq의 다음 variant로 저장하고 선택을 옮긴다.
  *   프롬프트에는 그 seq 앞까지만 넣는다(다시 만들 답과 그 이전 변형은 보지 않는다).
+ * 모델: 방이 고른 모델(`rooms.chat_model`, M1-15), 없으면 기본 모델. 로그(`generation_logs.model`)에 그대로 남는다.
  * 이어 말하기(continue, M3), 기억 검색·추출, 모더레이션은 뒤 단계.
  */
 
@@ -168,6 +170,9 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
         roomId: room.id,
         injectedMemoryIds: [],
         injectedEdgeIds: [],
+        // 방이 고른 모델(M1-15). 허용 목록 밖이거나 비어 있으면 undefined → 기본 모델(LLM_CHAT_MODEL).
+        // 매 턴 방에서 새로 읽으므로 대화 도중 바꾸면 다음 답(다시 생성 포함)부터 새 모델이 쓴다
+        useModel: roomChatModel(room.chatModel),
       },
       {
         instructions: prompt.instructions,

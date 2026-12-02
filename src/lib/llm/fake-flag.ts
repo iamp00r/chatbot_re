@@ -8,3 +8,8 @@ export const FAKE_MODEL_ID = "fake:e2e";
 export function isFakeLlmEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return env.E2E_FAKE_LLM === "1";
 }
+
+/** 가짜 모델로 부른 호출인지(고른 모델이 붙은 `fake:e2e@…` 포함, M1-15) */
+export function isFakeModelId(modelId: string): boolean {
+  return modelId === FAKE_MODEL_ID || modelId.startsWith(`${FAKE_MODEL_ID}@`);
+}
