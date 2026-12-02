@@ -8,6 +8,7 @@ import {
   computePreferences,
   NO_PREFERENCES,
   PREFERENCE_WINDOW,
+  sortFeedback,
   type FeedbackEvent,
   type LearnedPreferences,
 } from "./preferences";
@@ -454,24 +455,25 @@ export async function listFeedbackEvents(
     .select("id, room_id, seq, kind, role, before_text, after_text, detail, created_at")
     .eq("owner_id", userId)
     .order("created_at", { ascending: false })
+    .order("seq", { ascending: false })
     .limit(opts.limit);
   if (opts.kinds) q = q.in("kind", opts.kinds);
   const { data, error } = await q;
   if (error) throw new Error(`반응 기록을 읽지 못했습니다: ${error.message}`);
-  return (
-    (data ?? []) as {
-      id: string;
-      room_id: string;
-      seq: number | string | null;
-      kind: FeedbackEvent["kind"];
-      role: FeedbackEvent["role"];
-      before_text: string | null;
-      after_text: string | null;
-      detail: Record<string, unknown> | null;
-      created_at: string;
-    }[]
-  )
-    .map((r) => ({
+  return sortFeedback(
+    (
+      (data ?? []) as {
+        id: string;
+        room_id: string;
+        seq: number | string | null;
+        kind: FeedbackEvent["kind"];
+        role: FeedbackEvent["role"];
+        before_text: string | null;
+        after_text: string | null;
+        detail: Record<string, unknown> | null;
+        created_at: string;
+      }[]
+    ).map((r) => ({
       id: r.id,
       roomId: r.room_id,
       seq: r.seq === null ? null : Number(r.seq),
@@ -481,6 +483,6 @@ export async function listFeedbackEvents(
       afterText: r.after_text,
       detail: r.detail ?? {},
       createdAt: r.created_at,
-    }))
-    .reverse();
+    })),
+  );
 }

@@ -9,6 +9,7 @@ import {
   explorationTarget,
   MAX_TARGET_CHARS,
   MIN_TARGET_CHARS,
+  sortFeedback,
   type FeedbackEvent,
 } from "@/lib/chat/preferences";
 import { buildChatPrompt, type PromptInput } from "@/lib/chat/prompt-builder";
@@ -126,6 +127,41 @@ describe("computePreferences: 길이", () => {
     ]);
     expect(p.targetChars).toBe(800);
     expect(p.counts).toMatchObject({ delete: 1, rewind: 1 });
+  });
+});
+
+describe("sortFeedback", () => {
+  it("한 번의 보내기에서 남은 고른 답·OOC(같은 시각)는 seq 순 — 긴 답을 고른 뒤 '짧게'가 나중에 적용", () => {
+    const at = "2026-12-02T12:04:13.650Z";
+    const picked = {
+      ...pick(1190, [800, 620, 1190]),
+      detail: {
+        chars: 947,
+        target: 1190,
+        candidates: [
+          { chars: 639, target: 800 },
+          { chars: 515, target: 620 },
+          { chars: 947, target: 1190 },
+        ],
+      },
+      createdAt: at,
+      seq: 9,
+    };
+    const ooc = { ...ev({ kind: "ooc", afterText: "OOC:좀 짧게 써줘" }), createdAt: at, seq: 10 };
+    const before = { ...pick(1080, [800, 560, 1080]), createdAt: "2026-12-02T12:03:13Z", seq: 7 };
+    // 검수 기록 그대로: 800 → 880(1,080 고름) → 970(1,190 고름) → 730(짧게)
+    before.detail = {
+      chars: 644,
+      target: 1080,
+      candidates: [
+        { chars: 426, target: 800 },
+        { chars: 382, target: 560 },
+        { chars: 644, target: 1080 },
+      ],
+    };
+    const sorted = sortFeedback([ooc, picked, before]);
+    expect(sorted.map((e) => e.kind)).toEqual(["pick", "pick", "ooc"]);
+    expect(computePreferences(sorted).lengthSignals.map((s) => s.target)).toEqual([880, 970, 730]);
   });
 });
 

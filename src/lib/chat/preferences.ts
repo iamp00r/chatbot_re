@@ -125,6 +125,21 @@ function pickedLength(detail: Record<string, unknown>): number | null {
 
 const NAMES = { userName: "", charName: "" };
 
+/**
+ * 기록을 일어난 순서(오래된 순)로. 한 번의 보내기(begin_turn)가 남긴 고른 답과 OOC는 같은 트랜잭션이라
+ * created_at(now())이 같다 — 그때는 seq로 가른다. 고른 답은 앞 답(작은 seq), OOC는 방금 보낸 메시지(큰 seq)라
+ * "긴 답을 고르고 → 짧게 해 달라"가 그 순서대로 적용된다(검수에서 거꾸로 적용돼 730이 아니라 820이 됐다).
+ */
+export function sortFeedback<T extends Pick<FeedbackEvent, "createdAt"> & { seq?: number | null }>(
+  events: T[],
+): T[] {
+  return [...events].sort(
+    (a, b) =>
+      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() ||
+      (a.seq ?? 0) - (b.seq ?? 0),
+  );
+}
+
 /** 기록(오래된 순)에서 선호를 계산한다 */
 export function computePreferences(events: FeedbackEvent[]): LearnedPreferences {
   const counts: Record<FeedbackKind, number> = { pick: 0, edit: 0, delete: 0, rewind: 0, ooc: 0 };
