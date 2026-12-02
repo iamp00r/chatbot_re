@@ -3,6 +3,8 @@
 import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { toggleRoomLike } from "@/app/rooms/actions";
+
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { isSettled, useRoomStream, variantsOf, type ChatMessage } from "@/hooks/use-room-stream";
@@ -12,7 +14,7 @@ import { MessageItem, TOOL_BUTTON, ToolLabel } from "./message-item";
 /**
  * 채팅 화면의 대화 목록 + 입력칸 (M1-5). 메시지는 서술 형식으로 그리고 옆에 아바타를 붙인다(M1-6).
  * 마지막 캐릭터 답(인트로 제외) 아래에는 후보 넘기기(‹ 2/3 ›)와 "다시 생성"(M1-7).
- * 그 아래 도구 줄에 수정·삭제(M1-8)·프롬프트 보기(M1-10)도 함께 있고, 위의 메시지들은 말풍선 옆 ⋮ 메뉴(수정·여기로 되감기·삭제). 메시지 그리기는 `message-item.tsx`.
+ * 그 아래 도구 줄에 좋아요(M1-18)·수정·삭제(M1-8)·프롬프트 보기(M1-10)도 함께 있고, 위의 메시지들은 말풍선 옆 ⋮ 메뉴(수정·여기로 되감기·삭제). 메시지 그리기는 `message-item.tsx`.
  * 서버 컴포넌트(`/rooms/[id]/page.tsx`)가 저장된 메시지를 읽어 넘기고, 이후는 이 컴포넌트가 이어 그린다.
  */
 
@@ -28,6 +30,8 @@ type Props = {
   myAvatarUrl: string | null;
   /** 인트로 마지막 seq. 이 seq 이하의 답은 다시 만들지 않는다 */
   introLastSeq: number;
+  /** 좋아요한 답의 id(M1-18) */
+  likedMessageIds?: string[];
 };
 
 export function RoomChat({
@@ -37,11 +41,32 @@ export function RoomChat({
   myName,
   myAvatarUrl,
   introLastSeq,
+  likedMessageIds = [],
 }: Props) {
   const speakerId = characters[0]?.id ?? null;
   const { messages, status, error, send, regenerate, selectVariant, edit, remove, rewind, stop } =
     useRoomStream(roomId, initialMessages, speakerId);
   const [draft, setDraft] = useState("");
+  // 좋아요(M1-18): 누르면 바로 표시를 바꾸고, 서버가 거절하면 되돌린다
+  const [liked, setLiked] = useState(() => new Set(likedMessageIds));
+  async function toggleLike(messageId: string): Promise<string | null> {
+    const flip = (on: boolean) =>
+      setLiked((prev) => {
+        const next = new Set(prev);
+        if (on) next.add(messageId);
+        else next.delete(messageId);
+        return next;
+      });
+    const was = liked.has(messageId);
+    flip(!was);
+    const result = await toggleRoomLike(roomId, messageId);
+    if (!result.ok) {
+      flip(was);
+      return result.error;
+    }
+    flip(result.liked);
+    return null;
+  }
   const endRef = useRef<HTMLDivElement>(null);
   const busy = status !== "idle";
   const length = [...draft].length;
@@ -89,6 +114,8 @@ export function RoomChat({
               onRewind={() => rewind(m.seq)}
               roomId={roomId}
               canInspect={m.role === "character" && m.seq > introLastSeq}
+              liked={liked.has(m.id)}
+              onLike={() => toggleLike(m.id)}
               variantTools={
                 isLastReply && (
                   <VariantControls

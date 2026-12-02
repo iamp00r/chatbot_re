@@ -36,11 +36,14 @@ import { checkReply } from "./reply-checks";
  *   두 번(강한 신호) 골라야 바뀐다. 우연에 흔들리지 않게
  * - 고른 답의 무게(M1-17 검수, 스캐터랩 블로그 "다시 생성 1~2번은 호기심이 섞인 약한 신호, 3번 이상이 강한 신호"):
  *   그 자리에서 만든 답이 3개 이상이면 1, 2개면 PICK_WEAK_WEIGHT(0.5)
+ * - 좋아요(M1-18): 좋아요한 답의 특성을 그대로 표로(전개·대사는 그 답의 단계 자체, 길이는 ln(그 답의 길이 배율)),
+ *   무게 LIKE_WEIGHT(4) — 한 번이면 넛지 단계가 바뀐다(1 × 4 ÷ (4 + 2) = 0.67). 취소하면 기록이 지워져 원래대로.
+ *   고른 답과 달리 "후보 평균과의 차이"가 아니다: 좋아요는 "이 답이 좋다"는 직접 신호라 후보가 하나뿐인 첫 답에도 쓴다
  * - 고른 답 보정만으로는 목표 길이를 PICK_MAX_TARGET(1,400자) 위로 올리지 않는다 — 고른 답은 길이와 무관하게 긴 쪽으로
  *   치우친다(같은 블로그). 더 길게는 OOC·고친 답으로
  */
 
-export type FeedbackKind = "pick" | "edit" | "delete" | "rewind" | "ooc";
+export type FeedbackKind = "pick" | "edit" | "delete" | "rewind" | "ooc" | "like";
 
 export type FeedbackEvent = {
   /** 방마다 배우는 축(STYLE_AXIS_SCOPE "room")에 쓴다 */
@@ -61,6 +64,8 @@ export const MAX_TARGET_CHARS = 2000;
 export const LENGTH_STEP = 0.3;
 /** 고른 답 평균에 미리 넣는 "0"의 무게(강한 신호 몇 번어치). 클수록 천천히 배운다 */
 export const PICK_PRIOR = 2;
+/** 좋아요 한 번의 무게(고른 답 강한 신호 4번어치) */
+export const LIKE_WEIGHT = 4;
 /** 고른 답 보정 배율의 범위 */
 export const PICK_FACTOR_RANGE: readonly [number, number] = [0.6, 1.6];
 /** 후보 중 가장 긴 것 / 가장 짧은 것이 이 이상이어야 길이로 고른 것으로 본다 */
@@ -95,11 +100,11 @@ export type LearnedPreferences = {
   targetChars: number;
   /** 직접 요청(OOC·고친 답)으로 옮긴 목표 */
   explicitTarget: number;
-  /** 고른 답 보정(M1-17): 배율과 쓰인 고른 답 수 */
+  /** 고른 답·좋아요 보정(M1-17·18): 배율과 쓰인 기록 수 */
   pickLength: { factor: number; picks: number };
   /** 전개 속도·묘사/대사 비율(M1-17, -1~1) */
   style: StyleValues;
-  /** 특성마다 쓰인 고른 답 수 */
+  /** 특성마다 쓰인 고른 답·좋아요 수 */
   stylePicks: Record<StyleAxis, number>;
   /** 목표를 움직인 직접 요청(오래된 순) */
   lengthSignals: LengthSignal[];
@@ -181,6 +186,22 @@ export function pickAxisSignal(detail: Record<string, unknown>, axis: StyleAxis)
 }
 
 /**
+ * 좋아요한 답의 길이 신호(M1-18): ln(그 답의 길이 배율). 배율이 없는 답(M1-17 전)은 후보가 여럿이면
+ * ln(그 답 ÷ 후보 평균), 아니면 null(기준을 모름)
+ */
+export function likeLengthSignal(detail: Record<string, unknown>): number | null {
+  const factor = num(obj(detail.style)?.lengthFactor);
+  if (factor !== null && factor > 0) return Math.log(factor);
+  return pickLengthSignal(detail);
+}
+
+/** 좋아요한 답의 특성 신호(M1-18): 그 답의 단계 자체(-1·0·1). 값이 없는 옛 답은 null */
+export function likeAxisSignal(detail: Record<string, unknown>, axis: StyleAxis): number | null {
+  const v = num(obj(detail.style)?.[axis]);
+  return v === null ? null : levelOf(v);
+}
+
+/**
  * 고른 답의 무게: 그 자리에서 만든 답 수(지운 후보도 번호는 남으므로 가장 큰 variant + 1)가
  * STRONG_PICK_ANSWERS 이상이면 1, 아니면 PICK_WEAK_WEIGHT
  */
@@ -234,7 +255,14 @@ export function computePreferences(
   /** 특성마다 배우는 범위. 테스트에서만 바꾼다(운영은 STYLE_AXIS_SCOPE) */
   scopes: Record<StyleAxis, AxisScope> = STYLE_AXIS_SCOPE,
 ): LearnedPreferences {
-  const counts: Record<FeedbackKind, number> = { pick: 0, edit: 0, delete: 0, rewind: 0, ooc: 0 };
+  const counts: Record<FeedbackKind, number> = {
+    pick: 0,
+    edit: 0,
+    delete: 0,
+    rewind: 0,
+    ooc: 0,
+    like: 0,
+  };
   const lengthSignals: LengthSignal[] = [];
   const dialogueVotes = { quotes: 0, plain: 0 };
   const narrationVotes = { polite: 0, plain: 0 };
@@ -250,10 +278,11 @@ export function computePreferences(
     lengthSignals.push({ kind, target, createdAt });
   };
   const learnAxes = (e: FeedbackEvent, scope: "user" | "room") => {
+    const like = e.kind === "like";
     for (const axis of STYLE_AXES) {
       if (scopes[axis] !== scope) continue;
-      const d = pickAxisSignal(e.detail, axis);
-      if (d !== null) axes[axis].add(d, pickWeight(e.detail));
+      const d = like ? likeAxisSignal(e.detail, axis) : pickAxisSignal(e.detail, axis);
+      if (d !== null) axes[axis].add(d, like ? LIKE_WEIGHT : pickWeight(e.detail));
     }
   };
 
@@ -262,6 +291,10 @@ export function computePreferences(
     if (e.kind === "pick") {
       const r = pickLengthSignal(e.detail);
       if (r !== null) pickLength.add(r, pickWeight(e.detail));
+      learnAxes(e, "user");
+    } else if (e.kind === "like") {
+      const r = likeLengthSignal(e.detail);
+      if (r !== null) pickLength.add(r, LIKE_WEIGHT);
       learnAxes(e, "user");
     } else if (e.kind === "ooc" && e.afterText) {
       const req = classifyOocLength(e.afterText);
@@ -287,9 +320,11 @@ export function computePreferences(
     }
   }
 
-  // 방마다 배우는 특성: 그 방의 고른 답만으로
+  // 방마다 배우는 특성: 그 방의 고른 답·좋아요만으로
   for (const e of room?.events ?? []) {
-    if (e.kind === "pick" && (e.roomId ?? room?.id) === room?.id) learnAxes(e, "room");
+    if ((e.kind === "pick" || e.kind === "like") && (e.roomId ?? room?.id) === room?.id) {
+      learnAxes(e, "room");
+    }
   }
 
   // 길이 = 직접 요청 목표 × 고른 답 보정. 보정으로는 PICK_MAX_TARGET 위로 올리지 않는다(이미 위면 그대로)

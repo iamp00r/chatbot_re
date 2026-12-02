@@ -768,3 +768,77 @@ test("다시 생성 탐색: 후보는 길이·전개·대사 비율을 무작위
   await send("안녕하세요.");
   expect(await nudgeText()).not.toContain(ADVANCE);
 });
+
+test("좋아요: 한 번 누르면 그 답의 전개가 그 방의 다음 첫 답에 바로 반영되고, 취소하면 돌아간다", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  await startRoom(page, context, baseURL!);
+  const room = shown(page);
+  const dialog = page.getByRole("dialog", { name: "프롬프트 보기" });
+  const ADVANCE = "이번 답은 이야기를 한 걸음 진행시킨다";
+  const nudgeText = async () => {
+    await items(page).last().getByRole("button", { name: "프롬프트" }).click();
+    await expect(async () => {
+      const retry = dialog.getByRole("button", { name: "다시 불러오기" });
+      if (await retry.isVisible()) await retry.click();
+      await expect(dialog.getByText("fake:e2e")).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
+    const text = await dialog
+      .getByRole("list", { name: "보낸 프롬프트" })
+      .getByRole("listitem", { name: /^user/ })
+      .last()
+      .innerText();
+    await page.keyboard.press("Escape");
+    return text;
+  };
+  const send = async (text: string) => {
+    await room.getByRole("textbox", { name: "메시지" }).fill(text);
+    await room.getByRole("button", { name: "보내기" }).click();
+    await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  };
+
+  // 인트로 인사에는 좋아요가 없다
+  await expect(items(page).last().getByRole("button", { name: "좋아요" })).toHaveCount(0);
+
+  await send("유자차 주세요.");
+  // '진행' 후보가 나올 때까지 다시 생성
+  const counter = room.getByLabel("답 번호");
+  let found = false;
+  for (let n = 2; n <= 10 && !found; n++) {
+    await room.getByRole("button", { name: "다시 생성" }).click();
+    await expect(counter).toHaveText(`${n} / ${n}`);
+    found = (await nudgeText()).includes(ADVANCE);
+  }
+  expect(found).toBe(true);
+
+  // 좋아요 → 눌린 표시
+  const like = items(page).last().getByRole("button", { name: "좋아요" });
+  await like.click();
+  await expect(like).toHaveAttribute("aria-pressed", "true");
+
+  // 다음 첫 답에 바로 '진행'(좋아요 한 번)
+  await send("고마워요.");
+  expect(await nudgeText()).toContain(ADVANCE);
+
+  // 새로고침해도 그 답은 좋아요한 답(위의 메시지라 ⋮ 아래 표시)
+  await page.reload();
+  const likedItem = items(page).nth(3);
+  await expect(likedItem.getByRole("img", { name: "좋아요한 답" })).toBeVisible();
+
+  // 내 취향 기록에 좋아요
+  const roomUrl = page.url();
+  await page.goto("/preferences");
+  await expect(shown(page).getByTestId("feedback-list")).toContainText("좋아요");
+  await expect(shown(page).getByTestId("feedback-list")).toContainText("한 걸음 진행");
+
+  // ⋮ → 좋아요 취소 → 다음 첫 답에는 '진행'이 없다
+  await page.goto(roomUrl);
+  const menu = await openMenu(page, 3);
+  await menu.getByRole("menuitem", { name: "좋아요 취소" }).click();
+  await expect(items(page).nth(3).getByRole("img", { name: "좋아요한 답" })).toHaveCount(0);
+  await send("다음 이야기");
+  expect(await nudgeText()).not.toContain(ADVANCE);
+});

@@ -74,6 +74,7 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
         myName={myName}
         myAvatarUrl={room.personaAvatarUrl}
         introLastSeq={room.introLastSeq}
+        likedMessageIds={room.likedMessageIds}
       />
     </>
   );

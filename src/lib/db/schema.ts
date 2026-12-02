@@ -260,7 +260,7 @@ export const feedbackEvents = pgTable("feedback_events", {
     .references(() => rooms.id, { onDelete: "cascade" }),
   messageId: uuid("message_id").references(() => messages.id, { onDelete: "set null" }),
   seq: seq("seq"),
-  kind: text("kind", { enum: ["pick", "edit", "delete", "rewind", "ooc"] }).notNull(),
+  kind: text("kind", { enum: ["pick", "edit", "delete", "rewind", "ooc", "like"] }).notNull(),
   role: text("role", { enum: ["user", "character", "narrator", "system"] }),
   beforeText: text("before_text"),
   afterText: text("after_text"),

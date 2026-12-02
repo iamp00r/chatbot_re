@@ -41,6 +41,8 @@ export type RoomView = {
   chatModel: CurrentChatModel;
   characters: RoomCharacter[];
   messages: RoomMessage[];
+  /** 좋아요한 답의 id(M1-18). 다른 후보로 넘겨도 표시가 맞게 방 전체를 읽는다 */
+  likedMessageIds: string[];
 };
 
 type RoomRow = {
@@ -73,14 +75,18 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
   const room = data as unknown as RoomRow;
 
   // 활성 경로: 되감기로 지운 것(deleted_at)과 고르지 않은 재생성 후보는 뺀다
-  const { data: msgs, error: msgError } = await supabase
-    .from("messages")
-    .select("id, seq, variant, role, character_id, content")
-    .eq("room_id", roomId)
-    .eq("is_selected", true)
-    .is("deleted_at", null)
-    .order("seq", { ascending: true });
+  const [{ data: msgs, error: msgError }, { data: likes, error: likeError }] = await Promise.all([
+    supabase
+      .from("messages")
+      .select("id, seq, variant, role, character_id, content")
+      .eq("room_id", roomId)
+      .eq("is_selected", true)
+      .is("deleted_at", null)
+      .order("seq", { ascending: true }),
+    supabase.from("feedback_events").select("message_id").eq("room_id", roomId).eq("kind", "like"),
+  ]);
   if (msgError) throw new Error(`메시지를 읽지 못했습니다: ${msgError.message}`);
+  if (likeError) throw new Error(`좋아요를 읽지 못했습니다: ${likeError.message}`);
 
   const messages: RoomMessage[] = (msgs ?? []).map((m) => ({
     id: m.id,
@@ -118,6 +124,9 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
       .filter((c): c is NonNullable<typeof c> => c !== null)
       .map((c) => ({ id: c.id, name: c.name, avatarUrl: safeAvatar(c.avatar_url) })),
     messages,
+    likedMessageIds: (likes ?? [])
+      .map((l: { message_id: string | null }) => l.message_id)
+      .filter((id): id is string => !!id),
   };
 }
 

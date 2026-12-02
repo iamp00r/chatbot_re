@@ -4,6 +4,7 @@ import {
   EllipsisVerticalIcon,
   PencilIcon,
   ScrollTextIcon,
+  ThumbsUpIcon,
   Trash2Icon,
   Undo2Icon,
 } from "lucide-react";
@@ -46,7 +47,7 @@ export const TOOL_BUTTON =
  *   (호버·탭으로 도구 줄을 여는 방식은 불편하다는 검수 의견)
  * 고치는 중에는 말풍선 자리에 입력칸이 열린다(저장·취소, Esc 취소, Ctrl/⌘+Enter 저장). 고쳤다는 표시는 남기지 않는다.
  * 삭제는 지금 보이는 답 하나만(다시 생성한 다른 답은 남는다).
- * 모델이 만든 캐릭터 답에는 "프롬프트 보기"(M1-10)도 같은 자리(도구 줄·⋮ 메뉴)에 있다.
+ * 모델이 만든 캐릭터 답에는 "프롬프트 보기"(M1-10)와 "좋아요"(M1-18)도 같은 자리(도구 줄·⋮ 메뉴)에 있다.
  */
 export function MessageItem({
   message,
@@ -61,6 +62,8 @@ export function MessageItem({
   onRewind,
   roomId,
   canInspect = false,
+  liked = false,
+  onLike,
 }: {
   message: ChatMessage;
   name: string;
@@ -80,14 +83,25 @@ export function MessageItem({
   /** 여기로 되감기(M1-9). 실패하면 보여 줄 문구, 성공하면 null */
   onRewind: () => Promise<string | null>;
   roomId: string;
-  /** 모델이 만든 캐릭터 답(인트로 제외)이면 "프롬프트 보기"(M1-10) */
+  /** 모델이 만든 캐릭터 답(인트로 제외)이면 "프롬프트 보기"(M1-10)와 "좋아요"(M1-18) */
   canInspect?: boolean;
+  /** 좋아요한 답인가(M1-18) */
+  liked?: boolean;
+  /** 좋아요 누르기·취소. 실패하면 보여 줄 문구, 성공하면 null */
+  onLike?: () => Promise<string | null>;
 }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [inspecting, setInspecting] = useState(false);
   const inspectable = canInspect && canAct;
+  const likeable = inspectable && !!onLike;
+
+  async function like() {
+    setActionError(null);
+    const failed = await onLike?.();
+    if (failed) setActionError(failed);
+  }
   const status = message.status;
   const isNarration = message.role === "narrator" || message.role === "system";
   const isMe = message.role === "user";
@@ -135,6 +149,20 @@ export function MessageItem({
       {variantTools}
       {canAct && (
         <>
+          {likeable && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={cn(TOOL_BUTTON, liked && "text-primary")}
+              title={liked ? "좋아요 취소" : "좋아요 — 이 답의 길이·전개·대사 비율을 바로 배워요"}
+              aria-pressed={liked}
+              onClick={() => void like()}
+            >
+              <ThumbsUpIcon className={cn(liked && "fill-current")} />
+              <ToolLabel>좋아요</ToolLabel>
+            </Button>
+          )}
           {inspectable && (
             <Button
               type="button"
@@ -183,6 +211,8 @@ export function MessageItem({
       onRewind={() => void rewind()}
       onDelete={() => void remove()}
       onInspect={inspectable ? () => setInspecting(true) : undefined}
+      liked={liked}
+      onLike={likeable ? () => void like() : undefined}
     />
   );
   const inspector = inspectable && inspecting && (
@@ -280,6 +310,8 @@ function MessageMenu({
   onRewind,
   onDelete,
   onInspect,
+  liked = false,
+  onLike,
 }: {
   label: string;
   onEdit: () => void;
@@ -287,41 +319,60 @@ function MessageMenu({
   onDelete: () => void;
   /** 캐릭터 답이면 "프롬프트 보기"(M1-10) */
   onInspect?: () => void;
+  /** 캐릭터 답이면 "좋아요"(M1-18) */
+  liked?: boolean;
+  onLike?: () => void;
 }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-7 shrink-0 text-muted-foreground not-italic"
-          aria-label={`${label} 메뉴`}
-        >
-          <EllipsisVerticalIcon />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        <DropdownMenuItem onSelect={onEdit}>
-          <PencilIcon />
-          수정
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onRewind}>
-          <Undo2Icon />
-          여기로 되감기
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onDelete}>
-          <Trash2Icon />
-          삭제
-        </DropdownMenuItem>
-        {onInspect && (
-          <DropdownMenuItem onSelect={onInspect}>
-            <ScrollTextIcon />
-            프롬프트 보기
+    <div className="flex shrink-0 flex-col items-center gap-1">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-7 shrink-0 text-muted-foreground not-italic"
+            aria-label={`${label} 메뉴`}
+          >
+            <EllipsisVerticalIcon />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          {onLike && (
+            <DropdownMenuItem onSelect={onLike}>
+              <ThumbsUpIcon />
+              {liked ? "좋아요 취소" : "좋아요"}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onSelect={onEdit}>
+            <PencilIcon />
+            수정
           </DropdownMenuItem>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+          <DropdownMenuItem onSelect={onRewind}>
+            <Undo2Icon />
+            여기로 되감기
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onDelete}>
+            <Trash2Icon />
+            삭제
+          </DropdownMenuItem>
+          {onInspect && (
+            <DropdownMenuItem onSelect={onInspect}>
+              <ScrollTextIcon />
+              프롬프트 보기
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {/* 위의 메시지는 도구 줄이 없으니 좋아요한 답은 ⋮ 아래 작은 표시로(M1-18) */}
+      {liked && (
+        <ThumbsUpIcon
+          role="img"
+          aria-label="좋아요한 답"
+          className="size-3.5 fill-current text-primary"
+        />
+      )}
+    </div>
   );
 }
 

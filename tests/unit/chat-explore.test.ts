@@ -231,6 +231,73 @@ describe("computePreferences: 고른 값 − 후보 평균", () => {
   });
 });
 
+function likeOf(
+  style: { pace?: number; dialogue?: number; lengthFactor?: number } | null,
+  roomId = "r1",
+): FeedbackEvent {
+  clock += 1;
+  return {
+    roomId,
+    kind: "like",
+    role: "character",
+    beforeText: null,
+    afterText: null,
+    createdAt: new Date(2026, 11, 2, 0, 0, clock).toISOString(),
+    detail: {
+      variant: 1,
+      chars: 500,
+      target: 800,
+      style: style && { axis: "random", pace: 0, dialogue: 0, lengthFactor: 1, ...style },
+      candidates: [],
+    },
+  };
+}
+
+describe("좋아요(M1-18): 한 번이면 바로 바뀐다", () => {
+  const inRoom = (events: FeedbackEvent[], id = "r1") =>
+    computePreferences(events, { id, events: events.filter((e) => e.roomId === id) });
+
+  it("좋아요한 답의 단계 쪽으로 한 번에 넛지 단계가 바뀐다(1 × 4 ÷ 6 = 0.67)", () => {
+    const p = inRoom([likeOf({ pace: 1, dialogue: -1 })]);
+    expect(p.style).toEqual({ pace: 0.67, dialogue: -0.67 });
+    expect(levelOf(p.style.pace)).toBe(1);
+    expect(levelOf(p.style.dialogue)).toBe(-1);
+    expect(p.stylePicks).toEqual({ pace: 1, dialogue: 1 });
+  });
+
+  it("취소하면 기록이 지워지므로 원래대로", () => {
+    expect(inRoom([]).style).toEqual(DEFAULT_STYLE);
+  });
+
+  it("길이는 그 답의 길이 배율로(모든 방 공통)", () => {
+    const p = computePreferences([likeOf({ lengthFactor: 0.7 })]);
+    expect(p.pickLength.factor).toBe(0.79); // ln 0.7 × 4 ÷ 6
+    expect(p.targetChars).toBe(630);
+  });
+
+  it("기본값 답(첫 답)에 좋아요하면 그 단계(기본)를 굳힌다", () => {
+    const base = likeOf({ pace: 0 });
+    (base.detail.style as Record<string, unknown>).axis = null;
+    const p = inRoom([pickOf(1, [{}, { pace: 1 }]), base]);
+    expect(Math.abs(p.style.pace)).toBeLessThan(0.2);
+  });
+
+  it("다른 방의 좋아요는 이 방의 전개·대사에 영향이 없다", () => {
+    expect(inRoom([likeOf({ pace: 1 }, "r2")], "r1").style.pace).toBe(0);
+  });
+
+  it("값이 없는 옛 답(M1-17 전)은 특성을 건너뛴다", () => {
+    expect(inRoom([likeOf(null)]).style).toEqual(DEFAULT_STYLE);
+  });
+
+  it("반응 기록 한 줄", () => {
+    expect(describeFeedback(likeOf({ pace: 1, lengthFactor: 0.7 }))).toEqual({
+      label: "좋아요",
+      text: "캐릭터 답 500자 · 짧게 · 한 걸음 진행",
+    });
+  });
+});
+
 describe("프롬프트: 축 넛지", () => {
   const input: PromptInput = {
     story: { title: "찻집" },

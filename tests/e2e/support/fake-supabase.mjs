@@ -18,6 +18,7 @@
 // - POST   /rest/v1/rpc/begin_regenerate · select_variant : 재생성 예약·후보 고르기(함수 흉내, M1-7)
 // - POST   /rest/v1/rpc/edit_message · delete_message : 메시지 수정·삭제(함수 흉내, M1-8)
 // - POST   /rest/v1/rpc/rewind_room : 되감기(함수 흉내, M1-9)
+// - POST   /rest/v1/rpc/toggle_like : 답 좋아요 누르기·취소(함수 흉내, M1-18)
 // - GET·DELETE /rest/v1/feedback_events : 본인 반응 기록(M1-16). 기록은 begin_turn·edit_message·delete_message·rewind_room 흉내가 남긴다
 // - PATCH  /rest/v1/profiles      : 본인 행의 learn_preferences(M1-16 "내 취향" 켜기/끄기)
 // - GET    /rest/v1/generation_logs : 본인 로그(owner_id)·본인 방 로그만, `eq`·`gte` 필터, order=created_at.desc, limit
@@ -638,6 +639,49 @@ async function handleBeginTurn(req, res, claims) {
 }
 
 /** edit_message 함수 흉내(M1-8): 활성 메시지만, 빈 글·글자 수, 같은 내용이면 그대로 */
+/** toggle_like 흉내(M1-18): 모델이 만든 캐릭터 답(인트로 제외)에 좋아요를 누르거나 취소 */
+async function handleToggleLike(req, res, claims) {
+  const body = await readBody(req);
+  const room = rooms.get(body?.p_room_id);
+  if (!room || room.owner_id !== claims.sub) {
+    return send(res, 400, { code: "P0002", message: "채팅방을 찾을 수 없습니다" });
+  }
+  const msg = roomMessages.find(
+    (m) => m.id === body.p_message_id && m.room_id === room.id && !m.deleted_at,
+  );
+  if (!msg) return send(res, 400, { code: "P0002", message: "메시지를 찾을 수 없습니다" });
+  if (msg.role !== "character" || msg.seq <= room.intro_last_seq) {
+    return send(res, 400, { code: "22023", message: "캐릭터 답에만 좋아요를 누를 수 있습니다" });
+  }
+  const before = feedbackEvents.length;
+  feedbackEvents = feedbackEvents.filter((e) => !(e.message_id === msg.id && e.kind === "like"));
+  if (feedbackEvents.length !== before) return send(res, 200, { liked: false });
+  const chars = (m) => [...String(m.content)].length;
+  const cands = roomMessages
+    .filter((m) => m.room_id === room.id && m.seq === msg.seq && !m.deleted_at)
+    .sort((a, b) => a.variant - b.variant);
+  recordFeedback(claims.sub, {
+    room_id: room.id,
+    message_id: msg.id,
+    seq: msg.seq,
+    kind: "like",
+    role: "character",
+    detail: {
+      variant: msg.variant,
+      chars: chars(msg),
+      target: msg.target_chars ?? null,
+      style: msg.style ?? null,
+      candidates: cands.map((m) => ({
+        variant: m.variant,
+        chars: chars(m),
+        target: m.target_chars ?? null,
+        style: m.style ?? null,
+      })),
+    },
+  });
+  return send(res, 200, { liked: true });
+}
+
 async function handleEditMessage(req, res, claims) {
   const body = await readBody(req);
   const room = rooms.get(body?.p_room_id);
@@ -1165,6 +1209,7 @@ const server = createServer(async (req, res) => {
       "/rest/v1/rpc/edit_message",
       "/rest/v1/rpc/delete_message",
       "/rest/v1/rpc/rewind_room",
+      "/rest/v1/rpc/toggle_like",
       "/rest/v1/rpc/list_my_rooms",
       "/rest/v1/generation_logs",
     ].includes(url.pathname)
@@ -1180,6 +1225,8 @@ const server = createServer(async (req, res) => {
       await handleDeleteMessage(req, res, claims);
     } else if (url.pathname === "/rest/v1/rpc/rewind_room" && req.method === "POST") {
       await handleRewind(req, res, claims);
+    } else if (url.pathname === "/rest/v1/rpc/toggle_like" && req.method === "POST") {
+      await handleToggleLike(req, res, claims);
     } else if (url.pathname === "/rest/v1/rpc/list_my_rooms" && req.method === "POST") {
       await handleListMyRooms(req, res, claims);
     } else if (url.pathname.startsWith("/rest/v1/rpc/") && !url.pathname.endsWith("start_room")) {
