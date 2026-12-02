@@ -105,7 +105,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
   const now = new Date();
   // 선호(M1-16): 다시 생성은 새 기록이 생기지 않으니 함께 읽는다. 보내기는 begin_turn이 방금 남긴
   // 고른 답·OOC 기록까지 반영해야 하므로 그 뒤에 읽는다(검수에서 한 턴 늦게 반영되던 문제)
-  const earlyPrefs = body.mode === "regenerate" ? loadPreferences(supabase, user.id) : null;
+  const earlyPrefs =
+    body.mode === "regenerate" ? loadPreferences(supabase, user.id, room.id) : null;
   earlyPrefs?.catch(() => {}); // 아래에서 먼저 응답하고 끝나도 처리 안 된 거부로 남지 않게
   const [usage, turn] = await Promise.all([
     getTodayUsage(supabase, now),
@@ -160,7 +161,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
 
   let prefs: Awaited<ReturnType<typeof loadPreferences>>;
   try {
-    prefs = await (earlyPrefs ?? loadPreferences(supabase, user.id));
+    prefs = await (earlyPrefs ?? loadPreferences(supabase, user.id, room.id));
   } catch (error) {
     // 선호를 못 읽어도 답은 한다(기본값). 사용자 메시지는 이미 저장됐다
     console.error("[generate] 선호 읽기 실패", error);
@@ -214,8 +215,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
         messages: prompt.messages,
         maxOutputTokens: MAX_OUTPUT_TOKENS,
         reasoning: CHAT_REASONING,
-        // 랜덤 정도(M1-17). 선호를 끄면 주지 않는다(모델 기본값, M1-16까지와 같음)
-        temperature: prefs.enabled ? style.temperature : undefined,
+        // 랜덤 정도(M1-17). 선호를 끄거나 모델이 받지 않으면(Claude) 주지 않는다(모델 기본값)
+        temperature: prefs.enabled ? (style.temperature ?? undefined) : undefined,
         // 브라우저가 요청을 끊으면(중단 버튼·창 닫기) 생성도 멈춘다
         abortSignal: request.signal,
       },

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  ANTHROPIC_TEMPERATURE_RANGE,
   DEFAULT_STYLE,
   EXPLORE_SCHEDULE,
   exploreStyle,
   levelOf,
+  STYLE_AXIS_SCOPE,
   styleForStorage,
   temperatureRange,
   TEMPERATURE_RANGE,
@@ -82,13 +82,26 @@ describe("exploreStyle: 후보마다 축 하나만", () => {
     expect(levelOf(s.pace)).not.toBe(levelOf(base.pace));
   });
 
-  it("랜덤 정도는 범위 끝에 막히면 반대쪽으로(Claude는 1.0까지)", () => {
-    const claude = { temperatureRange: ANTHROPIC_TEMPERATURE_RANGE, clampTarget };
-    expect(exploreStyle(BASE, 4, claude).temperature).toBe(0.75);
-    expect(exploreStyle(BASE, 8, claude).temperature).toBe(0.75);
-    // 배운 값이 범위 밖이면 범위 안으로
-    expect(exploreStyle({ ...BASE, temperature: 1.2 }, 0, claude).temperature).toBe(1);
+  it("랜덤 정도는 범위 끝에 막히면 반대쪽으로", () => {
     expect(exploreStyle({ ...BASE, temperature: 1.2 }, 4, OPTS).temperature).toBe(1.3);
+    expect(exploreStyle({ ...BASE, temperature: 1.3 }, 4, OPTS).temperature).toBe(1.05);
+    expect(exploreStyle({ ...BASE, temperature: 2 }, 0, OPTS).temperature).toBe(1.3);
+  });
+
+  it("랜덤 정도를 받지 않는 모델(Claude)은 그 축을 건너뛰고 temperature를 주지 않는다", () => {
+    const claude = { temperatureRange: null, clampTarget };
+    const got = [1, 2, 3, 4, 5, 6, 7].map((v) => exploreStyle(BASE, v, claude));
+    expect(got.map((s) => s.axis)).toEqual([
+      "length",
+      "pace",
+      "dialogue",
+      "length",
+      "pace",
+      "dialogue",
+      "length",
+    ]);
+    expect(got.every((s) => s.temperature === null)).toBe(true);
+    expect(exploreStyle(BASE, 0, claude).temperature).toBeNull();
   });
 
   it("길이는 범위 안으로", () => {
@@ -98,7 +111,7 @@ describe("exploreStyle: 후보마다 축 하나만", () => {
   });
 
   it("공급사별 범위", () => {
-    expect(temperatureRange("anthropic:claude-sonnet-5-5")).toBe(ANTHROPIC_TEMPERATURE_RANGE);
+    expect(temperatureRange("anthropic:claude-sonnet-5-5")).toBeNull();
     expect(temperatureRange("google:gemini-3.5-flash")).toBe(TEMPERATURE_RANGE);
     expect(temperatureRange(null)).toBe(TEMPERATURE_RANGE);
   });
@@ -128,14 +141,22 @@ describe("replyStyleFor", () => {
 });
 
 let clock = 0;
-/** 첫 답(기본값)과 후보들로 고른 답 기록 만들기 */
+/**
+ * 고른 답 기록 만들기. 기본으로 길이만 바꾼 후보를 하나 더 넣어 답 3개(강한 신호)로 만든다.
+ * weak면 주어진 후보만(2개 = 약한 신호)
+ */
 function pickStyle(
   chosen: number,
   candidates: { axis: string | null; pace?: number; dialogue?: number; temperature?: number }[],
+  { weak = false, roomId = "r1" }: { weak?: boolean; roomId?: string } = {},
 ): FeedbackEvent {
   clock += 1;
-  const styles = candidates.map((c) => ({ ...DEFAULT_STYLE, ...c }));
+  const styles = [...candidates, ...(weak ? [] : [{ axis: "length" }])].map((c) => ({
+    ...DEFAULT_STYLE,
+    ...c,
+  }));
   return {
+    roomId,
     kind: "pick",
     role: "character",
     beforeText: null,
@@ -156,15 +177,19 @@ describe("computePreferences: 탐색 축", () => {
     expect(computePreferences([]).style).toEqual(DEFAULT_STYLE);
   });
 
+  const inRoom = (events: FeedbackEvent[], id = "r1") =>
+    computePreferences(events, { id, events: events.filter((e) => e.roomId === id) });
+
+  it("배우는 범위: 전개 속도·묘사/대사 비율은 방마다, 랜덤 정도는 모든 방 공통(검수 중 결정)", () => {
+    expect(STYLE_AXIS_SCOPE).toEqual({ pace: "room", dialogue: "room", temperature: "user" });
+  });
+
   it("고른 후보의 축 값 쪽으로 35%씩 — 같은 쪽을 두 번 고르면 넛지 단계가 바뀐다", () => {
     const e = pickStyle(1, [{ axis: null }, { axis: "pace", pace: 1 }]);
-    const once = computePreferences([e]);
+    const once = inRoom([e]);
     expect(once.style.pace).toBe(0.35);
     expect(levelOf(once.style.pace)).toBe(0);
-    const twice = computePreferences([
-      e,
-      pickStyle(1, [{ axis: null }, { axis: "pace", pace: 1 }]),
-    ]);
+    const twice = inRoom([e, pickStyle(1, [{ axis: null }, { axis: "pace", pace: 1 }])]);
     expect(twice.style.pace).toBe(0.58);
     expect(levelOf(twice.style.pace)).toBe(1);
     expect(twice.styleSignals.map((s) => s.axis)).toEqual(["pace", "pace"]);
@@ -172,12 +197,40 @@ describe("computePreferences: 탐색 축", () => {
     expect(twice.style.dialogue).toBe(0);
     expect(twice.style.temperature).toBe(1);
     expect(twice.targetChars).toBe(800);
+    expect(twice.styleSignals.every((s) => s.roomId === "r1")).toBe(true);
+  });
+
+  it("방마다 따로: 다른 방에서 고른 것은 이 방에 영향이 없고, 방을 주지 않으면 기본값", () => {
+    const elsewhere = [
+      pickStyle(1, [{ axis: null }, { axis: "pace", pace: 1 }], { roomId: "r2" }),
+      pickStyle(1, [{ axis: null }, { axis: "pace", pace: 1 }], { roomId: "r2" }),
+    ];
+    expect(inRoom(elsewhere, "r1").style.pace).toBe(0);
+    expect(inRoom(elsewhere, "r2").style.pace).toBe(0.58);
+    expect(computePreferences(elsewhere).style.pace).toBe(0);
+  });
+
+  it('"off"로 바꾸면 배우지 않고 기본값(되돌리기 쉬움). 기록은 그대로라 다시 켜면 그 기록으로 계산된다', () => {
+    const events = [
+      pickStyle(1, [{ axis: null }, { axis: "pace", pace: 1 }]),
+      pickStyle(1, [{ axis: null }, { axis: "pace", pace: 1 }]),
+    ];
+    const room = { id: "r1", events };
+    const off = { pace: "off", dialogue: "off", temperature: "off" } as const;
+    expect(computePreferences(events, room, off).style).toEqual(DEFAULT_STYLE);
+    expect(computePreferences(events, room).style.pace).toBe(0.58);
+    // 모든 방 공통으로 바꿔도 같은 기록으로 계산된다
+    const user = { pace: "user", dialogue: "user", temperature: "user" } as const;
+    expect(computePreferences(events, undefined, user).style.pace).toBe(0.58);
+  });
+
+  it("답 2개에서 고른 것은 절반만(약한 신호)", () => {
+    const weak = pickStyle(1, [{ axis: null }, { axis: "dialogue", dialogue: 1 }], { weak: true });
+    expect(inRoom([weak]).style.dialogue).toBe(0.18); // 0.35 × 0.5 = 0.175
   });
 
   it("첫 답(기본값)을 고르면 축 값은 그대로", () => {
-    const p = computePreferences([
-      pickStyle(0, [{ axis: null }, { axis: "dialogue", dialogue: 1 }]),
-    ]);
+    const p = inRoom([pickStyle(0, [{ axis: null }, { axis: "dialogue", dialogue: 1 }])]);
     expect(p.style).toEqual(DEFAULT_STYLE);
     expect(p.styleSignals).toEqual([]);
   });
@@ -194,9 +247,9 @@ describe("computePreferences: 탐색 축", () => {
       ...pickStyle(1, [{ axis: null }, { axis: "pace", pace: 1 }]),
       detail: { chars: 500, candidates: [{ chars: 800 }, { chars: 500 }] },
     };
-    expect(computePreferences([old]).style).toEqual(DEFAULT_STYLE);
+    expect(inRoom([old]).style).toEqual(DEFAULT_STYLE);
     const same = pickStyle(1, [{ axis: null }, { axis: "length" }]);
-    expect(computePreferences([same]).style).toEqual(DEFAULT_STYLE);
+    expect(inRoom([same]).style).toEqual(DEFAULT_STYLE);
   });
 
   it("고른 답 한 줄에 바꾼 축이 보인다", () => {

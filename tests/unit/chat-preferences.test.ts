@@ -8,6 +8,9 @@ import {
   DEFAULT_TARGET_CHARS,
   MAX_TARGET_CHARS,
   MIN_TARGET_CHARS,
+  PICK_MAX_TARGET,
+  PICK_WEAK_WEIGHT,
+  pickWeight,
   sortFeedback,
   type FeedbackEvent,
 } from "@/lib/chat/preferences";
@@ -45,9 +48,25 @@ describe("computePreferences: 길이", () => {
   it("고른 답의 길이 쪽으로 조금씩(30%) 옮긴다", () => {
     const p = computePreferences([pick(500, [800, 500, 1100])]);
     expect(p.targetChars).toBe(710); // 800 + 0.3 × (500 − 800)
-    const p2 = computePreferences([pick(500, [800, 500]), pick(500, [700, 500])]);
+    const p2 = computePreferences([pick(500, [800, 500, 900]), pick(500, [700, 500, 900])]);
     expect(p2.targetChars).toBe(650); // 710 → 710 + 0.3 × (500 − 710) = 647 → 650
     expect(p2.lengthSignals.map((s) => s.kind)).toEqual(["pick", "pick"]);
+  });
+
+  it("답 2개에서 고른 것은 약한 신호라 절반만(M1-17 검수, 3개 이상이 강한 신호)", () => {
+    expect(pickWeight(pick(500, [800, 500]).detail)).toBe(PICK_WEAK_WEIGHT);
+    expect(pickWeight(pick(500, [800, 500, 1100]).detail)).toBe(1);
+    // 지운 후보도 번호는 남아 만든 답 수로 센다(variant 0, 2 → 3개)
+    expect(pickWeight({ candidates: [{ variant: 0 }, { variant: 2 }] })).toBe(1);
+    expect(computePreferences([pick(500, [800, 500])]).targetChars).toBe(760); // 800 + 0.15 × (−300) = 755
+  });
+
+  it("고른 답만으로는 1,400자 위로 올리지 않는다(고른 답은 긴 쪽으로 치우친다). OOC로는 넘는다", () => {
+    const long = (from: number) => pick(2000, [from, 2000, from]);
+    let events = [long(800), long(800), long(800), long(800), long(800), long(800)];
+    expect(computePreferences(events).targetChars).toBe(PICK_MAX_TARGET);
+    events = [ev({ kind: "ooc", afterText: "1800자로 써 줘" }), long(1800)];
+    expect(computePreferences(events).targetChars).toBe(1800); // 이미 위면 고른 답으로 더 올리지 않음
   });
 
   it("후보 길이가 비슷하면(15% 안) 길이로 고른 게 아니라 무시", () => {

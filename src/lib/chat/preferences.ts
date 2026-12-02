@@ -3,7 +3,9 @@ import {
   clampAxis,
   DEFAULT_STYLE,
   exploreStyle,
+  STYLE_AXIS_SCOPE,
   temperatureRange,
+  type AxisScope,
   type ReplyStyle,
   type StyleAxis,
   type StyleValues,
@@ -27,6 +29,10 @@ import { checkReply } from "./reply-checks";
  *   · OOC "짧게/길게/600자": 곱하기·바로 그 값(명시한 부탁이라 크게)
  * - 대사 형식: 고친 답에서 따옴표를 넣었나(quotes) 뺐나(plain) — 형식 감지(format-detect)에 표로 더한다
  * - 지문 말투: 고친 답에서 존댓말 지문이 늘었나(polite) 줄었나(plain)
+ * - 고른 답의 무게(M1-17 검수, 스캐터랩 블로그 "다시 생성 1~2번은 호기심이 섞인 약한 신호, 3번 이상이 강한 신호"):
+ *   그 자리에서 만든 답이 3개 이상이면 1, 2개면 PICK_WEAK_WEIGHT(0.5). 길이·축 모두에 곱한다
+ * - 고른 답만으로는 목표 길이를 PICK_MAX_TARGET(1,400자) 위로 올리지 않는다 — 고른 답은 길이와 무관하게 긴 쪽으로
+ *   치우친다(같은 블로그, chosen이 rejected보다 긴 쌍이 많았음). 더 길게는 OOC·고친 답으로
  * - 전개 속도·묘사/대사 비율·랜덤 정도(M1-17, `explore.ts`): 고른 답의 후보별 값(`detail.candidates[].style`)이
  *   그 축에서 서로 달랐으면 고른 후보의 값 쪽으로 AXIS_STEP만큼. 값이 없는 옛 기록(M1-16)은 건너뛴다
  */
@@ -34,6 +40,8 @@ import { checkReply } from "./reply-checks";
 export type FeedbackKind = "pick" | "edit" | "delete" | "rewind" | "ooc";
 
 export type FeedbackEvent = {
+  /** 방마다 배우는 축(STYLE_AXIS_SCOPE "room")에 쓴다 */
+  roomId?: string | null;
   kind: FeedbackKind;
   role: "user" | "character" | "narrator" | "system" | null;
   beforeText: string | null;
@@ -50,6 +58,14 @@ export const MAX_TARGET_CHARS = 2000;
 export const LENGTH_STEP = 0.3;
 /** 후보 중 가장 긴 것 / 가장 짧은 것이 이 이상이어야 길이로 고른 것으로 본다 */
 export const PICK_SPREAD = 1.15;
+/** 그 자리에서 만든 답(지운 것 포함)이 이 수 이상이면 강한 신호(무게 1) */
+export const STRONG_PICK_ANSWERS = 3;
+/** 약한 신호(답 2개에서 고름)의 무게 */
+export const PICK_WEAK_WEIGHT = 0.5;
+/** 고른 답만으로 올릴 수 있는 목표 길이의 위 끝 */
+export const PICK_MAX_TARGET = 1400;
+/** 방마다 배우는 축에 쓰는 그 방의 최근 고른 답 수 */
+export const ROOM_STYLE_WINDOW = 20;
 /** 고친 뒤 / 고치기 전 길이가 이 범위 밖이어야 길이를 고친 것으로 본다 */
 export const EDIT_RATIO: readonly [number, number] = [0.85, 1.15];
 /** 고친 답 한 번이 나타낼 수 있는 길이 비율의 범위 */
@@ -69,6 +85,8 @@ export type LengthSignal = {
 
 export type StyleSignal = {
   axis: StyleAxis;
+  /** 방마다 배우는 축이면 그 방 */
+  roomId: string | null;
   /** 이 사건 뒤의 값 */
   value: number;
   createdAt: string;
@@ -135,6 +153,19 @@ function pickedLength(detail: Record<string, unknown>): number | null {
   return chosen;
 }
 
+/**
+ * 고른 답의 무게: 그 자리에서 만든 답 수(지운 후보도 번호는 남으므로 가장 큰 variant + 1)가
+ * STRONG_PICK_ANSWERS 이상이면 1, 아니면 PICK_WEAK_WEIGHT
+ */
+export function pickWeight(detail: Record<string, unknown>): number {
+  const candidates = Array.isArray(detail.candidates) ? detail.candidates : [];
+  const variants = candidates
+    .map((c) => num(styleOf(c)?.variant))
+    .filter((n): n is number => n !== null);
+  const made = Math.max(candidates.length, variants.length ? Math.max(...variants) + 1 : 0);
+  return made >= STRONG_PICK_ANSWERS ? 1 : PICK_WEAK_WEIGHT;
+}
+
 /** 축이 서로 달랐다고 볼 최소 차이 */
 const AXIS_SPREAD: Record<StyleAxis, number> = { pace: 0.25, dialogue: 0.25, temperature: 0.05 };
 const STYLE_AXES: StyleAxis[] = ["pace", "dialogue", "temperature"];
@@ -171,8 +202,17 @@ export function sortFeedback<T extends Pick<FeedbackEvent, "createdAt"> & { seq?
   );
 }
 
-/** 기록(오래된 순)에서 선호를 계산한다 */
-export function computePreferences(events: FeedbackEvent[]): LearnedPreferences {
+/**
+ * 기록(오래된 순)에서 선호를 계산한다.
+ * - events: 모든 방의 최근 기록(길이·형식·말투와 STYLE_AXIS_SCOPE "user"인 축)
+ * - room: 이번 방과 그 방의 최근 고른 답(STYLE_AXIS_SCOPE "room"인 축). 없으면 그 축은 기본값
+ */
+export function computePreferences(
+  events: FeedbackEvent[],
+  room?: { id: string; events: FeedbackEvent[] },
+  /** 축마다 배우는 범위. 테스트에서만 바꾼다(운영은 STYLE_AXIS_SCOPE) */
+  scopes: Record<StyleAxis, AxisScope> = STYLE_AXIS_SCOPE,
+): LearnedPreferences {
   const counts: Record<FeedbackKind, number> = { pick: 0, edit: 0, delete: 0, rewind: 0, ooc: 0 };
   const lengthSignals: LengthSignal[] = [];
   const dialogueVotes = { quotes: 0, plain: 0 };
@@ -185,20 +225,35 @@ export function computePreferences(events: FeedbackEvent[]): LearnedPreferences 
     target = clampTarget(next);
     lengthSignals.push({ kind, target, createdAt });
   };
+  const learnAxes = (e: FeedbackEvent, scope: "user" | "room") => {
+    const w = pickWeight(e.detail);
+    for (const axis of STYLE_AXES) {
+      if (scopes[axis] !== scope) continue;
+      const chosen = pickedAxisValue(e.detail, axis);
+      if (chosen === null) continue;
+      const next = clampAxis(axis, style[axis] + AXIS_STEP * w * (chosen - style[axis]));
+      if (next === style[axis]) continue;
+      style[axis] = next;
+      styleSignals.push({
+        axis,
+        roomId: scope === "room" ? (room?.id ?? null) : null,
+        value: next,
+        createdAt: e.createdAt,
+      });
+    }
+  };
 
   for (const e of events) {
     counts[e.kind] += 1;
     if (e.kind === "pick") {
       const chars = pickedLength(e.detail);
-      if (chars !== null) move("pick", target + LENGTH_STEP * (chars - target), e.createdAt);
-      for (const axis of STYLE_AXES) {
-        const chosen = pickedAxisValue(e.detail, axis);
-        if (chosen === null) continue;
-        const next = clampAxis(axis, style[axis] + AXIS_STEP * (chosen - style[axis]));
-        if (next === style[axis]) continue;
-        style[axis] = next;
-        styleSignals.push({ axis, value: next, createdAt: e.createdAt });
+      if (chars !== null) {
+        let next = target + LENGTH_STEP * pickWeight(e.detail) * (chars - target);
+        // 고른 답만으로는 PICK_MAX_TARGET 위로 올리지 않는다(이미 위면 더 올리지 않음)
+        if (next > target) next = Math.min(next, Math.max(target, PICK_MAX_TARGET));
+        if (next !== target) move("pick", next, e.createdAt);
       }
+      learnAxes(e, "user");
     } else if (e.kind === "ooc" && e.afterText) {
       const req = classifyOocLength(e.afterText);
       if (req?.type === "chars") move("ooc", req.chars, e.createdAt);
@@ -221,6 +276,11 @@ export function computePreferences(events: FeedbackEvent[]): LearnedPreferences 
       if (politeAfter > politeBefore) narrationVotes.polite++;
       else if (politeAfter < politeBefore) narrationVotes.plain++;
     }
+  }
+
+  // 방마다 배우는 축: 그 방의 고른 답만으로
+  for (const e of room?.events ?? []) {
+    if (e.kind === "pick" && (e.roomId ?? room?.id) === room?.id) learnAxes(e, "room");
   }
 
   return {

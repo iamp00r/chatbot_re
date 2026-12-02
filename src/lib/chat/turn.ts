@@ -8,6 +8,7 @@ import {
   computePreferences,
   NO_PREFERENCES,
   PREFERENCE_WINDOW,
+  ROOM_STYLE_WINDOW,
   sortFeedback,
   type FeedbackEvent,
   type LearnedPreferences,
@@ -420,11 +421,13 @@ export const PREFERENCE_KINDS = ["pick", "edit", "ooc"] as const;
 
 /**
  * 사용자 선호(M1-16): 켜기/끄기와 최근 반응 기록으로 계산한 선호. 꺼져 있으면 기록을 읽지 않고 기본값.
- * RLS로 본인 기록만 보인다(모든 방의 기록을 함께 본다).
+ * RLS로 본인 기록만 보인다. 길이·형식은 모든 방의 기록, 방마다 배우는 축(M1-17 전개 속도·묘사/대사 비율)은
+ * 이번 방(roomId)의 최근 고른 답으로 계산한다.
  */
 export async function loadPreferences(
   supabase: SupabaseClient,
   userId: string,
+  roomId?: string,
 ): Promise<UserPreferences> {
   const { data: profile, error } = await supabase
     .from("profiles")
@@ -434,11 +437,19 @@ export async function loadPreferences(
   if (error) throw new Error(`취향 설정을 읽지 못했습니다: ${error.message}`);
   const enabled = profile?.learn_preferences !== false;
   if (!enabled) return { enabled, learned: NO_PREFERENCES };
-  const events = await listFeedbackEvents(supabase, userId, {
-    kinds: [...PREFERENCE_KINDS],
-    limit: PREFERENCE_WINDOW,
-  });
-  return { enabled, learned: computePreferences(events) };
+  const [events, roomEvents] = await Promise.all([
+    listFeedbackEvents(supabase, userId, {
+      kinds: [...PREFERENCE_KINDS],
+      limit: PREFERENCE_WINDOW,
+    }),
+    roomId
+      ? listFeedbackEvents(supabase, userId, { kinds: ["pick"], limit: ROOM_STYLE_WINDOW, roomId })
+      : Promise.resolve([]),
+  ]);
+  return {
+    enabled,
+    learned: computePreferences(events, roomId ? { id: roomId, events: roomEvents } : undefined),
+  };
 }
 
 export type FeedbackRow = FeedbackEvent & {
@@ -451,7 +462,7 @@ export type FeedbackRow = FeedbackEvent & {
 export async function listFeedbackEvents(
   supabase: SupabaseClient,
   userId: string,
-  opts: { kinds?: string[]; limit: number },
+  opts: { kinds?: string[]; limit: number; roomId?: string },
 ): Promise<FeedbackRow[]> {
   let q = supabase
     .from("feedback_events")
@@ -461,6 +472,7 @@ export async function listFeedbackEvents(
     .order("seq", { ascending: false })
     .limit(opts.limit);
   if (opts.kinds) q = q.in("kind", opts.kinds);
+  if (opts.roomId) q = q.eq("room_id", opts.roomId);
   const { data, error } = await q;
   if (error) throw new Error(`반응 기록을 읽지 못했습니다: ${error.message}`);
   return sortFeedback(

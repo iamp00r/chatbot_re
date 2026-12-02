@@ -686,7 +686,7 @@ test("내 취향: OOC 부탁·고친 답이 기록되고, 잡힌 길이가 다�
   await expect(prefs.getByTestId("pref-length")).toHaveText("800자 안팎");
 });
 
-test("다시 생성 탐색 축: 후보마다 한 축만 바뀌고, 전개 속도 후보를 두 번 고르면 다음 첫 답에 반영된다", async ({
+test("다시 생성 탐색 축: 후보마다 한 축만 바뀌고, 전개 속도 후보를 두 번 고르면 그 방의 다음 첫 답에 반영된다", async ({
   page,
   context,
   baseURL,
@@ -740,7 +740,10 @@ test("다시 생성 탐색 축: 후보마다 한 축만 바뀌고, 전개 속도
   const roomUrl = page.url();
   await page.goto("/preferences");
   const prefs = shown(page);
-  await expect(prefs.getByTestId("pref-pace")).toHaveText("기본 (0.35)");
+  // 전개 속도·묘사/대사 비율은 방마다(검수 중 결정). 답 3개에서 고른 것이라 강한 신호(35%)
+  await expect(prefs.getByTestId("pref-room-style")).toContainText(
+    "전개 속도 기본 (0.35) · 묘사·대사 비율 기본 (0.00)",
+  );
   await expect(prefs.getByTestId("feedback-list")).toContainText("바꾼 축: 전개 속도");
 
   // 한 번 더 고르면 단계가 바뀌고, 다음 첫 답부터 넛지에 들어간다
@@ -752,7 +755,8 @@ test("다시 생성 탐색 축: 후보마다 한 축만 바뀌고, 전개 속도
   await page.keyboard.press("Escape");
 
   await page.goto("/preferences");
-  await expect(prefs.getByTestId("pref-pace")).toHaveText("한 걸음 진행 (0.58)");
-  await expect(prefs.getByTestId("pref-dialogue")).toHaveText("기본 (0.00)");
+  await expect(prefs.getByTestId("pref-room-style")).toContainText(
+    "전개 속도 한 걸음 진행 (0.58) · 묘사·대사 비율 기본 (0.00)",
+  );
   await expect(prefs.getByTestId("pref-temperature")).toHaveText("1.00");
 });

@@ -9,13 +9,16 @@ import {
   DEFAULT_STYLE,
   LEVEL_LABEL,
   levelOf,
+  STYLE_AXIS_SCOPE,
   type StyleAxis,
+  type StyleValues,
 } from "@/lib/chat/explore";
 import { describeFeedback } from "@/lib/chat/feedback-view";
 import {
   computePreferences,
   DEFAULT_TARGET_CHARS,
   PREFERENCE_WINDOW,
+  ROOM_STYLE_WINDOW,
   type FeedbackKind,
 } from "@/lib/chat/preferences";
 import { listFeedbackEvents, PREFERENCE_KINDS } from "@/lib/chat/turn";
@@ -87,17 +90,24 @@ async function Preferences() {
     acc[s.axis] = (acc[s.axis] ?? 0) + 1;
     return acc;
   }, {});
-  const axisRows: { axis: StyleAxis; value: string }[] = [
-    {
-      axis: "pace",
-      value: `${LEVEL_LABEL.pace[levelOf(learned.style.pace)]} (${learned.style.pace.toFixed(2)})`,
-    },
-    {
-      axis: "dialogue",
-      value: `${LEVEL_LABEL.dialogue[levelOf(learned.style.dialogue)]} (${learned.style.dialogue.toFixed(2)})`,
-    },
-    { axis: "temperature", value: learned.style.temperature.toFixed(2) },
-  ];
+  const userAxes = STYLE_AXES.filter((a) => STYLE_AXIS_SCOPE[a] === "user");
+  const roomAxes = STYLE_AXES.filter((a) => STYLE_AXIS_SCOPE[a] === "room");
+  const offAxes = STYLE_AXES.filter((a) => STYLE_AXIS_SCOPE[a] === "off");
+  // 방마다 배우는 축: 생성 API와 같이 방마다 최근 고른 답(ROOM_STYLE_WINDOW)으로 계산. 옮겨 간 방만, 최근 방부터
+  const picksByRoom = new Map<string, typeof events>();
+  for (const e of events) {
+    if (e.kind !== "pick") continue;
+    picksByRoom.set(e.roomId, [...(picksByRoom.get(e.roomId) ?? []), e]);
+  }
+  const roomStyles = [...picksByRoom.entries()]
+    .map(([id, picks]) => {
+      const p = computePreferences([], { id, events: picks.slice(-ROOM_STYLE_WINDOW) });
+      const moved = p.styleSignals.filter((s) => roomAxes.includes(s.axis));
+      return { id, style: p.style, moved: moved.length, last: picks.at(-1)!.createdAt };
+    })
+    .filter((r) => r.moved > 0)
+    .sort((a, b) => b.last.localeCompare(a.last))
+    .slice(0, ROOM_LIST);
   const recent = events.slice(-RECENT).reverse();
   const now = new Date();
 
@@ -119,9 +129,56 @@ async function Preferences() {
                 : `기본 ${DEFAULT_TARGET_CHARS}자에서 옮김 — 고른 답 ${lengthSources.pick ?? 0}번, 고친 답 ${lengthSources.edit ?? 0}번, OOC ${lengthSources.ooc ?? 0}번`}
             </span>
           </dd>
-          {axisRows.map(({ axis, value }) => (
-            <AxisRow key={axis} axis={axis} value={value} picks={axisPicks[axis] ?? 0} />
+          {userAxes.map((axis) => (
+            <AxisRow
+              key={axis}
+              axis={axis}
+              value={axisValue(axis, learned.style)}
+              picks={axisPicks[axis] ?? 0}
+            />
           ))}
+          {roomAxes.length > 0 && (
+            <>
+              <dt className="text-muted-foreground">
+                {roomAxes.map((a) => AXIS_LABEL[a]).join(" · ")}
+              </dt>
+              <dd>
+                <span className="block text-muted-foreground">
+                  채팅방마다 따로 배워요(장면마다 원하는 게 달라서). 그 방에서 이 축만 바꾼 후보를
+                  고르면 옮겨 가요.
+                </span>
+                {roomStyles.length === 0 ? (
+                  <span className="font-medium">아직 모든 방이 기본값</span>
+                ) : (
+                  <ul className="mt-1 flex flex-col gap-1">
+                    {roomStyles.map((r) => (
+                      <li key={r.id} data-testid="pref-room-style">
+                        <Link href={`/rooms/${r.id}`} className="hover:underline">
+                          {roomAxes
+                            .map((a) => `${AXIS_LABEL[a]} ${axisValue(a, r.style)}`)
+                            .join(" · ")}
+                        </Link>
+                        <span className="text-xs text-muted-foreground">
+                          {" "}
+                          · {formatRoomTime(r.last, now)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </dd>
+            </>
+          )}
+          {offAxes.length > 0 && (
+            <>
+              <dt className="text-muted-foreground">
+                {offAxes.map((a) => AXIS_LABEL[a]).join(" · ")}
+              </dt>
+              <dd className="text-muted-foreground">
+                다시 생성 후보로 보여 주기만 하고 배우지 않아요.
+              </dd>
+            </>
+          )}
           <dt className="text-muted-foreground">대사 형식</dt>
           <dd>
             <span className="font-medium">
@@ -199,10 +256,20 @@ async function Preferences() {
   );
 }
 
+const STYLE_AXES: StyleAxis[] = ["pace", "dialogue", "temperature"];
+/** "내 취향"에 보일 방 수 */
+const ROOM_LIST = 5;
+
+function axisValue(axis: StyleAxis, style: StyleValues): string {
+  if (axis === "temperature") return style.temperature.toFixed(2);
+  return `${LEVEL_LABEL[axis][levelOf(style[axis])]} (${style[axis].toFixed(2)})`;
+}
+
 const AXIS_HINT: Record<StyleAxis, string> = {
   pace: "-1 장면에 머물기 ~ 1 한 걸음 진행. ±0.5를 넘으면 답에 반영돼요",
   dialogue: "-1 묘사 위주 ~ 1 대사 위주. ±0.5를 넘으면 답에 반영돼요",
-  temperature: "모델의 랜덤 정도(0.7~1.3, Claude는 1.0까지). 높을수록 뜻밖의 전개",
+  temperature:
+    "모델의 랜덤 정도(0.7~1.3). 높을수록 뜻밖의 전개. Claude는 받지 않아 Gemini에만 적용",
 };
 
 function AxisRow({ axis, value, picks }: { axis: StyleAxis; value: string; picks: number }) {
