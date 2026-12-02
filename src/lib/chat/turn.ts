@@ -4,6 +4,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { PromptCharacter, PromptInput, PromptMessage } from "./prompt-builder";
 import { startOfKstDay, type UsageRow } from "./limits";
+import {
+  computePreferences,
+  NO_PREFERENCES,
+  PREFERENCE_WINDOW,
+  type FeedbackEvent,
+  type LearnedPreferences,
+} from "./preferences";
 
 /**
  * 채팅 한 턴에 필요한 데이터 읽기·쓰기 (명세서 §5.1). 모두 사용자 JWT의 Supabase 클라이언트로 하므로
@@ -229,6 +236,8 @@ export async function saveReply(
     characterId: string;
     content: string;
     presentCharacterIds: string[];
+    /** 이 답에 준 목표 길이(M1-16) */
+    targetChars?: number;
   },
 ): Promise<void> {
   const variant = reply.variant ?? 0;
@@ -242,6 +251,7 @@ export async function saveReply(
     character_id: reply.characterId,
     content: reply.content,
     present_character_ids: reply.presentCharacterIds,
+    target_chars: reply.targetChars ?? null,
   });
   if (error) throw new Error(`답장을 저장하지 못했습니다: ${error.message}`);
   if (variant > 0) await selectVariant(supabase, reply.roomId, reply.seq, variant);
@@ -393,4 +403,84 @@ export async function editMessage(
   }
   const v = data as { id: string; content: string; editedAt: string | null };
   return { id: v.id, content: v.content, editedAt: v.editedAt };
+}
+
+export type UserPreferences = {
+  /** 선호 반영을 켰나("내 취향") */
+  enabled: boolean;
+  learned: LearnedPreferences;
+};
+
+/** 선호 계산에 쓰는 반응 기록 종류(지운 답·되감기는 화면에만) */
+export const PREFERENCE_KINDS = ["pick", "edit", "ooc"] as const;
+
+/**
+ * 사용자 선호(M1-16): 켜기/끄기와 최근 반응 기록으로 계산한 선호. 꺼져 있으면 기록을 읽지 않고 기본값.
+ * RLS로 본인 기록만 보인다(모든 방의 기록을 함께 본다).
+ */
+export async function loadPreferences(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<UserPreferences> {
+  const { data: profile, error } = await supabase
+    .from("profiles")
+    .select("learn_preferences")
+    .eq("id", userId)
+    .maybeSingle();
+  if (error) throw new Error(`취향 설정을 읽지 못했습니다: ${error.message}`);
+  const enabled = profile?.learn_preferences !== false;
+  if (!enabled) return { enabled, learned: NO_PREFERENCES };
+  const events = await listFeedbackEvents(supabase, userId, {
+    kinds: [...PREFERENCE_KINDS],
+    limit: PREFERENCE_WINDOW,
+  });
+  return { enabled, learned: computePreferences(events) };
+}
+
+export type FeedbackRow = FeedbackEvent & {
+  id: string;
+  roomId: string;
+  seq: number | null;
+};
+
+/** 최근 반응 기록(오래된 순으로 돌려준다) */
+export async function listFeedbackEvents(
+  supabase: SupabaseClient,
+  userId: string,
+  opts: { kinds?: string[]; limit: number },
+): Promise<FeedbackRow[]> {
+  let q = supabase
+    .from("feedback_events")
+    .select("id, room_id, seq, kind, role, before_text, after_text, detail, created_at")
+    .eq("owner_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(opts.limit);
+  if (opts.kinds) q = q.in("kind", opts.kinds);
+  const { data, error } = await q;
+  if (error) throw new Error(`반응 기록을 읽지 못했습니다: ${error.message}`);
+  return (
+    (data ?? []) as {
+      id: string;
+      room_id: string;
+      seq: number | string | null;
+      kind: FeedbackEvent["kind"];
+      role: FeedbackEvent["role"];
+      before_text: string | null;
+      after_text: string | null;
+      detail: Record<string, unknown> | null;
+      created_at: string;
+    }[]
+  )
+    .map((r) => ({
+      id: r.id,
+      roomId: r.room_id,
+      seq: r.seq === null ? null : Number(r.seq),
+      kind: r.kind,
+      role: r.role,
+      beforeText: r.before_text,
+      afterText: r.after_text,
+      detail: r.detail ?? {},
+      createdAt: r.created_at,
+    }))
+    .reverse();
 }

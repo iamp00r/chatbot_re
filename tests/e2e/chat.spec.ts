@@ -610,3 +610,71 @@ test("답할 모델: 새 방은 기본(Gemini), ⋮에서 Sonnet으로 바꾸면
   await expect(room.getByRole("button", { name: "다시 생성" })).toBeEnabled();
   await lastModel(/^fake:e2e@google:gemini-3.5-flash · /);
 });
+
+test("내 취향: OOC 부탁·고친 답이 기록되고, 잡힌 길이가 다음 답의 프롬프트에 들어가며, 끄고 지울 수 있다", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await startRoom(page, context, baseURL!);
+  const room = shown(page);
+  const roomUrl = page.url();
+
+  // 길이 부탁(OOC)과 고친 답
+  await room.getByRole("textbox", { name: "메시지" }).fill("유자차 주세요. <답을 짧게 해 줘>");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  await items(page).last().getByRole("button", { name: "수정" }).click();
+  const box = room.getByRole("textbox", { name: "메시지 고치기" });
+  await box.fill("*찻잔을 내민다.* 여기요.");
+  await room.getByRole("button", { name: "저장" }).click();
+  await expect(box).toHaveCount(0);
+
+  // 내 취향: 길이가 기본(800자)에서 옮겨 갔고, 기록이 보인다
+  await page.goto("/preferences");
+  const prefs = shown(page);
+  await expect(prefs.getByTestId("pref-state")).toHaveText("켜짐");
+  const length = (await prefs.getByTestId("pref-length").innerText()).trim();
+  expect(length).toMatch(/^\d[\d,]*자 안팎$/);
+  expect(length).not.toBe("800자 안팎");
+  const list = prefs.getByTestId("feedback-list");
+  await expect(list).toContainText("OOC 요청");
+  await expect(list).toContainText("<답을 짧게 해 줘>");
+  await expect(list).toContainText("고친 메시지");
+  // 고친 답은 원문이 남는다
+  await list.getByText("원문과 고친 글 보기").click();
+  await expect(list).toContainText("*찻잔을 내민다.* 여기요.");
+
+  // 다음 답의 프롬프트(넛지)에 그 길이가 들어간다
+  await page.goto(roomUrl);
+  await room.getByRole("textbox", { name: "메시지" }).fill("고마워요.");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  await items(page).last().getByRole("button", { name: "프롬프트" }).click();
+  const dialog = page.getByRole("dialog", { name: "프롬프트 보기" });
+  await expect(async () => {
+    const retry = dialog.getByRole("button", { name: "다시 불러오기" });
+    if (await retry.isVisible()) await retry.click();
+    await expect(dialog.getByText("fake:e2e")).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 10_000 });
+  await expect(
+    dialog
+      .getByRole("list", { name: "보낸 프롬프트" })
+      .getByRole("listitem", { name: /^user/ })
+      .last(),
+  ).toContainText(`공백 포함 ${length}`);
+  await page.keyboard.press("Escape");
+
+  // 끄기 → 새로고침해도 꺼짐
+  await page.goto("/preferences");
+  await prefs.getByRole("button", { name: "끄기" }).click();
+  await expect(prefs.getByTestId("pref-state")).toHaveText("꺼짐");
+  await page.reload();
+  await expect(prefs.getByTestId("pref-state")).toHaveText("꺼짐");
+
+  // 기록 지우기(확인 창) → 기본값으로
+  await prefs.getByRole("button", { name: "기록 지우기" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "지우기" }).click();
+  await expect(prefs.getByText("아직 기록이 없어요")).toBeVisible();
+  await expect(prefs.getByTestId("pref-length")).toHaveText("800자 안팎");
+});

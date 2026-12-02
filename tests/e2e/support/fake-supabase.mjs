@@ -18,6 +18,8 @@
 // - POST   /rest/v1/rpc/begin_regenerate · select_variant : 재생성 예약·후보 고르기(함수 흉내, M1-7)
 // - POST   /rest/v1/rpc/edit_message · delete_message : 메시지 수정·삭제(함수 흉내, M1-8)
 // - POST   /rest/v1/rpc/rewind_room : 되감기(함수 흉내, M1-9)
+// - GET·DELETE /rest/v1/feedback_events : 본인 반응 기록(M1-16). 기록은 begin_turn·edit_message·delete_message·rewind_room 흉내가 남긴다
+// - PATCH  /rest/v1/profiles      : 본인 행의 learn_preferences(M1-16 "내 취향" 켜기/끄기)
 // - GET    /rest/v1/generation_logs : 본인 로그(owner_id)·본인 방 로그만, `eq`·`gte` 필터, order=created_at.desc, limit
 // - POST   /__e2e/generation_logs : E2E 전용. 가짜 모델 호출의 로그(src/lib/llm/fake-log.ts). 실제 DB에서는 서버 Drizzle이 쓴다
 // - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품만(함수 흉내)
@@ -50,6 +52,25 @@ const rooms = new Map();
 const CHAT_MODEL_IDS = ["google:gemini-3.5-flash", "anthropic:claude-sonnet-5-5"];
 /** @type {Record<string, unknown>[]} */
 let roomMessages = [];
+/** @type {Record<string, unknown>[]} */
+let feedbackEvents = [];
+let feedbackClock = 0;
+/** 반응 기록 하나 넣기(M1-16 DB 함수들의 기록 흉내) */
+function recordFeedback(ownerId, row) {
+  feedbackClock = Math.max(feedbackClock + 1, Date.now());
+  feedbackEvents.push({
+    id: randomUUID(),
+    owner_id: ownerId,
+    message_id: null,
+    seq: null,
+    role: null,
+    before_text: null,
+    after_text: null,
+    detail: {},
+    created_at: new Date(feedbackClock).toISOString(),
+    ...row,
+  });
+}
 
 let roomClock = 0;
 /** 메시지가 생기면 방의 최근 대화 시각을 올린다(DB 트리거 messages_touch_room 흉내). 같은 밀리초여도 순서가 갈리게 */
@@ -428,6 +449,7 @@ async function handleRooms(req, res, url, claims) {
     for (const r of rows) {
       rooms.delete(r.id);
       roomMessages = roomMessages.filter((m) => m.room_id !== r.id);
+      feedbackEvents = feedbackEvents.filter((e) => e.room_id !== r.id);
       for (const l of generationLogs) {
         if (l.room_id !== r.id) continue;
         l.prompt = { deleted: true };
@@ -548,6 +570,36 @@ async function handleBeginTurn(req, res, claims) {
   if (body.p_content != null && !content) {
     return send(res, 400, { code: "22023", message: "메시지가 비어 있습니다" });
   }
+  // 고른 답(M1-16): 마지막이 모델이 만든 답이고 살아 있는 후보가 2개 이상이면
+  const last = lastActive(room.id);
+  if (last && last.role === "character" && last.seq > room.intro_last_seq) {
+    const cands = roomMessages
+      .filter((m) => m.room_id === room.id && m.seq === last.seq && !m.deleted_at)
+      .sort((a, b) => a.variant - b.variant);
+    if (cands.length >= 2) {
+      feedbackEvents = feedbackEvents.filter(
+        (e) => !(e.room_id === room.id && e.seq === last.seq && e.kind === "pick"),
+      );
+      const chars = (m) => [...String(m.content)].length;
+      recordFeedback(claims.sub, {
+        room_id: room.id,
+        message_id: last.id,
+        seq: last.seq,
+        kind: "pick",
+        role: "character",
+        detail: {
+          variant: last.variant,
+          chars: chars(last),
+          target: last.target_chars ?? null,
+          candidates: cands.map((m) => ({
+            variant: m.variant,
+            chars: chars(m),
+            target: m.target_chars ?? null,
+          })),
+        },
+      });
+    }
+  }
   const start = room.next_seq;
   room.next_seq += content ? 2 : 1;
   let userMessageId = null;
@@ -564,6 +616,17 @@ async function handleBeginTurn(req, res, claims) {
       character_id: null,
       content,
     });
+    const ooc = [...content.matchAll(/<([^<>]+)>/g)].map((m) => m[1].trim()).filter(Boolean);
+    if (ooc.length > 0) {
+      recordFeedback(claims.sub, {
+        room_id: room.id,
+        message_id: userMessageId,
+        seq: start,
+        kind: "ooc",
+        role: "user",
+        after_text: ooc.join("\n"),
+      });
+    }
   }
   return send(res, 200, {
     userMessageId,
@@ -593,6 +656,16 @@ async function handleEditMessage(req, res, claims) {
     return send(res, 400, { code: "22001", message: "너무 깁니다" });
   }
   if (content !== msg.content) {
+    recordFeedback(claims.sub, {
+      room_id: room.id,
+      message_id: msg.id,
+      seq: msg.seq,
+      kind: "edit",
+      role: msg.role,
+      before_text: msg.content,
+      after_text: content,
+      detail: { variant: msg.variant, target: msg.target_chars ?? null },
+    });
     msg.content = content;
     msg.edited_at = new Date().toISOString();
   }
@@ -612,6 +685,19 @@ async function handleDeleteMessage(req, res, claims) {
   if (!msg) return send(res, 400, { code: "P0002", message: "메시지를 찾을 수 없습니다" });
   msg.deleted_at = new Date().toISOString();
   msg.is_selected = false;
+  recordFeedback(claims.sub, {
+    room_id: room.id,
+    message_id: msg.id,
+    seq: msg.seq,
+    kind: "delete",
+    role: msg.role,
+    before_text: msg.content,
+    detail: {
+      variant: msg.variant,
+      chars: [...String(msg.content)].length,
+      target: msg.target_chars ?? null,
+    },
+  });
   const left = roomMessages
     .filter((m) => m.room_id === room.id && m.seq === msg.seq && !m.deleted_at)
     .sort(
@@ -646,6 +732,14 @@ async function handleRewind(req, res, claims) {
       m.deleted_at = now;
       count++;
     }
+  }
+  if (count > 0) {
+    recordFeedback(claims.sub, {
+      room_id: room.id,
+      seq,
+      kind: "rewind",
+      detail: { removed: count },
+    });
   }
   return send(res, 200, count);
 }
@@ -1018,8 +1112,37 @@ const server = createServer(async (req, res) => {
         id: row.id,
         nickname: row.nickname,
         avatar_url: row.avatar_url ?? null,
+        learn_preferences: true,
       });
       return send(res, 201);
+    }
+
+    if (req.method === "PATCH") {
+      const body = await readBody(req);
+      const profile = profiles.get(claims.sub);
+      const id = url.searchParams.get("id")?.replace(/^eq\./, "");
+      if (profile && id === claims.sub && typeof body?.learn_preferences === "boolean") {
+        profile.learn_preferences = body.learn_preferences;
+      }
+      return send(res, 204);
+    }
+  }
+
+  if (url.pathname === "/rest/v1/feedback_events") {
+    if (!claims) return send(res, 401, { code: "PGRST301", message: "JWT invalid" });
+    // RLS 흉내: 본인 기록만
+    const mine = (e) => e.owner_id === claims.sub && matchesFilters(e, url.searchParams);
+    if (req.method === "GET") {
+      let rows = feedbackEvents.filter(mine);
+      rows.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+      if (url.searchParams.get("order")?.startsWith("created_at.desc")) rows = rows.reverse();
+      const limit = Number(url.searchParams.get("limit"));
+      if (limit > 0) rows = rows.slice(0, limit);
+      return sendRows(req, res, rows);
+    }
+    if (req.method === "DELETE") {
+      feedbackEvents = feedbackEvents.filter((e) => !mine(e));
+      return send(res, 204);
     }
   }
 

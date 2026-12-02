@@ -38,12 +38,14 @@ function hasPlainDialogue(text: string): boolean {
 export function detectDialogueStyle(
   history: FormatSample[],
   names: { user: string; char: string },
+  /** 반응 기록에서 고친 답의 따옴표를 넣은/뺀 횟수(M1-16). 고친 답과 같은 무게로 더한다 */
+  prior?: { quotes: number; plain: number },
 ): DialogueStyle {
   const samples = history
     .filter((m) => m.role === "user" || (m.role === "character" && m.edited))
     .slice(-FORMAT_WINDOW);
-  let quotes = 0;
-  let plain = 0;
+  let quotes = (prior?.quotes ?? 0) * EDITED_WEIGHT;
+  let plain = (prior?.plain ?? 0) * EDITED_WEIGHT;
   for (const m of samples) {
     const weight = m.role === "character" ? EDITED_WEIGHT : 1;
     const quoted = checkReply(m.content, { userName: names.user, charName: names.char }).quotedLines

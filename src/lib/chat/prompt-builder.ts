@@ -4,6 +4,7 @@ import { parseExampleDialogue } from "@/lib/characters/example-dialogue";
 import { estimateTokens } from "@/lib/llm/tokens";
 
 import { detectDialogueStyle, type DialogueStyle } from "./format-detect";
+import { DEFAULT_TARGET_CHARS } from "./preferences";
 
 /**
  * 프롬프트 조립 (명세서 §8). 순수 함수라 DB·LLM 없이 테스트한다.
@@ -53,6 +54,20 @@ export type PromptInput = {
   historyBudget?: number;
   /** 프롬프트 버전(기본 CURRENT_PROMPT_VERSION). 모델 비교에서 버전끼리 나란히 잴 때만 넘긴다 */
   promptVersion?: PromptVersion;
+  /**
+   * 사용자 반응에서 잡은 선호(M1-16, v1만). 빼면 기본값(800자, 평서체 지문, 형식은 대화에서 감지)이라
+   * 선호가 없는 사용자·모델 비교의 프롬프트는 M1-14 v1과 글자 하나 다르지 않다.
+   */
+  preferences?: PromptPreferences;
+};
+
+export type PromptPreferences = {
+  /** 이번 답의 목표 길이(글자). 다시 생성이면 탐색 값 */
+  targetChars?: number;
+  /** 지문 말투. polite면 존댓말 지문 */
+  narration?: "plain" | "polite";
+  /** 고친 답에서 대사 따옴표를 넣은/뺀 횟수 — 대사 형식 감지에 더한다 */
+  dialogueVotes?: { quotes: number; plain: number };
 };
 
 export type BuiltPrompt = {
@@ -112,8 +127,11 @@ export type PromptVersion = (typeof PROMPT_VERSIONS)[number];
 /** 실제 채팅이 쓰는 버전 */
 export const CURRENT_PROMPT_VERSION: PromptVersion = "v1";
 
-/** 답 길이 목표(글자, 공백 포함). 사용자 결정(2026-12-02): 500자는 짧다, 800자 안팎부터. 선호에 맞춘 조절은 M1-16 */
-export const TARGET_REPLY_CHARS = 800;
+/**
+ * 답 길이 목표 기본값(글자, 공백 포함). 사용자 결정(2026-12-02): 500자는 짧다, 800자 안팎부터.
+ * 실제 목표는 사용자 반응으로 옮겨 간다(M1-16 `preferences.ts`).
+ */
+export const TARGET_REPLY_CHARS = DEFAULT_TARGET_CHARS;
 
 function v0Rules(user: string, char: string): string[] {
   return [
@@ -128,10 +146,14 @@ function v0Rules(user: string, char: string): string[] {
   ];
 }
 
-function formatRule(style: DialogueStyle): string {
+type Narration = "plain" | "polite";
+
+function formatRule(style: DialogueStyle, narration: Narration): string {
   const dialogue =
     style === "quotes" ? '대사는 큰따옴표("…")로 감싼다' : "대사는 별표 밖에 따옴표 없이 쓴다";
-  return `- 형식: 행동·표정·묘사(지문)는 *별표* 안에 현재형 평서문('-다')으로 쓰고, ${dialogue}. 한국어로 쓴다.`;
+  const tone =
+    narration === "polite" ? "현재형 존댓말('-습니다'·'-요')로" : "현재형 평서문('-다')으로";
+  return `- 형식: 행동·표정·묘사(지문)는 *별표* 안에 ${tone} 쓰고, ${dialogue}. 한국어로 쓴다.`;
 }
 
 /** 플랫폼 규칙(§8 1번) */
@@ -140,10 +162,11 @@ function platformRules(
   char: string,
   version: PromptVersion,
   style: DialogueStyle,
+  narration: Narration,
 ): string {
   const rules = v0Rules(user, char);
   if (version === "v1") {
-    rules[4] = formatRule(style);
+    rules[4] = formatRule(style, narration);
     rules[5] =
       "- 사용자가 < >로 감싼 말은 이야기 밖에서 하는 말(OOC)이다. 질문이면 캐릭터에서 잠시 나와 짧게 답하고, 길이·전개에 대한 부탁이면 그대로 따른다.";
   }
@@ -200,13 +223,22 @@ function exampleBlock(raw: string | null | undefined, names: { user: string; cha
   return `<예시_대화>\n아래는 말투와 형식을 보여 주는 참고용이며, 실제로 일어난 일이 아니다. 문장을 그대로 따라 하지 않는다.\n${body}\n</예시_대화>`;
 }
 
-function nudge(user: string, char: string, version: PromptVersion, style: DialogueStyle): string {
+function nudge(
+  names: { user: string; char: string },
+  version: PromptVersion,
+  style: DialogueStyle,
+  narration: Narration,
+  targetChars: number,
+): string {
+  const { user, char } = names;
   const head = `(지시: 이제 ${char}의 차례다. ${char}의 말투와 성격을 지키고, ${user}의 대사·행동은 쓰지 않는다.`;
   if (version === "v0") return `${head} 2~4문단 안으로.)`;
   const dialogue = style === "quotes" ? "대사는 큰따옴표로" : "대사는 따옴표 없이";
+  const tone =
+    narration === "polite" ? "지문은 존댓말('-습니다'·'-요')" : "지문은 '-다'로 끝나는 평서문";
   return (
-    `${head} 지문은 '-다'로 끝나는 평서문, ${dialogue}. ` +
-    `공백 포함 ${TARGET_REPLY_CHARS}자 안팎으로 쓰되, ${user}가 길이를 따로 부탁했으면 그것을 따른다.)`
+    `${head} ${tone}, ${dialogue}. ` +
+    `공백 포함 ${targetChars}자 안팎으로 쓰되, ${user}가 길이를 따로 부탁했으면 그것을 따른다.)`
   );
 }
 
@@ -257,11 +289,16 @@ export function buildChatPrompt(input: PromptInput): BuiltPrompt {
   const names = { user: input.user.name, char: input.speaker.name };
   const others = input.others ?? [];
   const version = input.promptVersion ?? CURRENT_PROMPT_VERSION;
-  // 대사 형식: 사용자 메시지·사용자가 고친 답에서 감지(v1). 프롬프트에 들어가지 않은 옛 메시지도 본다
-  const style = version === "v0" ? "plain" : detectDialogueStyle(input.history, names);
+  const prefs = version === "v0" ? {} : (input.preferences ?? {});
+  // 대사 형식: 사용자 메시지·사용자가 고친 답에서 감지(v1). 프롬프트에 들어가지 않은 옛 메시지도 본다.
+  // 다른 방에서 고친 답의 따옴표(M1-16 선호)도 표로 더한다
+  const style =
+    version === "v0" ? "plain" : detectDialogueStyle(input.history, names, prefs.dialogueVotes);
+  const narration: Narration = prefs.narration ?? "plain";
+  const targetChars = prefs.targetChars ?? TARGET_REPLY_CHARS;
 
   const instructions = [
-    platformRules(names.user, names.char, version, style),
+    platformRules(names.user, names.char, version, style, narration),
     storyBlock(input, names),
     characterBlock(input.speaker, names),
     othersBlock(others),
@@ -291,7 +328,7 @@ export function buildChatPrompt(input: PromptInput): BuiltPrompt {
   // 대화는 user 턴으로 시작해야 하는 공급사가 있다(Gemini)
   if (turns[0]?.role === "assistant") turns.unshift({ role: "user", text: "(대화 시작)" });
   // 넛지는 맨 끝 user 턴에 붙인다(시스템 메시지는 대화 중간에 못 넣는 공급사가 있다)
-  const tail = nudge(names.user, names.char, version, style);
+  const tail = nudge(names, version, style, narration, targetChars);
   const last = turns.at(-1);
   if (last && last.role === "user") last.text += `\n\n${tail}`;
   else turns.push({ role: "user", text: tail });
