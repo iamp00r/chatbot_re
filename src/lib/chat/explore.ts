@@ -58,13 +58,22 @@ export function clampAxis(axis: StyleAxis, value: number): number {
 }
 
 /**
- * 모델 id(`공급사:모델`) → 그 모델에 줄 수 있는 랜덤 정도 범위. 받지 않는 모델은 null.
+ * 랜덤 정도 축을 쓰나(검수 중 결정, 2026-12-02: 끔).
+ * 사용자 검수 방에서 temperature 1.0인 답은 34개 중 3개(LP·VIP·OPEN처럼 이야기 속 표기)만 영어가 섞였는데,
+ * 1.09 이상은 31개 중 13개에 영어·한자가 섞였다("Satisfied", "hidden door", "半分"). 낮추는 쪽은 Google이 Gemini 3 계열에
+ * 1.0 유지를 권장(반복 위험). 그래서 축을 끄고 모델 기본값(1.0)으로 둔다. true로 바꾸면 순서표·학습·화면이 다시 켜진다.
+ */
+export const TEMPERATURE_AXIS_ENABLED = false;
+
+/**
+ * 모델 id(`공급사:모델`) → 그 모델에 줄 수 있는 랜덤 정도 범위. 받지 않거나 축을 끄면 null.
  * Claude Sonnet 5.5는 추론(thinking)을 끌 수 없고, 추론 중에는 Anthropic이 temperature를 받지 않아
  * AI SDK가 값을 버린다(@ai-sdk/anthropic `sampling: onlyWithoutThinking`). 그래서 Claude에는 랜덤 정도 축을 쓰지 않는다.
  */
 export function temperatureRange(
   modelId: string | null | undefined,
 ): readonly [number, number] | null {
+  if (!TEMPERATURE_AXIS_ENABLED) return null;
   return modelId?.startsWith("anthropic:") ? null : TEMPERATURE_RANGE;
 }
 

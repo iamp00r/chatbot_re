@@ -10,6 +10,7 @@ import {
   LEVEL_LABEL,
   levelOf,
   STYLE_AXIS_SCOPE,
+  TEMPERATURE_AXIS_ENABLED,
   type StyleAxis,
   type StyleValues,
 } from "@/lib/chat/explore";
@@ -90,9 +91,11 @@ async function Preferences() {
     acc[s.axis] = (acc[s.axis] ?? 0) + 1;
     return acc;
   }, {});
-  const userAxes = STYLE_AXES.filter((a) => STYLE_AXIS_SCOPE[a] === "user");
-  const roomAxes = STYLE_AXES.filter((a) => STYLE_AXIS_SCOPE[a] === "room");
-  const offAxes = STYLE_AXES.filter((a) => STYLE_AXIS_SCOPE[a] === "off");
+  // 랜덤 정도 축을 끄면(TEMPERATURE_AXIS_ENABLED) 목록에서 빼고 따로 한 줄로 알린다
+  const axes = STYLE_AXES.filter((a) => a !== "temperature" || TEMPERATURE_AXIS_ENABLED);
+  const userAxes = axes.filter((a) => STYLE_AXIS_SCOPE[a] === "user");
+  const roomAxes = axes.filter((a) => STYLE_AXIS_SCOPE[a] === "room");
+  const offAxes = axes.filter((a) => STYLE_AXIS_SCOPE[a] === "off");
   // 방마다 배우는 축: 생성 API와 같이 방마다 최근 고른 답(ROOM_STYLE_WINDOW)으로 계산. 옮겨 간 방만, 최근 방부터
   const picksByRoom = new Map<string, typeof events>();
   for (const e of events) {
@@ -166,6 +169,14 @@ async function Preferences() {
                     ))}
                   </ul>
                 )}
+              </dd>
+            </>
+          )}
+          {!TEMPERATURE_AXIS_ENABLED && (
+            <>
+              <dt className="text-muted-foreground">{AXIS_LABEL.temperature}</dt>
+              <dd className="text-muted-foreground" data-testid="pref-temperature">
+                쓰지 않아요(모델 기본값). 높이면 답에 영어·한자가 섞였어요.
               </dd>
             </>
           )}

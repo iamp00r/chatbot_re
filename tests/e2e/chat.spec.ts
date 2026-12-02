@@ -758,5 +758,5 @@ test("다시 생성 탐색 축: 후보마다 한 축만 바뀌고, 전개 속도
   await expect(prefs.getByTestId("pref-room-style")).toContainText(
     "전개 속도 한 걸음 진행 (0.58) · 묘사·대사 비율 기본 (0.00)",
   );
-  await expect(prefs.getByTestId("pref-temperature")).toHaveText("1.00");
+  await expect(prefs.getByTestId("pref-temperature")).toContainText("쓰지 않아요");
 });

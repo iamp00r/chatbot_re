@@ -6,6 +6,7 @@ import {
   exploreStyle,
   levelOf,
   STYLE_AXIS_SCOPE,
+  TEMPERATURE_AXIS_ENABLED,
   styleForStorage,
   temperatureRange,
   TEMPERATURE_RANGE,
@@ -112,8 +113,10 @@ describe("exploreStyle: 후보마다 축 하나만", () => {
 
   it("공급사별 범위", () => {
     expect(temperatureRange("anthropic:claude-sonnet-5-5")).toBeNull();
-    expect(temperatureRange("google:gemini-3.5-flash")).toBe(TEMPERATURE_RANGE);
-    expect(temperatureRange(null)).toBe(TEMPERATURE_RANGE);
+    // 랜덤 정도 축은 꺼져 있다(검수 중: 1.09 이상에서 영어·한자가 섞임) → Gemini도 null
+    expect(TEMPERATURE_AXIS_ENABLED).toBe(false);
+    expect(temperatureRange("google:gemini-3.5-flash")).toBeNull();
+    expect(temperatureRange(null)).toBeNull();
   });
 
   it("저장 모양", () => {
@@ -130,7 +133,7 @@ describe("replyStyleFor", () => {
   it("선호를 끄면 다시 생성도 탐색하지 않고 기본값", () => {
     const learned = { ...NO_PREFERENCES, targetChars: 500, style: { ...DEFAULT_STYLE, pace: 1 } };
     const off = replyStyleFor(learned, 3, { enabled: false, modelId: null });
-    expect(off).toEqual({ axis: null, ...BASE });
+    expect(off).toEqual({ axis: null, ...BASE, temperature: null }); // 랜덤 정도 축은 꺼져 있어 넘기지 않음
   });
 
   it("켜면 배운 값에서 탐색", () => {
