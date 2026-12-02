@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { describeFeedback } from "@/lib/chat/feedback-view";
 import { detectDialogueStyle } from "@/lib/chat/format-detect";
 import {
+  clampTarget,
   classifyOocLength,
   computePreferences,
   DEFAULT_TARGET_CHARS,
@@ -45,12 +46,16 @@ describe("computePreferences: 길이", () => {
     expect(p.narration).toBe("plain");
   });
 
-  it("고른 답의 길이 쪽으로 조금씩(30%) 옮긴다", () => {
+  it("고른 답: ln(고른 길이 ÷ 후보 평균)을 모아 평균('0' 2개를 미리 넣음) 낸 배율을 곱한다(M1-17 검수)", () => {
     const p = computePreferences([pick(500, [800, 500, 1100])]);
-    expect(p.targetChars).toBe(710); // 800 + 0.3 × (500 − 800)
-    const p2 = computePreferences([pick(500, [800, 500, 900]), pick(500, [700, 500, 900])]);
-    expect(p2.targetChars).toBe(650); // 710 → 710 + 0.3 × (500 − 710) = 647 → 650
-    expect(p2.lengthSignals.map((s) => s.kind)).toEqual(["pick", "pick"]);
+    // ln(500/800) = −0.47 → /3 = −0.157 → ×0.85 → 680
+    expect(p.pickLength).toEqual({ factor: 0.85, picks: 1 });
+    expect(p.targetChars).toBe(680);
+    expect(p.explicitTarget).toBe(800);
+    expect(p.lengthSignals).toEqual([]); // 고른 답은 직접 요청 기록에 넣지 않는다
+    const p2 = computePreferences([pick(500, [800, 500, 1100]), pick(500, [800, 500, 1100])]);
+    expect(p2.pickLength.factor).toBe(0.79); // −0.94 / 4
+    expect(p2.targetChars).toBe(630);
   });
 
   it("답 2개에서 고른 것은 약한 신호라 절반만(M1-17 검수, 3개 이상이 강한 신호)", () => {
@@ -58,15 +63,19 @@ describe("computePreferences: 길이", () => {
     expect(pickWeight(pick(500, [800, 500, 1100]).detail)).toBe(1);
     // 지운 후보도 번호는 남아 만든 답 수로 센다(variant 0, 2 → 3개)
     expect(pickWeight({ candidates: [{ variant: 0 }, { variant: 2 }] })).toBe(1);
-    expect(computePreferences([pick(500, [800, 500])]).targetChars).toBe(760); // 800 + 0.15 × (−300) = 755
+    // ln(500/650) × 0.5 / 2.5 = −0.05 → ×0.95
+    expect(computePreferences([pick(500, [800, 500])]).targetChars).toBe(760);
   });
 
-  it("고른 답만으로는 1,400자 위로 올리지 않는다(고른 답은 긴 쪽으로 치우친다). OOC로는 넘는다", () => {
-    const long = (from: number) => pick(2000, [from, 2000, from]);
-    let events = [long(800), long(800), long(800), long(800), long(800), long(800)];
-    expect(computePreferences(events).targetChars).toBe(PICK_MAX_TARGET);
-    events = [ev({ kind: "ooc", afterText: "1800자로 써 줘" }), long(1800)];
-    expect(computePreferences(events).targetChars).toBe(1800); // 이미 위면 고른 답으로 더 올리지 않음
+  it("고른 답 보정만으로는 1,400자 위로 올리지 않는다(고른 답은 긴 쪽으로 치우친다). OOC로는 넘는다", () => {
+    const long = pick(2000, [800, 2000, 800]);
+    const many = Array.from({ length: 10 }, () => long);
+    expect(computePreferences(many).pickLength.factor).toBe(1.53); // ln(2000/1200) × 10 / 12
+    expect(computePreferences(many).targetChars).toBe(1220);
+    const fromOoc = [ev({ kind: "ooc", afterText: "1000자로 써 줘" }), ...many];
+    expect(computePreferences(fromOoc).targetChars).toBe(PICK_MAX_TARGET); // 1,000 × 1.53 = 1,530 → 1,400
+    const above = [ev({ kind: "ooc", afterText: "1800자로 써 줘" }), ...many];
+    expect(computePreferences(above).targetChars).toBe(1800); // 이미 위면 고른 답으로 더 올리지 않음
   });
 
   it("후보 길이가 비슷하면(15% 안) 길이로 고른 게 아니라 무시", () => {
@@ -88,7 +97,9 @@ describe("computePreferences: 길이", () => {
         ],
       },
     });
-    expect(computePreferences([e]).targetChars).toBe(880); // 800 + 0.3 × (1080 − 800)
+    // ln(1080 ÷ 940) = 0.139 → /2 무게 0.5(답 2개… variant 2라 3개로 셈 → 무게 1) → /3 = 0.046 → ×1.05
+    expect(computePreferences([e]).pickLength.factor).toBe(1.05);
+    expect(computePreferences([e]).targetChars).toBe(840);
   });
 
   it("고친 답: 길이가 15% 넘게 바뀌면 그 비율만큼(0.5~1.5배) 목표를 옮긴다", () => {
@@ -167,7 +178,7 @@ describe("sortFeedback", () => {
     };
     const ooc = { ...ev({ kind: "ooc", afterText: "OOC:좀 짧게 써줘" }), createdAt: at, seq: 10 };
     const before = { ...pick(1080, [800, 560, 1080]), createdAt: "2026-12-02T12:03:13Z", seq: 7 };
-    // 검수 기록 그대로: 800 → 880(1,080 고름) → 970(1,190 고름) → 730(짧게)
+    // 직접 요청(OOC "짧게")은 순서대로 800 → 600, 고른 답(긴 쪽 두 번)은 배율로 곱한다
     before.detail = {
       chars: 644,
       target: 1080,
@@ -179,7 +190,11 @@ describe("sortFeedback", () => {
     };
     const sorted = sortFeedback([ooc, picked, before]);
     expect(sorted.map((e) => e.kind)).toEqual(["pick", "pick", "ooc"]);
-    expect(computePreferences(sorted).lengthSignals.map((s) => s.target)).toEqual([880, 970, 730]);
+    const p = computePreferences(sorted);
+    expect(p.lengthSignals.map((s) => s.target)).toEqual([600]);
+    expect(p.pickLength.picks).toBe(2);
+    expect(p.targetChars).toBe(clampTarget(600 * p.pickLength.factor));
+    expect(p.pickLength.factor).toBeGreaterThan(1);
   });
 });
 

@@ -4,8 +4,8 @@ import { z } from "zod";
 
 import { getProfile, getSessionUser } from "@/lib/auth/dal";
 import { checkLimits, dailyTokenLimit } from "@/lib/chat/limits";
-import { styleForStorage } from "@/lib/chat/explore";
-import { currentChatModel, roomChatModel } from "@/lib/chat/models";
+import { seededRandom, styleForStorage } from "@/lib/chat/explore";
+import { roomChatModel } from "@/lib/chat/models";
 import { NO_PREFERENCES, replyStyleFor } from "@/lib/chat/preferences";
 import { buildChatPrompt, CHAT_REASONING, MAX_OUTPUT_TOKENS } from "@/lib/chat/prompt-builder";
 import {
@@ -19,6 +19,7 @@ import {
   TurnRuleError,
 } from "@/lib/chat/turn";
 import { LlmConfigError } from "@/lib/llm/config";
+import { isFakeLlmEnabled } from "@/lib/llm/fake-flag";
 import { stream } from "@/lib/llm/gateway";
 import { createClient } from "@/lib/supabase/server";
 
@@ -37,7 +38,7 @@ import { createClient } from "@/lib/supabase/server";
  *   프롬프트에는 그 seq 앞까지만 넣는다(다시 만들 답과 그 이전 변형은 보지 않는다).
  * 모델: 방이 고른 모델(`rooms.chat_model`, M1-15), 없으면 기본 모델. 로그(`generation_logs.model`)에 그대로 남는다.
  * 선호(M1-16): 사용자 반응 기록에서 잡은 목표 길이·지문 말투·대사 형식을 넛지에 넣는다("내 취향"에서 끄면 기본값).
- *   다시 생성한 후보는 축 하나만 바꿔 준다(탐색, M1-17: 길이·전개 속도·묘사/대사 비율·랜덤 정도).
+ *   다시 생성한 후보는 길이·전개 속도·묘사/대사 비율을 각각 무작위로 준다(탐색, M1-17).
  *   준 값은 답의 `target_chars`·`style`에 남고, 고른 답 기록(begin_turn)이 후보별 값을 모아 선호를 옮긴다.
  * 이어 말하기(continue, M3), 기억 검색·추출, 모더레이션은 뒤 단계.
  */
@@ -168,12 +169,14 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
     prefs = { enabled: false, learned: NO_PREFERENCES };
   }
 
-  // 첫 답은 배운 기본값, 다시 생성은 축 하나만 바꾼 값(M1-17). 선호를 끄면 늘 기본값
+  // 첫 답은 배운 기본값, 다시 생성은 길이·전개·대사 비율을 각각 무작위로(M1-17). 선호를 끄면 늘 기본값.
+  // 난수는 (방, 자리, 후보 번호)로 정한다. E2E 가짜 모델에서는 방 id를 빼 실행마다 같은 후보가 나오게 한다
   const learned = prefs.learned;
   const useModel = roomChatModel(room.chatModel);
+  const seed = `${isFakeLlmEnabled() ? "e2e" : room.id}:${target.seq}:${target.variant}`;
   const style = replyStyleFor(learned, target.variant, {
     enabled: prefs.enabled,
-    modelId: currentChatModel(room.chatModel).id,
+    random: seededRandom(seed),
   });
   const targetChars = style.targetChars;
 
@@ -215,8 +218,6 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
         messages: prompt.messages,
         maxOutputTokens: MAX_OUTPUT_TOKENS,
         reasoning: CHAT_REASONING,
-        // 랜덤 정도(M1-17). 선호를 끄거나 모델이 받지 않으면(Claude) 주지 않는다(모델 기본값)
-        temperature: prefs.enabled ? (style.temperature ?? undefined) : undefined,
         // 브라우저가 요청을 끊으면(중단 버튼·창 닫기) 생성도 멈춘다
         abortSignal: request.signal,
       },

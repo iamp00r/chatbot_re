@@ -6,11 +6,10 @@ import { PreferenceControls } from "@/components/preferences/preference-controls
 import { requireProfile } from "@/lib/auth/dal";
 import {
   AXIS_LABEL,
-  DEFAULT_STYLE,
   LEVEL_LABEL,
   levelOf,
+  STYLE_AXES,
   STYLE_AXIS_SCOPE,
-  TEMPERATURE_AXIS_ENABLED,
   type StyleAxis,
   type StyleValues,
 } from "@/lib/chat/explore";
@@ -45,7 +44,7 @@ export default function PreferencesPage() {
         <h1 className="text-2xl font-semibold tracking-tight">내 취향</h1>
         <p className="text-sm text-muted-foreground">
           다시 생성해서 고른 답, 고친 답, &lt;OOC&gt;로 한 부탁을 보고 답의 길이·전개 속도·묘사와
-          대사 비율·랜덤 정도·형식·지문 말투를 맞춰요. 모든 채팅방에 함께 적용돼요.
+          대사 비율·형식·지문 말투를 맞춰요.
         </p>
       </div>
       <Suspense fallback={<p className="text-sm text-muted-foreground">불러오는 중…</p>}>
@@ -87,16 +86,10 @@ async function Preferences() {
     return acc;
   }, {});
   const { quotes, plain } = learned.dialogueVotes;
-  const axisPicks = learned.styleSignals.reduce<Partial<Record<StyleAxis, number>>>((acc, s) => {
-    acc[s.axis] = (acc[s.axis] ?? 0) + 1;
-    return acc;
-  }, {});
-  // 랜덤 정도 축을 끄면(TEMPERATURE_AXIS_ENABLED) 목록에서 빼고 따로 한 줄로 알린다
-  const axes = STYLE_AXES.filter((a) => a !== "temperature" || TEMPERATURE_AXIS_ENABLED);
-  const userAxes = axes.filter((a) => STYLE_AXIS_SCOPE[a] === "user");
-  const roomAxes = axes.filter((a) => STYLE_AXIS_SCOPE[a] === "room");
-  const offAxes = axes.filter((a) => STYLE_AXIS_SCOPE[a] === "off");
-  // 방마다 배우는 축: 생성 API와 같이 방마다 최근 고른 답(ROOM_STYLE_WINDOW)으로 계산. 옮겨 간 방만, 최근 방부터
+  const userAxes = STYLE_AXES.filter((a) => STYLE_AXIS_SCOPE[a] === "user");
+  const roomAxes = STYLE_AXES.filter((a) => STYLE_AXIS_SCOPE[a] === "room");
+  const offAxes = STYLE_AXES.filter((a) => STYLE_AXIS_SCOPE[a] === "off");
+  // 방마다 배우는 특성: 생성 API와 같이 방마다 최근 고른 답(ROOM_STYLE_WINDOW)으로 계산. 기본에서 벗어난 방만, 최근 방부터
   const picksByRoom = new Map<string, typeof events>();
   for (const e of events) {
     if (e.kind !== "pick") continue;
@@ -105,12 +98,13 @@ async function Preferences() {
   const roomStyles = [...picksByRoom.entries()]
     .map(([id, picks]) => {
       const p = computePreferences([], { id, events: picks.slice(-ROOM_STYLE_WINDOW) });
-      const moved = p.styleSignals.filter((s) => roomAxes.includes(s.axis));
-      return { id, style: p.style, moved: moved.length, last: picks.at(-1)!.createdAt };
+      const used = Math.max(0, ...roomAxes.map((a) => p.stylePicks[a]));
+      return { id, style: p.style, used, last: picks.at(-1)!.createdAt };
     })
-    .filter((r) => r.moved > 0)
+    .filter((r) => r.used > 0)
     .sort((a, b) => b.last.localeCompare(a.last))
     .slice(0, ROOM_LIST);
+  const { factor, picks: lengthPicks } = learned.pickLength;
   const recent = events.slice(-RECENT).reverse();
   const now = new Date();
 
@@ -127,9 +121,11 @@ async function Preferences() {
               {learned.targetChars.toLocaleString("ko-KR")}자 안팎
             </span>
             <span className="block text-muted-foreground">
-              {learned.lengthSignals.length === 0
-                ? `기본값(${DEFAULT_TARGET_CHARS}자). 다시 생성한 후보 중 길이만 바꾼 답을 고르면 옮겨 가요.`
-                : `기본 ${DEFAULT_TARGET_CHARS}자에서 옮김 — 고른 답 ${lengthSources.pick ?? 0}번, 고친 답 ${lengthSources.edit ?? 0}번, OOC ${lengthSources.ooc ?? 0}번`}
+              직접 요청(OOC {lengthSources.ooc ?? 0}번 · 고친 답 {lengthSources.edit ?? 0}번)으로{" "}
+              {learned.explicitTarget.toLocaleString("ko-KR")}자
+              {lengthPicks > 0
+                ? ` × 고른 답 ${lengthPicks}번 보정 ${factor.toFixed(2)}배`
+                : ` (기본 ${DEFAULT_TARGET_CHARS}자에서 시작). 다시 생성한 후보를 골라도 조금씩 맞춰져요.`}
             </span>
           </dd>
           {userAxes.map((axis) => (
@@ -137,7 +133,7 @@ async function Preferences() {
               key={axis}
               axis={axis}
               value={axisValue(axis, learned.style)}
-              picks={axisPicks[axis] ?? 0}
+              picks={learned.stylePicks[axis]}
             />
           ))}
           {roomAxes.length > 0 && (
@@ -147,8 +143,8 @@ async function Preferences() {
               </dt>
               <dd>
                 <span className="block text-muted-foreground">
-                  채팅방마다 따로 배워요(장면마다 원하는 게 달라서). 그 방에서 이 축만 바꾼 후보를
-                  고르면 옮겨 가요.
+                  채팅방마다 따로 배워요(장면마다 원하는 게 달라서). 그 방의 최근 고른 답{" "}
+                  {ROOM_STYLE_WINDOW}개를 봐요.
                 </span>
                 {roomStyles.length === 0 ? (
                   <span className="font-medium">아직 모든 방이 기본값</span>
@@ -169,14 +165,6 @@ async function Preferences() {
                     ))}
                   </ul>
                 )}
-              </dd>
-            </>
-          )}
-          {!TEMPERATURE_AXIS_ENABLED && (
-            <>
-              <dt className="text-muted-foreground">{AXIS_LABEL.temperature}</dt>
-              <dd className="text-muted-foreground" data-testid="pref-temperature">
-                쓰지 않아요(모델 기본값). 높이면 답에 영어·한자가 섞였어요.
               </dd>
             </>
           )}
@@ -267,24 +255,14 @@ async function Preferences() {
   );
 }
 
-const STYLE_AXES: StyleAxis[] = ["pace", "dialogue", "temperature"];
 /** "내 취향"에 보일 방 수 */
 const ROOM_LIST = 5;
 
 function axisValue(axis: StyleAxis, style: StyleValues): string {
-  if (axis === "temperature") return style.temperature.toFixed(2);
   return `${LEVEL_LABEL[axis][levelOf(style[axis])]} (${style[axis].toFixed(2)})`;
 }
 
-const AXIS_HINT: Record<StyleAxis, string> = {
-  pace: "-1 장면에 머물기 ~ 1 한 걸음 진행. ±0.5를 넘으면 답에 반영돼요",
-  dialogue: "-1 묘사 위주 ~ 1 대사 위주. ±0.5를 넘으면 답에 반영돼요",
-  temperature:
-    "모델의 랜덤 정도(0.7~1.3). 높을수록 뜻밖의 전개. Claude는 받지 않아 Gemini에만 적용",
-};
-
 function AxisRow({ axis, value, picks }: { axis: StyleAxis; value: string; picks: number }) {
-  const base = axis === "temperature" ? DEFAULT_STYLE.temperature.toFixed(1) : "0";
   return (
     <>
       <dt className="text-muted-foreground">{AXIS_LABEL[axis]}</dt>
@@ -293,9 +271,7 @@ function AxisRow({ axis, value, picks }: { axis: StyleAxis; value: string; picks
           {value}
         </span>
         <span className="block text-muted-foreground">
-          {picks === 0
-            ? `기본값(${base}). 다시 생성한 후보 중 이 축만 바꾼 답을 고르면 옮겨 가요.`
-            : `고른 답 ${picks}번으로 옮김. ${AXIS_HINT[axis]}`}
+          {picks === 0 ? "기본값." : `고른 답 ${picks}번에서.`} ±0.5를 넘으면 답에 반영돼요.
         </span>
       </dd>
     </>
