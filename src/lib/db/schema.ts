@@ -399,7 +399,7 @@ export const memoryJobs = pgTable("memory_jobs", {
   kind: text("kind", { enum: ["extract", "summarize", "invalidate_after"] }).notNull(),
   fromSeq: seq("from_seq"),
   toSeq: seq("to_seq"),
-  status: text("status", { enum: ["queued", "running", "done", "failed"] })
+  status: text("status", { enum: ["queued", "running", "done", "failed", "canceled"] })
     .notNull()
     .default("queued"),
   attempts: integer("attempts").notNull().default(0),
