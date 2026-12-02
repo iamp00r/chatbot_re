@@ -40,7 +40,7 @@ describe("parseCompareModels", () => {
       reasoning: "medium",
       promptVersion: "v0",
     });
-    expect(parseCandidate("google:x").promptVersion).toBe("v1");
+    expect(parseCandidate("google:x").promptVersion).toBe("v2");
     expect(() => parseCandidate("google:x@v9")).toThrow(/프롬프트 버전/);
     expect(() => parseCandidate("google:x@v0@v1")).toThrow(/@이 두 번/);
     expect(candidateName("google:x#medium@v0")).toBe("google:x · 추론 medium · 프롬프트 v0");

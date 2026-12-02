@@ -55,8 +55,8 @@ export type PromptInput = {
   /** 프롬프트 버전(기본 CURRENT_PROMPT_VERSION). 모델 비교에서 버전끼리 나란히 잴 때만 넘긴다 */
   promptVersion?: PromptVersion;
   /**
-   * 사용자 반응에서 잡은 선호(M1-16, v1만). 빼면 기본값(800자, 평서체 지문, 형식은 대화에서 감지)이라
-   * 선호가 없는 사용자·모델 비교의 프롬프트는 M1-14 v1과 글자 하나 다르지 않다.
+   * 사용자 반응에서 잡은 선호(M1-16, v1 이후만 — v0은 무시). 빼면 기본값(800자, 평서체 지문, 형식은 대화에서 감지)이라
+   * 선호가 없는 사용자·모델 비교의 프롬프트는 선호를 넣기 전과 글자 하나 다르지 않다.
    */
   preferences?: PromptPreferences;
 };
@@ -119,15 +119,16 @@ function fieldLines(fields: [string, string | null | undefined][]): string {
  * 프롬프트 버전(M1-14). `/compare`에서 버전을 후보로 나란히 놓고 블라인드로 비교한다(예: `google:gemini-3.5-flash@v0`).
  * - v0: M1-5~M1-13의 프롬프트(기준선). 글자 하나 바꾸지 않는다
  * - v1: 형식을 긍정형으로 적고(지문 평서문, 대사는 감지한 형식), 길이는 글자 수만(문단 수 없음)
- * - v2(후보, M1-16 검수): v1에서 OOC 부탁만 바꿈 — 알겠다는 말이나 OOC 언급 없이 이야기 속에서 바로 반영
- *   (사용자 의견: "OOC는 암묵적 승인이 돼야 몰입이 잘 된다"). 질문은 v1과 같다
+ * - v2(지금 채팅, M1-16 검수): v1에서 OOC 부탁만 바꿈 — 알겠다는 말이나 OOC 언급 없이 이야기 속에서 바로 반영
+ *   (사용자 의견: "OOC는 암묵적 승인이 돼야 몰입이 잘 된다"). 질문은 v1과 같다.
+ *   비교(/compare)에서는 v1도 4후보 모두 언급이 없었지만, 금지를 글로 적어 두는 쪽으로 채택(사용자 결정 2026-12-02)
  * 새 버전은 한두 가지만 바꿔 추가하고, 비교로 나아진 것이 확인되면 CURRENT_PROMPT_VERSION을 올린다.
  * 첫 시도(규칙 6개 + "이 표현은 쓰지 마라" 목록)는 두 모델 다 나빠져 버렸다(개발 일지 M1-14).
  */
 export const PROMPT_VERSIONS = ["v0", "v1", "v2"] as const;
 export type PromptVersion = (typeof PROMPT_VERSIONS)[number];
 /** 실제 채팅이 쓰는 버전 */
-export const CURRENT_PROMPT_VERSION: PromptVersion = "v1";
+export const CURRENT_PROMPT_VERSION: PromptVersion = "v2";
 
 /**
  * 답 길이 목표 기본값(글자, 공백 포함). 사용자 결정(2026-12-02): 500자는 짧다, 800자 안팎부터.
