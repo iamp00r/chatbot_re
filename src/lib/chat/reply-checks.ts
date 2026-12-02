@@ -1,7 +1,7 @@
 /**
  * 캐릭터 답 자동 검사 (M1-14). 순수 함수라 DB·LLM 없이 테스트한다.
- * 모델 비교(`/compare`) 결과에서 후보마다 집계해 프롬프트를 고치기 전·후를 같은 잣대로 잰다.
- * 넛지의 "최근에 자주 쓴 표현"(`recentRepeats`)도 여기서 고른다.
+ * 모델 비교(`/compare`) 결과에서 후보마다 집계해 프롬프트 버전끼리 같은 잣대로 잰다.
+ * 대사 형식 자동 감지(`format-detect.ts`)도 따옴표 검사를 여기서 가져다 쓴다.
  *
  * 형식 약속(플랫폼 규칙): 지문은 *별표* 안에 평서체('-다'), 대사는 별표 밖에 따옴표 없이.
  * 검사는 휴리스틱이다. 특히 "대사 도용 의심"은 사람이 예시를 보고 판단한다.
@@ -147,28 +147,6 @@ export function narrationPhrases(text: string, exclude: string[] = []): Set<stri
     }
   }
   return out;
-}
-
-/**
- * 최근 답들에서 2번 이상 나온 지문 표현(많이 나온 순). 넛지가 "이번에는 다른 표현으로"라고 알려 준다.
- * replies는 오래된 것부터.
- */
-export function recentRepeats(
-  replies: string[],
-  ctx: ReplyCheckContext,
-  { limit = 5, minCount = 2 }: { limit?: number; minCount?: number } = {},
-): string[] {
-  const counts = new Map<string, number>();
-  for (const r of replies) {
-    for (const p of narrationPhrases(r, [ctx.userName, ctx.charName])) {
-      counts.set(p, (counts.get(p) ?? 0) + 1);
-    }
-  }
-  return [...counts.entries()]
-    .filter(([, n]) => n >= minCount)
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ko"))
-    .slice(0, limit)
-    .map(([p]) => p);
 }
 
 export type RunCheckSummary = {

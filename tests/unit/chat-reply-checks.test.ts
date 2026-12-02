@@ -4,7 +4,6 @@ import {
   checkReply,
   nameVariants,
   narrationPhrases,
-  recentRepeats,
   summarizeReplyChecks,
 } from "@/lib/chat/reply-checks";
 
@@ -75,17 +74,6 @@ describe("반복 표현", () => {
       ["한결", "서윤하"],
     );
     expect([...p]).toEqual(["무표정하게 덧붙인다", "잉크 자국을", "자국을 문지른다"]);
-  });
-
-  it("recentRepeats: 최근 답 2개 이상에 나온 표현을 많이 나온 순으로", () => {
-    const replies = [
-      "*무표정하게 덧붙인다.* 네.",
-      "*잉크 자국을 문지르며 무표정하게 덧붙인다.* 그렇죠.",
-      "*잉크 자국을 본다. 무표정하게 덧붙인다.* 아니요.",
-    ];
-    expect(recentRepeats(replies, ctx)).toEqual(["무표정하게 덧붙인다", "잉크 자국을"]);
-    expect(recentRepeats(replies, ctx, { limit: 1 })).toEqual(["무표정하게 덧붙인다"]);
-    expect(recentRepeats(["*창밖을 본다.*"], ctx)).toEqual([]);
   });
 });
 

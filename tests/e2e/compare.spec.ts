@@ -5,8 +5,8 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { signInAs } from "./support/session";
 
 /**
- * 모델 블라인드 비교(M1-13). E2E는 가짜 모델이라 후보 2개(기본: 채팅 모델 Gemini Flash·Sonnet, M1-14)가 같은 가짜 답을 하지만,
- * 이름표(A·B)·점수·공개 흐름과 "공개 전에는 모델 이름이 화면에 없다", 공개 뒤 자동 검사 표(M1-14)를 확인한다.
+ * 모델 블라인드 비교(M1-13). E2E는 가짜 모델이라 후보 4개(기본: 채팅 모델 2개 × 프롬프트 v0/v1, M1-14)가 같은 가짜 답을 하지만,
+ * 이름표(A~D)·점수·공개 흐름과 "공개 전에는 모델·프롬프트 버전이 화면에 없다", 공개 뒤 자동 검사 표(M1-14)를 확인한다.
  */
 
 function shown(page: Page) {
@@ -43,7 +43,7 @@ test("비교 시작 → 대본 대사 보내기 → 이름 가린 답에 점수 
   // 고쳐 보내면 그 대사가 모든 후보에 간다(가짜 모델은 받은 말을 되풀이한다)
   await box.fill("안녕하세요, 잠깐 비 좀 피할게요.");
   await main.getByRole("button", { name: "모두에게 보내기" }).click();
-  for (const label of ["A", "B"]) {
+  for (const label of ["A", "B", "C", "D"]) {
     const card = main.getByRole("article", { name: `턴 1 ${label}` });
     await expect(card).toContainText("잠깐 비 좀 피할게요");
     await expect(card).toContainText("첫 글자");
@@ -52,6 +52,7 @@ test("비교 시작 → 대본 대사 보내기 → 이름 가린 답에 점수 
   await expect(main).not.toContainText("gemini");
   await expect(main).not.toContainText("claude");
   await expect(main).not.toContainText("추론");
+  await expect(main).not.toContainText("v0");
 
   // 다음 턴은 대본 2번째 줄
   await expect(box).toHaveValue(/읽을 만한 책 하나 추천/);
@@ -86,12 +87,12 @@ test("비교 시작 → 대본 대사 보내기 → 이름 가린 답에 점수 
 
   const results = shown(page).getByRole("region", { name: "비교 결과" });
   await expect(results).toBeVisible();
-  await expect(results).toContainText("anthropic:claude-sonnet-5-5");
-  await expect(results).toContainText("google:gemini-3.5-flash");
-  await expect(results.getByRole("row")).toHaveCount(3); // 머리 + 후보 2
+  await expect(results).toContainText("anthropic:claude-sonnet-5-5 · 프롬프트 v0");
+  await expect(results).toContainText("google:gemini-3.5-flash · 프롬프트 v1");
+  await expect(results.getByRole("row")).toHaveCount(5); // 머리 + 후보 4
   // 자동 검사(M1-14): 가짜 답 "*고개를 끄덕인다.* \"…\"라고 하셨죠?"는 형식을 지켜 걸리는 게 없다
   const checks = shown(page).getByRole("region", { name: "자동 검사" });
-  await expect(checks.getByRole("row")).toHaveCount(3);
+  await expect(checks.getByRole("row")).toHaveCount(5);
   await expect(checks.getByRole("row").nth(1)).toContainText("0개 답");
   await expect(checks.getByRole("row").nth(1)).toContainText("0 / 1문장");
   await expect(checks).not.toContainText("걸린 예시 보기");

@@ -1,6 +1,9 @@
 import {
   buildChatPrompt,
   CHAT_REASONING,
+  CURRENT_PROMPT_VERSION,
+  PROMPT_VERSIONS,
+  type PromptVersion,
   type BuiltPrompt,
   type PromptMessage,
 } from "@/lib/chat/prompt-builder";
@@ -28,8 +31,10 @@ export const MIN_COMPARE_MODELS = 2;
 export const MAX_COMPARE_MODELS = COMPARE_LABELS.length;
 
 /**
- * 후보 하나 = `"공급사:모델명"` 또는 `"공급사:모델명#추론정도"`(예: `google:gemini-3.5-flash#medium`).
- * `#` 뒤가 없으면 채팅과 같은 추론 정도(CHAT_REASONING)로 부른다. 같은 모델을 추론만 다르게 나란히 비교할 수 있다.
+ * 후보 하나 = `"공급사:모델명[#추론정도][@프롬프트버전]"`
+ * (예: `google:gemini-3.5-flash#medium`, `anthropic:claude-sonnet-5-5@v0`).
+ * - `#` 뒤가 없으면 채팅과 같은 추론 정도(CHAT_REASONING). 같은 모델을 추론만 다르게 나란히 비교할 수 있다(M1-13)
+ * - `@` 뒤가 없으면 지금 채팅이 쓰는 프롬프트(CURRENT_PROMPT_VERSION). 프롬프트 버전끼리 비교할 수 있다(M1-14)
  */
 export type CompareCandidate = string;
 
@@ -40,29 +45,52 @@ export type CompareReasoning = (typeof COMPARE_REASONING_LEVELS)[number];
 export const COMPARE_REASONING: CompareReasoning = CHAT_REASONING;
 
 /**
- * 기본 후보 2종 — 채팅에서 고를 수 있는 두 모델(M1-15), 채팅과 같은 추론(끔).
- * M1-14 프롬프트 튜닝의 전·후를 이 둘로 잰다(2026-12-02).
+ * 기본 후보 4종 — 채팅 모델 2개(M1-15) × 프롬프트 v0(기준선)/v1, 추론은 채팅과 같이 끔(2026-12-02).
  * 지난 후보: 1차(모델 5종) gemini-3.5-flash-lite, gemini-3.5-flash, claude-haiku-5-5, claude-sonnet-5-5, gpt-6-luna,
  * 2차(추론 실효성) gemini-3.5-flash·claude-sonnet-5-5 × 추론 none/medium.
  */
 export const DEFAULT_COMPARE_MODELS: CompareCandidate[] = [
-  "google:gemini-3.5-flash",
-  "anthropic:claude-sonnet-5-5",
+  "google:gemini-3.5-flash@v0",
+  "google:gemini-3.5-flash@v1",
+  "anthropic:claude-sonnet-5-5@v0",
+  "anthropic:claude-sonnet-5-5@v1",
 ];
 
-/** 후보 문자열 → 부를 모델과 추론 정도. 형식이 틀리면 오류 */
+/** 후보 문자열 → 부를 모델, 추론 정도, 프롬프트 버전. 형식이 틀리면 오류 */
 export function parseCandidate(candidate: string): {
   candidate: CompareCandidate;
   modelId: ModelId;
   reasoning: CompareReasoning;
   /** 후보에 추론 정도를 적었는가(화면 표시용) */
   explicit: boolean;
+  promptVersion: PromptVersion;
 } {
-  const [model, level, ...rest] = candidate.trim().split("#");
+  const [base, version, ...more] = candidate.trim().split("@");
+  if (more.length > 0) throw new CompareConfigError(`후보 "${candidate}"에 @이 두 번 있습니다.`);
+  let promptVersion: PromptVersion = CURRENT_PROMPT_VERSION;
+  let suffix = "";
+  if (version !== undefined) {
+    const v = version.trim();
+    if (!(PROMPT_VERSIONS as readonly string[]).includes(v)) {
+      throw new CompareConfigError(
+        `후보 "${candidate}"의 프롬프트 버전은 ${PROMPT_VERSIONS.join(", ")} 중 하나여야 합니다.`,
+      );
+    }
+    promptVersion = v as PromptVersion;
+    suffix = `@${v}`;
+  }
+
+  const [model, level, ...rest] = base.split("#");
   if (rest.length > 0) throw new CompareConfigError(`후보 "${candidate}"에 #이 두 번 있습니다.`);
   const modelId = parseModelId(model).id;
   if (level === undefined) {
-    return { candidate: modelId, modelId, reasoning: COMPARE_REASONING, explicit: false };
+    return {
+      candidate: `${modelId}${suffix}`,
+      modelId,
+      reasoning: COMPARE_REASONING,
+      explicit: false,
+      promptVersion,
+    };
   }
   const reasoning = level.trim() as CompareReasoning;
   if (!COMPARE_REASONING_LEVELS.includes(reasoning)) {
@@ -70,13 +98,22 @@ export function parseCandidate(candidate: string): {
       `후보 "${candidate}"의 추론 정도는 ${COMPARE_REASONING_LEVELS.join(", ")} 중 하나여야 합니다.`,
     );
   }
-  return { candidate: `${modelId}#${reasoning}`, modelId, reasoning, explicit: true };
+  return {
+    candidate: `${modelId}#${reasoning}${suffix}`,
+    modelId,
+    reasoning,
+    explicit: true,
+    promptVersion,
+  };
 }
 
-/** 화면에 보일 후보 이름: `google:gemini-3.5-flash · 추론 medium` */
+/** 화면에 보일 후보 이름: `google:gemini-3.5-flash · 추론 medium · 프롬프트 v0` */
 export function candidateName(candidate: string): string {
-  const [model, level] = candidate.split("#");
-  return level ? `${model} · 추론 ${level}` : model;
+  const [base, version] = candidate.split("@");
+  const [model, level] = base.split("#");
+  return [model, level && `추론 ${level}`, version && `프롬프트 ${version}`]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /**
@@ -174,7 +211,7 @@ export function buildLabelHistory(
 export function buildComparePrompt(
   scenario: CompareScenario,
   history: PromptMessage[],
-  historyBudget?: number,
+  { historyBudget, promptVersion }: { historyBudget?: number; promptVersion?: PromptVersion } = {},
 ): BuiltPrompt {
   return buildChatPrompt({
     story: scenario.story,
@@ -182,6 +219,7 @@ export function buildComparePrompt(
     user: scenario.user,
     history,
     historyBudget,
+    promptVersion,
   });
 }
 
@@ -243,7 +281,8 @@ export function summarize(
     const scores = Object.fromEntries(
       SCORE_FIELDS.map((f) => [f.key, round(mean(mine.map((r) => r[f.key])), 2)]),
     ) as Record<ScoreKey, number | null>;
-    const priceKey = model.split("#")[0];
+    // 단가는 모델 이름으로(#추론·@프롬프트 버전은 뗀다)
+    const priceKey = model.split(/[#@]/)[0];
     const costs = mine.map((r) =>
       estimateCostUsd(
         priceKey,

@@ -20,10 +20,31 @@ import {
 import { DEMO_SCENARIO, getScenario } from "@/lib/compare/scenarios";
 
 describe("parseCompareModels", () => {
-  it("비우면 기본 후보 2종: 채팅에서 고를 수 있는 모델(M1-14 전·후 비교)", () => {
+  it("비우면 기본 후보 4종: 채팅 모델 2개 × 프롬프트 v0/v1(M1-14)", () => {
     expect(parseCompareModels(undefined)).toEqual(DEFAULT_COMPARE_MODELS);
     expect(parseCompareModels(" , ")).toEqual(DEFAULT_COMPARE_MODELS);
-    expect(DEFAULT_COMPARE_MODELS).toEqual(CHAT_MODELS.map((m) => m.id));
+    expect(DEFAULT_COMPARE_MODELS).toEqual(
+      CHAT_MODELS.flatMap((m) => [`${m.id}@v0`, `${m.id}@v1`]),
+    );
+  });
+
+  it("@프롬프트 버전: 적으면 그 버전, 없으면 지금 버전. 이름에 함께 보인다", () => {
+    expect(parseCandidate("google:x@v0")).toMatchObject({
+      candidate: "google:x@v0",
+      modelId: "google:x",
+      reasoning: "none",
+      promptVersion: "v0",
+    });
+    expect(parseCandidate("google:x#medium@ v0 ")).toMatchObject({
+      candidate: "google:x#medium@v0",
+      reasoning: "medium",
+      promptVersion: "v0",
+    });
+    expect(parseCandidate("google:x").promptVersion).toBe("v1");
+    expect(() => parseCandidate("google:x@v9")).toThrow(/프롬프트 버전/);
+    expect(() => parseCandidate("google:x@v0@v1")).toThrow(/@이 두 번/);
+    expect(candidateName("google:x#medium@v0")).toBe("google:x · 추론 medium · 프롬프트 v0");
+    expect(candidateName("google:x@v1")).toBe("google:x · 프롬프트 v1");
   });
 
   it("쉼표로 나누고 공백을 정리한다", () => {

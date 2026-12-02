@@ -4,7 +4,8 @@ import {
   buildChatPrompt,
   fillNames,
   MIN_HISTORY_MESSAGES,
-  REPLY_LENGTH_HINT,
+  CURRENT_PROMPT_VERSION,
+  TARGET_REPLY_CHARS,
   selectHistory,
   type PromptInput,
   type PromptMessage,
@@ -109,59 +110,56 @@ describe("buildChatPrompt", () => {
   });
 });
 
-describe("M1-14 프롬프트 튜닝", () => {
-  it("규칙: 지문은 평서문·존댓말 금지, 대사 따옴표 금지와 예시, 반복·사용자 정보·사용자 쪽 사실", () => {
-    const { instructions } = buildChatPrompt(base());
-    expect(instructions).toContain("지문에는 존댓말('-습니다', '-요')을 쓰지 않는다");
-    expect(instructions).toContain("대사는 별표 밖에 따옴표 없이 그대로 쓴다");
-    expect(instructions).toMatch(/예: \*찻잔을 내려놓고 창밖을 본다\.\* 비는 곧 그칠 겁니다\./);
-    expect(instructions).toContain("답마다 되풀이하지 않는다");
-    expect(instructions).toContain("리아는 <사용자> 설정을 처음부터 아는 것이 아니다");
+describe("프롬프트 버전 (M1-14)", () => {
+  const userMsg = (seq: number, content: string): PromptMessage => ({
+    seq,
+    role: "user",
+    characterId: null,
+    content,
+  });
+
+  it("기본은 지금 버전(v1)", () => {
+    expect(CURRENT_PROMPT_VERSION).toBe("v1");
+    expect(buildChatPrompt(base())).toEqual(buildChatPrompt(base({ promptVersion: "v1" })));
+  });
+
+  it("v0은 기준선 그대로: 형식 한 줄, OOC는 짧게, 넛지는 2~4문단", () => {
+    const { instructions, messages } = buildChatPrompt(base({ promptVersion: "v0" }));
     expect(instructions).toContain(
-      "하윤에 관한 사실(과거, 물건, 생각)은 하윤가 말한 것과 설정에 있는 것만",
+      "- 형식: 행동·표정·묘사는 *별표*로 감싸고, 대사는 그대로 쓴다. 한국어로 쓴다.",
     );
-    expect(instructions).toContain("하윤가 머뭇거리거나 말이 없어도 대신 정하지 말고");
+    expect(instructions).toContain("그때는 캐릭터에서 잠시 나와 짧게 답한다.");
+    expect(String(messages.at(-1)!.content)).toMatch(
+      /하윤의 대사·행동은 쓰지 않는다\. 2~4문단 안으로\.\)$/,
+    );
+  });
+
+  it("v1: 지문은 평서문, 대사는 따옴표 없이(기본), 길이는 글자 수만, OOC 부탁은 따른다", () => {
+    const { instructions, messages } = buildChatPrompt(base());
+    expect(instructions).toContain(
+      "- 형식: 행동·표정·묘사(지문)는 *별표* 안에 현재형 평서문('-다')으로 쓰고, 대사는 별표 밖에 따옴표 없이 쓴다. 한국어로 쓴다.",
+    );
     expect(instructions).toContain("길이·전개에 대한 부탁이면 그대로 따른다");
-  });
-
-  it("넛지: 형식·길이를 한 번 더, 반복 표현이 없으면 피할 표현 목록은 없다", () => {
-    const { messages } = buildChatPrompt(base());
     const tail = String(messages.at(-1)!.content);
-    expect(tail).toContain("지문은 '-다'로 끝나는 평서문, 대사는 따옴표 없이");
+    expect(tail).toContain("지문은 '-다'로 끝나는 평서문, 대사는 따옴표 없이.");
     expect(tail).toContain(
-      `${REPLY_LENGTH_HINT}로 쓰되 하윤가 길이를 따로 부탁했으면 그것을 따른다`,
+      `공백 포함 ${TARGET_REPLY_CHARS}자 안팎으로 쓰되, 하윤가 길이를 따로 부탁했으면`,
     );
-    expect(tail).not.toContain("최근 답에 자주 나온 표현");
+    expect(tail).not.toContain("문단");
   });
 
-  it("넛지: 화자의 최근 답 3개에서 2번 이상 나온 지문 표현을 피하라고 한다", () => {
-    const reply = (seq: number, content: string): PromptMessage => ({
-      seq,
-      role: "character",
-      characterId: RIA,
-      content,
-    });
-    const user = (seq: number, content: string): PromptMessage => ({
-      seq,
-      role: "user",
-      characterId: null,
-      content,
-    });
+  it("v1: 사용자가 대사를 큰따옴표로 쓰면 그 형식으로 바꾼다", () => {
     const history = [
-      reply(1, "*잉크 자국을 문지른다.* 어서 오세요."), // 창(최근 3개) 밖이라 세지 않는다
-      user(2, "안녕하세요."),
-      reply(3, "*잉크 자국을 본다. 무표정하게 덧붙인다.* 네."),
-      user(4, "차 주세요."),
-      reply(5, "*무표정하게 덧붙인다.* 유자차뿐이에요."),
-      user(6, "좋아요."),
-      reply(7, "*찻잔을 내려놓는다.* 여기요."),
-      user(8, "고마워요."),
+      userMsg(1, '*문을 연다.* "안녕하세요, 메뉴 있어요?"'),
+      userMsg(2, '"유자차 한 잔 주세요."'),
     ];
-    const tail = String(buildChatPrompt(base({ history })).messages.at(-1)!.content);
-    expect(tail).toContain(
-      '최근 답에 자주 나온 표현("무표정하게 덧붙인다")은 이번에는 쓰지 않는다.',
+    const { instructions, messages } = buildChatPrompt(base({ history }));
+    expect(instructions).toContain('대사는 큰따옴표("…")로 감싼다');
+    expect(String(messages.at(-1)!.content)).toContain("대사는 큰따옴표로.");
+    // v0은 감지하지 않는다
+    expect(buildChatPrompt(base({ history, promptVersion: "v0" })).instructions).not.toContain(
+      "큰따옴표",
     );
-    expect(tail).not.toContain("잉크 자국을");
   });
 });
 
