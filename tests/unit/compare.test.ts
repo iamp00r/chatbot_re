@@ -20,11 +20,11 @@ import {
 import { DEMO_SCENARIO, getScenario } from "@/lib/compare/scenarios";
 
 describe("parseCompareModels", () => {
-  it("비우면 기본 후보 4종: 채팅 모델 2개 × 프롬프트 v0/v1(M1-14)", () => {
+  it("비우면 기본 후보 4종: 채팅 모델 2개 × 프롬프트 v1/v2(M1-16 검수)", () => {
     expect(parseCompareModels(undefined)).toEqual(DEFAULT_COMPARE_MODELS);
     expect(parseCompareModels(" , ")).toEqual(DEFAULT_COMPARE_MODELS);
     expect(DEFAULT_COMPARE_MODELS).toEqual(
-      CHAT_MODELS.flatMap((m) => [`${m.id}@v0`, `${m.id}@v1`]),
+      CHAT_MODELS.flatMap((m) => [`${m.id}@v1`, `${m.id}@v2`]),
     );
   });
 

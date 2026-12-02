@@ -148,6 +148,17 @@ describe("프롬프트 버전 (M1-14)", () => {
     expect(tail).not.toContain("문단");
   });
 
+  it("v2(후보): v1에서 OOC 규칙만 다르다 — 부탁은 언급 없이 이야기 속에서 반영", () => {
+    const v1 = buildChatPrompt(base({ promptVersion: "v1" }));
+    const v2 = buildChatPrompt(base({ promptVersion: "v2" }));
+    expect(v2.instructions).toContain("알겠다는 말이나 OOC에 대한 언급 없이");
+    expect(v2.instructions).toContain("질문이면 캐릭터에서 잠시 나와 짧게 답한다");
+    expect(v1.instructions).not.toContain("언급 없이");
+    const ooc = /^- 사용자가 < >로 감싼 말은.*$/m;
+    expect(v2.instructions.replace(ooc, "")).toBe(v1.instructions.replace(ooc, ""));
+    expect(v2.messages).toEqual(v1.messages);
+  });
+
   it("v1: 사용자가 대사를 큰따옴표로 쓰면 그 형식으로 바꾼다", () => {
     const history = [
       userMsg(1, '*문을 연다.* "안녕하세요, 메뉴 있어요?"'),

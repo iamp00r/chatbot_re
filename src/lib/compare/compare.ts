@@ -45,15 +45,16 @@ export type CompareReasoning = (typeof COMPARE_REASONING_LEVELS)[number];
 export const COMPARE_REASONING: CompareReasoning = CHAT_REASONING;
 
 /**
- * 기본 후보 4종 — 채팅 모델 2개(M1-15) × 프롬프트 v0(기준선)/v1, 추론은 채팅과 같이 끔(2026-12-02).
+ * 기본 후보 4종 — 채팅 모델 2개(M1-15) × 프롬프트 v1(지금 채팅)/v2(후보), 추론은 채팅과 같이 끔.
+ * M1-14 비교는 v0/v1이었다(v1 채택). M1-16 검수 뒤 v1/v2로 바꿈.
  * 지난 후보: 1차(모델 5종) gemini-3.5-flash-lite, gemini-3.5-flash, claude-haiku-5-5, claude-sonnet-5-5, gpt-6-luna,
  * 2차(추론 실효성) gemini-3.5-flash·claude-sonnet-5-5 × 추론 none/medium.
  */
 export const DEFAULT_COMPARE_MODELS: CompareCandidate[] = [
-  "google:gemini-3.5-flash@v0",
   "google:gemini-3.5-flash@v1",
-  "anthropic:claude-sonnet-5-5@v0",
+  "google:gemini-3.5-flash@v2",
   "anthropic:claude-sonnet-5-5@v1",
+  "anthropic:claude-sonnet-5-5@v2",
 ];
 
 /** 후보 문자열 → 부를 모델, 추론 정도, 프롬프트 버전. 형식이 틀리면 오류 */

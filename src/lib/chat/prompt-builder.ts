@@ -119,10 +119,12 @@ function fieldLines(fields: [string, string | null | undefined][]): string {
  * 프롬프트 버전(M1-14). `/compare`에서 버전을 후보로 나란히 놓고 블라인드로 비교한다(예: `google:gemini-3.5-flash@v0`).
  * - v0: M1-5~M1-13의 프롬프트(기준선). 글자 하나 바꾸지 않는다
  * - v1: 형식을 긍정형으로 적고(지문 평서문, 대사는 감지한 형식), 길이는 글자 수만(문단 수 없음)
+ * - v2(후보, M1-16 검수): v1에서 OOC 부탁만 바꿈 — 알겠다는 말이나 OOC 언급 없이 이야기 속에서 바로 반영
+ *   (사용자 의견: "OOC는 암묵적 승인이 돼야 몰입이 잘 된다"). 질문은 v1과 같다
  * 새 버전은 한두 가지만 바꿔 추가하고, 비교로 나아진 것이 확인되면 CURRENT_PROMPT_VERSION을 올린다.
  * 첫 시도(규칙 6개 + "이 표현은 쓰지 마라" 목록)는 두 모델 다 나빠져 버렸다(개발 일지 M1-14).
  */
-export const PROMPT_VERSIONS = ["v0", "v1"] as const;
+export const PROMPT_VERSIONS = ["v0", "v1", "v2"] as const;
 export type PromptVersion = (typeof PROMPT_VERSIONS)[number];
 /** 실제 채팅이 쓰는 버전 */
 export const CURRENT_PROMPT_VERSION: PromptVersion = "v1";
@@ -165,10 +167,12 @@ function platformRules(
   narration: Narration,
 ): string {
   const rules = v0Rules(user, char);
-  if (version === "v1") {
+  if (version !== "v0") {
     rules[4] = formatRule(style, narration);
     rules[5] =
-      "- 사용자가 < >로 감싼 말은 이야기 밖에서 하는 말(OOC)이다. 질문이면 캐릭터에서 잠시 나와 짧게 답하고, 길이·전개에 대한 부탁이면 그대로 따른다.";
+      version === "v2"
+        ? "- 사용자가 < >로 감싼 말은 이야기 밖에서 하는 말(OOC)이다. 길이·전개·문체에 대한 부탁이면 알겠다는 말이나 OOC에 대한 언급 없이, 이번 답부터 이야기 속에서 그대로 반영한다. 질문이면 캐릭터에서 잠시 나와 짧게 답한다."
+        : "- 사용자가 < >로 감싼 말은 이야기 밖에서 하는 말(OOC)이다. 질문이면 캐릭터에서 잠시 나와 짧게 답하고, 길이·전개에 대한 부탁이면 그대로 따른다.";
   }
   return rules.join("\n");
 }
