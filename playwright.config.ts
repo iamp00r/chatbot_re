@@ -10,6 +10,10 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
+  // 기본값은 CPU 절반(GitHub ubuntu-latest 공개 저장소 러너 4코어 → 2). 테스트는 브라우저가 Next 서버 응답을
+  // 기다리는 시간이 대부분이라 4개가 CPU를 다 쓰지 않는다. 로컬 4코어에서 2 → 4로 E2E 66s → 39s,
+  // --repeat-each=3(120번)도 모두 통과(#67). 로컬은 기본값 그대로(기기마다 코어 수가 다르다)
+  workers: process.env.CI ? 4 : undefined,
   reporter: process.env.CI ? "github" : "list",
   use: {
     baseURL,

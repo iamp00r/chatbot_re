@@ -3,57 +3,26 @@ import { randomUUID } from "node:crypto";
 import { devices, expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 import { items, openMenu, shown, transcript } from "./support/chat";
-import { PNG_1PX } from "./support/images";
-import { FAKE_SUPABASE_URL, signInAs } from "./support/session";
+import { seedRoom } from "./support/seed";
+import { FAKE_SUPABASE_URL } from "./support/session";
 
 /**
  * M1-5 스트리밍 답변. LLM은 가짜 모델(E2E_FAKE_LLM=1, src/lib/llm/fake.ts)이
  * 사용자 말을 받아 `*고개를 끄덕인다.* "…"라고 하셨죠? …`로 답하고, "길게"가 있으면 천천히 길게 답한다.
  */
 
+/**
+ * 채팅방 하나를 준비한다. 만드는 흐름(온보딩·캐릭터·작품·대화 시작 화면)은 다른 spec이 검사하므로,
+ * 여기서는 가짜 Supabase에 바로 넣고 방으로 간다(support/seed.ts — CI 시간 #67).
+ * 데이터는 예전 화면 준비와 같다: 닉네임 "손님", 캐릭터 "리아", 작품 "비 오는 찻집"(인트로 2줄).
+ */
 async function startRoom(
   page: Page,
   context: BrowserContext,
   baseURL: string,
-  { userId = randomUUID(), personaWithPhoto = false } = {},
+  options: { userId?: string; personaWithPhoto?: boolean } = {},
 ) {
-  await signInAs(context, baseURL, { id: userId, email: "chat@example.com" });
-  await page.goto("/onboarding");
-  await shown(page).getByLabel("닉네임").fill("손님");
-  await page.getByRole("button", { name: "시작하기" }).click();
-  await expect(page).toHaveURL(/\/$/);
-
-  if (personaWithPhoto) {
-    // 첫 페르소나는 기본 → 새 채팅방이 이 페르소나로 시작한다
-    await page.goto("/personas/new");
-    await shown(page).getByRole("textbox", { name: "이름", exact: true }).fill("하윤");
-    await shown(page).getByLabel("이미지 고르기").setInputFiles({
-      name: "me.png",
-      mimeType: "image/png",
-      buffer: PNG_1PX,
-    });
-    await expect(shown(page).getByAltText("아바타 미리보기")).toHaveAttribute("src", /^blob:/);
-    await shown(page).getByRole("button", { name: "만들기" }).click();
-    await expect(page).toHaveURL(/\/personas$/);
-  }
-
-  await page.goto("/characters/new");
-  await page.getByRole("textbox", { name: "이름", exact: true }).fill("리아");
-  await page.getByRole("textbox", { name: "1번째 줄 내용" }).fill("메뉴 좀 보여 주세요.");
-  await page.getByRole("textbox", { name: "2번째 줄 내용" }).fill("오늘은 유자차가 좋아요.");
-  await page.getByRole("button", { name: "만들기" }).click();
-  await expect(page).toHaveURL(/\/characters$/);
-
-  await page.goto("/stories/new");
-  const form = shown(page);
-  await form.getByRole("textbox", { name: "제목" }).fill("비 오는 찻집");
-  await form.getByRole("textbox", { name: "1번째 줄 내용" }).fill("문에 달린 종이 울린다.");
-  await form.getByRole("textbox", { name: "2번째 줄 내용" }).fill("어서 오세요.");
-  await page.getByRole("button", { name: "만들기" }).click();
-  await expect(page).toHaveURL(/\/stories\/[0-9a-f-]{36}$/);
-
-  await shown(page).getByRole("button", { name: "대화 시작" }).click();
-  await expect(page).toHaveURL(/\/rooms\/[0-9a-f-]{36}$/);
+  await seedRoom(page, context, baseURL, options);
 }
 
 test("메시지를 보내면 답이 흘러나오고, 새로고침해도 남는다", async ({ page, context, baseURL }) => {
@@ -100,17 +69,32 @@ test("중단 버튼을 누르면 멈추고, 받은 데까지 저장된다", asyn
   const partial = (await last.locator("p").innerText()).trim();
   expect(partial.length).toBeLessThan(200); // 끝까지 받았다면 수백 자
 
-  // 서버가 중단 시점까지의 글을 저장했다
+  // 서버가 중단 시점까지의 글을 저장했다. 중단을 누른 순간 이미 오고 있던 조각이 있으면 서버는 그것까지
+  // 저장하므로(화면보다 몇 글자 더), 화면은 잠시 뒤 저장된 글로 맞춘다(use-room-stream syncStopped).
+  // 그래서 "중단 순간의 화면"이 아니라 "저장된 글"을 기준으로: 화면 글로 시작하고, 화면이 그 글로 맞춰지고,
+  // 새로고침해도 같다. (예전에는 중단 순간의 화면과 바로 비교해 가끔 실패했다 — #67)
+  const other = await context.newPage();
+  let saved = "";
   await expect
     .poll(
       async () => {
-        await page.reload();
-        const saved = shown(page).getByRole("list", { name: "대화" }).getByRole("listitem").last();
-        return (await saved.locator("p").innerText()).trim();
+        await other.goto(page.url());
+        const row = shown(other).getByRole("list", { name: "대화" }).getByRole("listitem").last();
+        saved = (await row.locator("p").innerText()).trim();
+        return saved.startsWith(partial);
       },
       { timeout: 10_000 },
     )
-    .toBe(partial);
+    .toBe(true);
+  await other.close();
+  expect(saved.length).toBeLessThan(200);
+
+  await expect(last.locator("p")).toHaveText(saved);
+  await expect(last).toContainText("중단됨");
+  await page.reload();
+  await expect(
+    shown(page).getByRole("list", { name: "대화" }).getByRole("listitem").last().locator("p"),
+  ).toHaveText(saved);
 });
 
 test("서술 형식: 지문·볼드·구분선·목록·인용만 서식, 링크·HTML·제목은 글자 그대로", async ({
