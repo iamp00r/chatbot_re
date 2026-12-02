@@ -59,7 +59,12 @@ export async function loadMessages(
   toSeq: number,
   userName: string,
 ): Promise<ActiveMessage[]> {
-  const list = await rows<{ seq: number; role: ActiveMessage["role"]; content: string; name: string | null }>(
+  const list = await rows<{
+    seq: number;
+    role: ActiveMessage["role"];
+    content: string;
+    name: string | null;
+  }>(
     db,
     sql`select m.seq::int as seq, m.role, m.content, c.name
           from messages m left join characters c on c.id = m.character_id
@@ -488,7 +493,13 @@ export async function applyPlan(
               returning id`,
         );
         if (!old) break;
-        await op("invalidate", a.table, a.id, { status: "active" }, { status: "invalidated", reason: a.reason });
+        await op(
+          "invalidate",
+          a.table,
+          a.id,
+          { status: "active" },
+          { status: "invalidated", reason: a.reason },
+        );
         summary.invalidated++;
         break;
       }

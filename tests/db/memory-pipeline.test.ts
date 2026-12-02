@@ -85,7 +85,9 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
   }
 
   const ref = async (name: string) => {
-    const [n] = await sql<{ id: string }[]>`select id from mem_nodes where room_id = ${roomId} and name = ${name} and status = 'active'`;
+    const [n] = await sql<
+      { id: string }[]
+    >`select id from mem_nodes where room_id = ${roomId} and name = ${name} and status = 'active'`;
     return n?.id;
   };
 
@@ -120,18 +122,57 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
     await addTurns(6, 6);
     const result: ExtractResult = {
       newNodes: [
-        { tempId: "new1", kind: "npc", name: "도윤", aliases: [], summary: "리아를 찾아온 남자", sourceSeqs: [4] },
+        {
+          tempId: "new1",
+          kind: "npc",
+          name: "도윤",
+          aliases: [],
+          summary: "리아를 찾아온 남자",
+          sourceSeqs: [4],
+        },
         // 이미 있는 노드(리아)와 같은 이름 → 새로 만들지 않고 그 노드로
         { tempId: "new2", kind: "npc", name: "리아", aliases: [], summary: "", sourceSeqs: [4] },
       ],
       nodeUpdates: [],
       relations: [
-        { src: "N1", dst: "N2", relation: "소꿉친구", description: "어릴 적 약속", affinity: 60, replacesEdgeId: null, sourceSeqs: [2, 4] },
+        {
+          src: "N1",
+          dst: "N2",
+          relation: "소꿉친구",
+          description: "어릴 적 약속",
+          affinity: 60,
+          replacesEdgeId: null,
+          sourceSeqs: [2, 4],
+        },
         // 사용자 → 캐릭터: 숫자 없이
-        { src: "N2", dst: "N1", relation: "소꿉친구", description: "", affinity: 70, replacesEdgeId: null, sourceSeqs: [3] },
-        { src: "new1", dst: "new2", relation: "짝사랑", description: "", affinity: 40, replacesEdgeId: null, sourceSeqs: [4] },
+        {
+          src: "N2",
+          dst: "N1",
+          relation: "소꿉친구",
+          description: "",
+          affinity: 70,
+          replacesEdgeId: null,
+          sourceSeqs: [3],
+        },
+        {
+          src: "new1",
+          dst: "new2",
+          relation: "짝사랑",
+          description: "",
+          affinity: 40,
+          replacesEdgeId: null,
+          sourceSeqs: [4],
+        },
         // 없는 노드 참조 → 버림
-        { src: "N99", dst: "N1", relation: "적", description: "", affinity: -50, replacesEdgeId: null, sourceSeqs: [4] },
+        {
+          src: "N99",
+          dst: "N1",
+          relation: "적",
+          description: "",
+          affinity: -50,
+          replacesEdgeId: null,
+          sourceSeqs: [4],
+        },
       ],
       memories: [
         {
@@ -144,7 +185,16 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
           storyTime: "축제 이틀 전",
           sourceSeqs: [5, 99],
         },
-        { content: "주제 없는 기억", kind: "fact", importance: 3, subjects: ["X1"], knowers: null, replacesMemoryId: null, storyTime: null, sourceSeqs: [5] },
+        {
+          content: "주제 없는 기억",
+          kind: "fact",
+          importance: 3,
+          subjects: ["X1"],
+          knowers: null,
+          replacesMemoryId: null,
+          storyTime: null,
+          sourceSeqs: [5],
+        },
       ],
       invalidations: [{ target: "M7", reason: "없는 기억" }],
     };
@@ -157,7 +207,9 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
 
     const [room] = await sql`select extracted_upto_seq::int as e from rooms where id = ${roomId}`;
     expect(room.e).toBe(6);
-    const edges = await sql<{ src: string; dst: string; affinity: number | null; relation: string }[]>`
+    const edges = await sql<
+      { src: string; dst: string; affinity: number | null; relation: string }[]
+    >`
       select e.affinity, e.relation, s.name as src, d.name as dst from mem_edges e
         join mem_nodes s on s.id = e.src join mem_nodes d on d.id = e.dst
        where e.room_id = ${roomId} and e.status = 'active' order by s.name, d.name`;
@@ -174,8 +226,15 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
     expect(memory.source_seqs).toEqual([5]); // 대상 밖 seq(99)는 버림
     expect(memory.knowers).toEqual(["리아", "하준"]); // 비운 아는 사람 = 장면의 캐릭터 + 사용자
     const ops = await sql`select op, status from memory_ops where room_id = ${roomId} order by id`;
-    expect(ops.map((o) => o.op)).toEqual(["add_node", "add_edge", "add_edge", "add_edge", "add_memory"]);
-    const [job] = await sql`select status, attempts, error from memory_jobs where room_id = ${roomId}`;
+    expect(ops.map((o) => o.op)).toEqual([
+      "add_node",
+      "add_edge",
+      "add_edge",
+      "add_edge",
+      "add_memory",
+    ]);
+    const [job] =
+      await sql`select status, attempts, error from memory_jobs where room_id = ${roomId}`;
     expect(job.status).toBe("done");
     expect(job.error).toContain("dropped");
     expect(logs.at(-1)).toMatchObject({ purpose: "extract", roomId, ownerId: owner, error: null });
@@ -186,8 +245,24 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
     const result: ExtractResult = {
       ...empty,
       relations: [
-        { src: "N1", dst: "N2", relation: "소꿉친구", description: "어릴 적 약속", affinity: 100, replacesEdgeId: null, sourceSeqs: [8] },
-        { src: "N3", dst: "N1", relation: "연인", description: "고백함", affinity: 95, replacesEdgeId: "E1", sourceSeqs: [10] },
+        {
+          src: "N1",
+          dst: "N2",
+          relation: "소꿉친구",
+          description: "어릴 적 약속",
+          affinity: 100,
+          replacesEdgeId: null,
+          sourceSeqs: [8],
+        },
+        {
+          src: "N3",
+          dst: "N1",
+          relation: "연인",
+          description: "고백함",
+          affinity: 95,
+          replacesEdgeId: "E1",
+          sourceSeqs: [10],
+        },
       ],
     };
     const { model, prompts } = scriptedModel([JSON.stringify(result)]);
@@ -201,7 +276,8 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
       { relation: "소꿉친구", affinity: 80 }, // 60 → 100 요청, +20까지
       { relation: "연인", affinity: 95 }, // 관계가 바뀐 대체는 한도 없음
     ]);
-    const [old] = await sql`select status, valid_to_seq::int as v from mem_edges where room_id = ${roomId} and relation = '짝사랑'`;
+    const [old] =
+      await sql`select status, valid_to_seq::int as v from mem_edges where room_id = ${roomId} and relation = '짝사랑'`;
     expect(old).toEqual({ status: "superseded", v: 10 });
   });
 
@@ -211,14 +287,24 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
     const result: ExtractResult = {
       ...empty,
       relations: [
-        { src: "N1", dst: "N2", relation: "소꿉친구", description: "다툼", affinity: 50, replacesEdgeId: null, sourceSeqs: [14] },
+        {
+          src: "N1",
+          dst: "N2",
+          relation: "소꿉친구",
+          description: "다툼",
+          affinity: 50,
+          replacesEdgeId: null,
+          sourceSeqs: [14],
+        },
       ],
     };
     const { model } = scriptedModel([JSON.stringify(result)]);
     await runMemoryJobs({ db, model, logWriter, retryDelayMs: 0 }, roomId);
-    const [edge] = await sql`select affinity, status from mem_edges where room_id = ${roomId} and locked`;
+    const [edge] =
+      await sql`select affinity, status from mem_edges where room_id = ${roomId} and locked`;
     expect(edge).toEqual({ affinity: 80, status: "active" });
-    const [op] = await sql`select op, status, after from memory_ops where room_id = ${roomId} order by id desc limit 1`;
+    const [op] =
+      await sql`select op, status, after from memory_ops where room_id = ${roomId} order by id desc limit 1`;
     expect(op.op).toBe("update_edge");
     expect(op.status).toBe("proposed");
   });
@@ -229,15 +315,20 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
     const out = await runMemoryJobs({ db, model: bad.model, logWriter, retryDelayMs: 0 }, roomId);
     expect(out).toEqual([]);
     expect(bad.calls()).toBe(2);
-    const [failed] = await sql`select status, attempts from memory_jobs where room_id = ${roomId} order by created_at desc limit 1`;
+    const [failed] =
+      await sql`select status, attempts from memory_jobs where room_id = ${roomId} order by created_at desc limit 1`;
     expect(failed).toEqual({ status: "failed", attempts: 1 });
 
     // 방금 실패한 구간은 잠시 다시 등록하지 않는다 → 시간을 되돌려 쿨다운을 지난 것으로
     await sql`update memory_jobs set created_at = now() - interval '1 hour' where room_id = ${roomId} and status = 'failed'`;
     const flaky = scriptedModel([new Error("network down"), JSON.stringify(empty)]);
-    const out2 = await runMemoryJobs({ db, model: flaky.model, logWriter, retryDelayMs: 0 }, roomId);
+    const out2 = await runMemoryJobs(
+      { db, model: flaky.model, logWriter, retryDelayMs: 0 },
+      roomId,
+    );
     expect(out2).toEqual([{ status: "done", applied: expect.any(Object), dropped: [] }]);
-    const [retried] = await sql`select status, attempts from memory_jobs where room_id = ${roomId} order by created_at desc limit 1`;
+    const [retried] =
+      await sql`select status, attempts from memory_jobs where room_id = ${roomId} order by created_at desc limit 1`;
     expect(retried).toEqual({ status: "done", attempts: 2 });
   });
 
@@ -279,7 +370,8 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
     const [room] = await sql`select extracted_upto_seq::int as e from rooms where id = ${roomId}`;
     expect(room.e).toBe(9);
     // 5번 근거의 약속은 그대로
-    const [promise] = await sql`select status from memories where room_id = ${roomId} and kind = 'promise'`;
+    const [promise] =
+      await sql`select status from memories where room_id = ${roomId} and kind = 'promise'`;
     expect(promise.status).toBe("active");
     expect(await ref("도윤")).toBeTruthy();
   });

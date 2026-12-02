@@ -7,7 +7,10 @@
  */
 export function trigrams(text: string): Set<string> {
   const set = new Set<string>();
-  const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const words = text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
   for (const word of words) {
     const chars = [" ", " ", ...word, " "];
     for (let i = 0; i + 2 < chars.length; i++) set.add(chars.slice(i, i + 3).join(""));

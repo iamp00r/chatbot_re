@@ -209,7 +209,9 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
     if (id && nodeById.has(id)) return { id };
     const t = temps.get(r);
     if (t) return t.key;
-    const byName = state.nodes.find((n) => [n.name, ...n.aliases].some((x) => nameKey(x) === nameKey(r)));
+    const byName = state.nodes.find((n) =>
+      [n.name, ...n.aliases].some((x) => nameKey(x) === nameKey(r)),
+    );
     return byName ? { id: byName.id } : null;
   };
   const kindOf = (key: NodeKey): string => {
@@ -234,7 +236,9 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
       if (k && v && node.attributes[k] !== v) attributes[k] = v;
     }
     const have = new Set([node.name, ...node.aliases].map(nameKey));
-    const addAliases = [...new Set(raw.addAliases.map((a) => clip(a, LIMITS.alias)).filter(Boolean))]
+    const addAliases = [
+      ...new Set(raw.addAliases.map((a) => clip(a, LIMITS.alias)).filter(Boolean)),
+    ]
       .filter((a) => !have.has(nameKey(a)))
       .slice(0, LIMITS.aliases);
     const summaryChanged = summary !== null && summary !== "" && summary !== node.summary;
@@ -277,7 +281,8 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
       continue;
     }
     const pair = `${keyString(src)}>${keyString(dst)}`;
-    if (relationByPair.has(pair)) drop(`관계 ${raw.src}→${raw.dst}`, "같은 방향 관계가 여러 개 — 마지막 것만");
+    if (relationByPair.has(pair))
+      drop(`관계 ${raw.src}→${raw.dst}`, "같은 방향 관계가 여러 개 — 마지막 것만");
     relationByPair.set(pair, raw);
     pairKeys.set(pair, { src, dst });
   }
@@ -299,16 +304,28 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
       "id" in src && "id" in dst
         ? state.edges.find((e) => e.src === src.id && e.dst === dst.id)
         : undefined;
-    const replaced = raw.replacesEdgeId ? edgeById.get(state.refs[raw.replacesEdgeId.trim()] ?? "") : undefined;
-    if (raw.replacesEdgeId && !replaced) drop(`관계 대체 ${raw.replacesEdgeId}`, "없는 관계 — 대체 없이 처리");
+    const replaced = raw.replacesEdgeId
+      ? edgeById.get(state.refs[raw.replacesEdgeId.trim()] ?? "")
+      : undefined;
+    if (raw.replacesEdgeId && !replaced)
+      drop(`관계 대체 ${raw.replacesEdgeId}`, "없는 관계 — 대체 없이 처리");
     const old = replaced ?? current;
 
     // 관계 이름이 그대로면 대체라도 "갱신"으로 보고 호감도 폭을 막는다
     const relationChanged = !!replaced && nameKey(replaced.relation) !== nameKey(relation);
     if (old && affinity !== null && old.affinity !== null && !relationChanged) {
-      affinity = clamp(affinity, old.affinity - AFFINITY_STEP_LIMIT, old.affinity + AFFINITY_STEP_LIMIT);
+      affinity = clamp(
+        affinity,
+        old.affinity - AFFINITY_STEP_LIMIT,
+        old.affinity + AFFINITY_STEP_LIMIT,
+      );
     }
-    if (old && old.relation === relation && old.description === description && old.affinity === affinity) {
+    if (
+      old &&
+      old.relation === relation &&
+      old.description === description &&
+      old.affinity === affinity
+    ) {
       drop(`관계 ${raw.src}→${raw.dst}`, "기존 관계와 같음");
       continue;
     }
@@ -334,7 +351,12 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
     });
     // 같은 계획 안에서 두 번 대체하지 않게(대체 대상이 다른 쌍이면 그 쌍의 현재 관계도 함께 대체)
     if (replaced && current && current.id !== replaced.id && !current.locked) {
-      actions.push({ type: "invalidate", table: "mem_edges", id: current.id, reason: "관계가 바뀌어 대체됨" });
+      actions.push({
+        type: "invalidate",
+        table: "mem_edges",
+        id: current.id,
+        reason: "관계가 바뀌어 대체됨",
+      });
     }
   }
 
@@ -348,7 +370,8 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
     }
     if (
       seenContent.some(
-        (c) => nameKey(c) === nameKey(content) || similarity(c, content) >= MEMORY_DUPLICATE_SIMILARITY,
+        (c) =>
+          nameKey(c) === nameKey(content) || similarity(c, content) >= MEMORY_DUPLICATE_SIMILARITY,
       )
     ) {
       drop(`기억 "${content}"`, "같은 기억이 있음");
@@ -373,7 +396,8 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
     const replaced = raw.replacesMemoryId
       ? memoryById.get(state.refs[raw.replacesMemoryId.trim()] ?? "")
       : undefined;
-    if (raw.replacesMemoryId && !replaced) drop(`기억 대체 ${raw.replacesMemoryId}`, "없는 기억 — 새 기억으로 처리");
+    if (raw.replacesMemoryId && !replaced)
+      drop(`기억 대체 ${raw.replacesMemoryId}`, "없는 기억 — 새 기억으로 처리");
     const importance = clamp(Math.round(raw.importance || 3), 1, 5);
     const sourceSeqs = seqsOf(raw.sourceSeqs);
     if (replaced?.locked) {
@@ -425,7 +449,9 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
   // 대체 대상이 같은 응답에서 무효화되기도 하면 무효화를 뺀다(대체가 우선)
   const superseded = new Set(
     actions.flatMap((a) =>
-      (a.type === "create_edge" || a.type === "create_memory") && a.supersedes ? [a.supersedes] : [],
+      (a.type === "create_edge" || a.type === "create_memory") && a.supersedes
+        ? [a.supersedes]
+        : [],
     ),
   );
   const final = actions.filter((a) => !(a.type === "invalidate" && superseded.has(a.id)));

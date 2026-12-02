@@ -21,6 +21,7 @@ import {
 import { LlmConfigError } from "@/lib/llm/config";
 import { isFakeLlmEnabled } from "@/lib/llm/fake-flag";
 import { stream } from "@/lib/llm/gateway";
+import { extractMemoriesAfterTurn } from "@/lib/memory/run";
 import { createClient } from "@/lib/supabase/server";
 
 /**
@@ -40,7 +41,8 @@ import { createClient } from "@/lib/supabase/server";
  * 선호(M1-16): 사용자 반응 기록에서 잡은 목표 길이·지문 말투·대사 형식을 넛지에 넣는다("내 취향"에서 끄면 기본값).
  *   다시 생성한 후보는 길이·전개 속도·묘사/대사 비율을 각각 무작위로 준다(탐색, M1-17).
  *   준 값은 답의 `target_chars`·`style`에 남고, 고른 답 기록(begin_turn)이 후보별 값을 모아 선호를 옮긴다.
- * 이어 말하기(continue, M3), 기억 검색·추출, 모더레이션은 뒤 단계.
+ * 기억 추출(M2 묶음 A): 답을 저장했으면 응답 뒤(`after`)에 추출 작업을 확인·실행한다(6메시지마다, `src/lib/memory/`).
+ * 이어 말하기(continue, M3), 기억 검색(M2 묶음 B), 모더레이션은 뒤 단계.
  */
 
 export const maxDuration = 60;
@@ -200,6 +202,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
   const presentCharacterIds = cast.map((c) => c.id);
 
   // 6. LLM 스트리밍. 끝나거나 중단되면 답장을 저장하고 그 id로 로그를 남긴다
+  let replySaved = false;
   let s: Awaited<ReturnType<typeof stream>>;
   try {
     s = await stream(
@@ -237,6 +240,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
             targetChars,
             style: prefs.enabled ? styleForStorage(style) : null,
           });
+          replySaved = true;
           return replyId;
         },
       },
@@ -251,8 +255,12 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
     return fail(502, "llm_failed", message);
   }
 
-  // 응답을 다 보낸 뒤에도 답장 저장·로그 기록이 끝날 때까지 함수가 살아 있게 한다
-  after(() => s.logged);
+  // 응답을 다 보낸 뒤에도 답장 저장·로그 기록이 끝날 때까지 함수가 살아 있게 한다.
+  // 8. 답을 저장했으면 기억 추출(6메시지마다, M2-2·3). 응답을 늦추지 않는다
+  after(async () => {
+    await s.logged;
+    if (replySaved) await extractMemoriesAfterTurn(room.id);
+  });
 
   const uiStream = createUIMessageStream({
     execute({ writer }) {

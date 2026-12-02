@@ -80,7 +80,10 @@ export const extractResultSchema = z.object({
           .array(z.string())
           .nullable()
           .describe("이 사실을 아는 인물(N… 또는 new…). 세계의 공지 사실이면 null(모두 앎)"),
-        replacesMemoryId: z.string().nullable().describe("더 자세하거나 바뀐 내용이면 이전 기억(M…)"),
+        replacesMemoryId: z
+          .string()
+          .nullable()
+          .describe("더 자세하거나 바뀐 내용이면 이전 기억(M…)"),
         storyTime: z.string().nullable().describe('이야기 속 시점. 예: "축제 이틀 전"'),
         sourceSeqs: seqs,
       }),
