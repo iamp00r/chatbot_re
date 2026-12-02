@@ -65,7 +65,7 @@ export const PICK_WEAK_WEIGHT = 0.5;
 /** 고른 답만으로 올릴 수 있는 목표 길이의 위 끝 */
 export const PICK_MAX_TARGET = 1400;
 /** 방마다 배우는 축에 쓰는 그 방의 최근 고른 답 수 */
-export const ROOM_STYLE_WINDOW = 20;
+export const ROOM_STYLE_WINDOW = 10;
 /** 고친 뒤 / 고치기 전 길이가 이 범위 밖이어야 길이를 고친 것으로 본다 */
 export const EDIT_RATIO: readonly [number, number] = [0.85, 1.15];
 /** 고친 답 한 번이 나타낼 수 있는 길이 비율의 범위 */
