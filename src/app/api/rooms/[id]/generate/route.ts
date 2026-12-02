@@ -5,12 +5,14 @@ import { z } from "zod";
 import { getProfile, getSessionUser } from "@/lib/auth/dal";
 import { checkLimits, dailyTokenLimit } from "@/lib/chat/limits";
 import { roomChatModel } from "@/lib/chat/models";
+import { explorationTarget, NO_PREFERENCES } from "@/lib/chat/preferences";
 import { buildChatPrompt, CHAT_REASONING, MAX_OUTPUT_TOKENS } from "@/lib/chat/prompt-builder";
 import {
   beginRegenerate,
   beginTurn,
   getOwnedRoom,
   getTodayUsage,
+  loadPreferences,
   loadTurnContext,
   saveReply,
   TurnRuleError,
@@ -33,6 +35,8 @@ import { createClient } from "@/lib/supabase/server";
  * - regenerate(M1-7): 마지막 캐릭터 답을 다시 만든다. 같은 seq의 다음 variant로 저장하고 선택을 옮긴다.
  *   프롬프트에는 그 seq 앞까지만 넣는다(다시 만들 답과 그 이전 변형은 보지 않는다).
  * 모델: 방이 고른 모델(`rooms.chat_model`, M1-15), 없으면 기본 모델. 로그(`generation_logs.model`)에 그대로 남는다.
+ * 선호(M1-16): 사용자 반응 기록에서 잡은 목표 길이·지문 말투·대사 형식을 넛지에 넣는다("내 취향"에서 끄면 기본값).
+ *   다시 생성한 후보는 목표 길이를 조금씩 달리 준다(탐색). 준 목표는 답의 `target_chars`에 남는다.
  * 이어 말하기(continue, M3), 기억 검색·추출, 모더레이션은 뒤 단계.
  */
 
@@ -97,6 +101,10 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
 
   // 사용량 확인과 프롬프트 재료 읽기를 함께 (첫 토큰까지의 시간을 줄인다)
   const now = new Date();
+  // 선호(M1-16): 다시 생성은 새 기록이 생기지 않으니 함께 읽는다. 보내기는 begin_turn이 방금 남긴
+  // 고른 답·OOC 기록까지 반영해야 하므로 그 뒤에 읽는다(검수에서 한 턴 늦게 반영되던 문제)
+  const earlyPrefs = body.mode === "regenerate" ? loadPreferences(supabase, user.id) : null;
+  earlyPrefs?.catch(() => {}); // 아래에서 먼저 응답하고 끝나도 처리 안 된 거부로 남지 않게
   const [usage, turn] = await Promise.all([
     getTodayUsage(supabase, now),
     loadTurnContext(supabase, room, profile.nickname),
@@ -148,6 +156,21 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
   const speaker = cast.find((c) => c.id === target.characterId) ?? turn.speaker;
   const others = cast.filter((c) => c.id !== speaker.id);
 
+  let prefs: Awaited<ReturnType<typeof loadPreferences>>;
+  try {
+    prefs = await (earlyPrefs ?? loadPreferences(supabase, user.id));
+  } catch (error) {
+    // 선호를 못 읽어도 답은 한다(기본값). 사용자 메시지는 이미 저장됐다
+    console.error("[generate] 선호 읽기 실패", error);
+    prefs = { enabled: false, learned: NO_PREFERENCES };
+  }
+
+  // 목표 길이: 첫 답은 선호 길이, 다시 생성은 탐색(짧게·길게 번갈아). 선호를 끄면 늘 기본값
+  const learned = prefs.learned;
+  const targetChars = prefs.enabled
+    ? explorationTarget(learned.targetChars, target.variant)
+    : learned.targetChars;
+
   // 5. 프롬프트 조립 (4. 기억 검색은 M2)
   const prompt = buildChatPrompt({
     ...turn,
@@ -155,6 +178,11 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
     others,
     history,
     historyBudget: historyBudget(),
+    preferences: {
+      targetChars,
+      narration: learned.narration,
+      dialogueVotes: learned.dialogueVotes,
+    },
   });
   const speakerId = speaker.id;
   const replyId = crypto.randomUUID();
@@ -195,6 +223,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
             characterId: speakerId,
             content,
             presentCharacterIds,
+            targetChars,
           });
           return replyId;
         },

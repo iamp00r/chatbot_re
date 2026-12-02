@@ -41,6 +41,8 @@ export const profiles = pgTable("profiles", {
     .references(() => authUsers.id, { onDelete: "cascade" }),
   nickname: text("nickname").notNull(),
   avatarUrl: text("avatar_url"),
+  /** 선호 반영 켜기/끄기("내 취향", M1-16) */
+  learnPreferences: boolean("learn_preferences").notNull().default(true),
   createdAt: createdAt(),
 });
 
@@ -240,7 +242,28 @@ export const messages = pgTable("messages", {
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   editedAt: timestamp("edited_at", { withTimezone: true }),
   flagged: boolean("flagged").notNull().default(false),
+  /** 이 답을 만들 때 준 목표 길이(글자, M1-16) */
+  targetChars: integer("target_chars"),
   createdAt: createdAt(),
+});
+
+/** 사용자 반응 기록(M1-16): 고른 답·고친 답(원문)·지운 답·되감기·OOC. 쓰기는 DB 함수가 한다 */
+export const feedbackEvents = pgTable("feedback_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id")
+    .notNull()
+    .references(() => profiles.id, { onDelete: "cascade" }),
+  roomId: uuid("room_id")
+    .notNull()
+    .references(() => rooms.id, { onDelete: "cascade" }),
+  messageId: uuid("message_id").references(() => messages.id, { onDelete: "set null" }),
+  seq: seq("seq"),
+  kind: text("kind", { enum: ["pick", "edit", "delete", "rewind", "ooc"] }).notNull(),
+  role: text("role", { enum: ["user", "character", "narrator", "system"] }),
+  beforeText: text("before_text"),
+  afterText: text("after_text"),
+  detail: jsonb("detail").notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 // ───────────── 기억 그래프 ─────────────

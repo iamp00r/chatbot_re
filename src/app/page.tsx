@@ -57,6 +57,9 @@ async function Greeting() {
         <Link href="/personas">내 페르소나</Link>
       </Button>
       <Button asChild variant="secondary" size="sm">
+        <Link href="/preferences">내 취향</Link>
+      </Button>
+      <Button asChild variant="secondary" size="sm">
         <Link href="/compare">모델 비교</Link>
       </Button>
       <form action={signOut}>

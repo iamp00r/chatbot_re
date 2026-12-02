@@ -118,9 +118,9 @@ describe("프롬프트 버전 (M1-14)", () => {
     content,
   });
 
-  it("기본은 지금 버전(v1)", () => {
-    expect(CURRENT_PROMPT_VERSION).toBe("v1");
-    expect(buildChatPrompt(base())).toEqual(buildChatPrompt(base({ promptVersion: "v1" })));
+  it("기본은 지금 버전(v2)", () => {
+    expect(CURRENT_PROMPT_VERSION).toBe("v2");
+    expect(buildChatPrompt(base())).toEqual(buildChatPrompt(base({ promptVersion: "v2" })));
   });
 
   it("v0은 기준선 그대로: 형식 한 줄, OOC는 짧게, 넛지는 2~4문단", () => {
@@ -135,7 +135,7 @@ describe("프롬프트 버전 (M1-14)", () => {
   });
 
   it("v1: 지문은 평서문, 대사는 따옴표 없이(기본), 길이는 글자 수만, OOC 부탁은 따른다", () => {
-    const { instructions, messages } = buildChatPrompt(base());
+    const { instructions, messages } = buildChatPrompt(base({ promptVersion: "v1" }));
     expect(instructions).toContain(
       "- 형식: 행동·표정·묘사(지문)는 *별표* 안에 현재형 평서문('-다')으로 쓰고, 대사는 별표 밖에 따옴표 없이 쓴다. 한국어로 쓴다.",
     );
@@ -146,6 +146,17 @@ describe("프롬프트 버전 (M1-14)", () => {
       `공백 포함 ${TARGET_REPLY_CHARS}자 안팎으로 쓰되, 하윤가 길이를 따로 부탁했으면`,
     );
     expect(tail).not.toContain("문단");
+  });
+
+  it("v2(지금 채팅): v1에서 OOC 규칙만 다르다 — 부탁은 언급 없이 이야기 속에서 반영", () => {
+    const v1 = buildChatPrompt(base({ promptVersion: "v1" }));
+    const v2 = buildChatPrompt(base({ promptVersion: "v2" }));
+    expect(v2.instructions).toContain("알겠다는 말이나 OOC에 대한 언급 없이");
+    expect(v2.instructions).toContain("질문이면 캐릭터에서 잠시 나와 짧게 답한다");
+    expect(v1.instructions).not.toContain("언급 없이");
+    const ooc = /^- 사용자가 < >로 감싼 말은.*$/m;
+    expect(v2.instructions.replace(ooc, "")).toBe(v1.instructions.replace(ooc, ""));
+    expect(v2.messages).toEqual(v1.messages);
   });
 
   it("v1: 사용자가 대사를 큰따옴표로 쓰면 그 형식으로 바꾼다", () => {
