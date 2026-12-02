@@ -34,5 +34,15 @@ jobs:
       - name: Install Playwright browser
         run: pnpm exec playwright install --with-deps chromium
 
+      # Next 빌드 캐시(Turbopack, .next/cache). 있으면 E2E 안의 빌드가 빨라진다(로컬 17.6s → 4.7s, #67).
+      # 키: 의존성 + 소스. 소스가 바뀌면 직전 캐시에서 시작한다(restore-keys)
+      - name: Next 빌드 캐시
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('src/**', 'next.config.ts') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('pnpm-lock.yaml') }}-
+
       - name: E2E (빌드 포함)
         run: pnpm e2e
