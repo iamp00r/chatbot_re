@@ -20,6 +20,6 @@ Next.js 16(App Router, TS) · Tailwind 4 + shadcn/ui · Vercel AI SDK v7 · Supa
 ## 규칙
 - Next.js 16·AI SDK v7은 학습 데이터와 API가 다르다. `node_modules/next/dist/docs/`, `node_modules/ai/docs/`를 확인한다(`AGENTS.md`).
 - PR 전에 `pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm e2e` 통과(CI와 같음).
-- 백로그 항목을 끝내는 PR에는 개발 일지 `docs/작업기록/<ID>_<제목>.md`를 함께 넣는다(사용자가 공부할 수 있게 기술적으로, 검수 중 질문과 답 포함).
+- 백로그 항목(또는 묶음, 예: M2 묶음 A~E)을 끝내는 PR에는 개발 일지 `docs/작업기록/<ID>_<제목>.md`를 함께 넣는다(사용자가 공부할 수 있게 기술적으로, 검수 중 질문과 답 포함).
 - 새 LLM 호출 경로는 반드시 `generation_logs`에 기록한다(게이트웨이 사용).
 - 잠긴(locked) 기억은 자동 파이프라인이 절대 덮어쓰지 않는다.
