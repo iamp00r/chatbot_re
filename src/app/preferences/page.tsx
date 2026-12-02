@@ -43,8 +43,8 @@ export default function PreferencesPage() {
         </Link>
         <h1 className="text-2xl font-semibold tracking-tight">내 취향</h1>
         <p className="text-sm text-muted-foreground">
-          다시 생성해서 고른 답, 고친 답, &lt;OOC&gt;로 한 부탁을 보고 답의 길이·전개 속도·묘사와
-          대사 비율·형식·지문 말투를 맞춰요.
+          다시 생성해서 고른 답, 좋아요한 답, 고친 답, &lt;OOC&gt;로 한 부탁을 보고 답의 길이·전개
+          속도·묘사와 대사 비율·형식·지문 말투를 맞춰요.
         </p>
       </div>
       <Suspense fallback={<p className="text-sm text-muted-foreground">불러오는 중…</p>}>
@@ -60,6 +60,7 @@ const COUNT_LABEL: [FeedbackKind, string][] = [
   ["delete", "지운 답"],
   ["rewind", "되감기"],
   ["ooc", "OOC 요청"],
+  ["like", "좋아요"],
 ];
 
 async function Preferences() {
@@ -92,7 +93,7 @@ async function Preferences() {
   // 방마다 배우는 특성: 생성 API와 같이 방마다 최근 고른 답(ROOM_STYLE_WINDOW)으로 계산. 기본에서 벗어난 방만, 최근 방부터
   const picksByRoom = new Map<string, typeof events>();
   for (const e of events) {
-    if (e.kind !== "pick") continue;
+    if (e.kind !== "pick" && e.kind !== "like") continue;
     picksByRoom.set(e.roomId, [...(picksByRoom.get(e.roomId) ?? []), e]);
   }
   const roomStyles = [...picksByRoom.entries()]
@@ -143,8 +144,8 @@ async function Preferences() {
               </dt>
               <dd>
                 <span className="block text-muted-foreground">
-                  채팅방마다 따로 배워요(장면마다 원하는 게 달라서). 그 방의 최근 고른 답{" "}
-                  {ROOM_STYLE_WINDOW}개를 봐요.
+                  채팅방마다 따로 배워요(장면마다 원하는 게 달라서). 그 방의 최근 고른 답·좋아요{" "}
+                  {ROOM_STYLE_WINDOW}개를 봐요. 좋아요는 한 번이면 바로 바뀌어요.
                 </span>
                 {roomStyles.length === 0 ? (
                   <span className="font-medium">아직 모든 방이 기본값</span>

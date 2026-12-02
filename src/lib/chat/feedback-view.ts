@@ -12,6 +12,7 @@ const KIND_LABEL: Record<FeedbackEvent["kind"], string> = {
   delete: "지운 답",
   rewind: "되감기",
   ooc: "OOC 요청",
+  like: "좋아요",
 };
 
 const ROLE_LABEL: Record<string, string> = {
@@ -57,6 +58,14 @@ export function describeFeedback(e: FeedbackEvent): FeedbackLine {
       return { label, text: `메시지 ${num(e.detail.removed) ?? 0}개를 지우고 되돌아감` };
     case "ooc":
       return { label, text: `<${e.afterText ?? ""}>` };
+    case "like": {
+      const chars = num(e.detail.chars);
+      // 좋아요한 답의 특성(첫 답이면 "기본값 답")
+      return {
+        label,
+        text: `캐릭터 답 ${chars === null ? "" : won(chars)}${pickedStyleText(e.detail.style, "")}`,
+      };
+    }
   }
 }
 
@@ -64,7 +73,7 @@ export function describeFeedback(e: FeedbackEvent): FeedbackLine {
  * 고른 답이 어떤 후보였나(M1-17). 무작위 후보면 그 답의 특성("짧게 · 한 걸음 진행 · 대사 위주"),
  * 첫 답이면 "기본값 답". 고정 순서 시절 기록은 바꾼 특성 이름. 값이 없으면(M1-16 기록) 빈 글
  */
-export function pickedStyleText(style: unknown): string {
+export function pickedStyleText(style: unknown, prefix = "고른 답: "): string {
   if (!style || typeof style !== "object") return "";
   const s = style as Record<string, unknown>;
   if (s.axis === null) return " · 기본값 답";
@@ -80,5 +89,5 @@ export function pickedStyleText(style: unknown): string {
     const v = num(s[axis]);
     if (v !== null && levelOf(v) !== 0) parts.push(LEVEL_LABEL[axis][levelOf(v)]);
   }
-  return parts.length ? ` · 고른 답: ${parts.join(" · ")}` : "";
+  return parts.length ? ` · ${prefix}${parts.join(" · ")}` : "";
 }

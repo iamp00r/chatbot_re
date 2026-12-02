@@ -9,6 +9,7 @@ import {
   EditRuleError,
   editMessage,
   rewindRoom,
+  toggleLike,
   type EditedMessage,
 } from "@/lib/chat/turn";
 import { chatModelLabel, isChatModelId } from "@/lib/chat/models";
@@ -367,4 +368,25 @@ export async function getPromptTrace(
     };
   }
   return { ok: true, trace: toPromptTrace(row) };
+}
+
+export type ToggleLikeResult = { ok: true; liked: boolean } | { ok: false; error: string };
+
+/**
+ * 답 좋아요 누르기·취소(M1-18). DB 함수 toggle_like가 모델이 만든 캐릭터 답(인트로 제외)인지 확인하고,
+ * 좋아요한 답의 특성(`style`)·그 자리 후보들을 반응 기록에 남긴다. 다음 답부터 바로 반영된다(선호는 매번 기록에서 계산).
+ */
+export async function toggleRoomLike(roomId: string, messageId: string): Promise<ToggleLikeResult> {
+  await requireProfile();
+  if (!idSchema.safeParse(roomId).success || !idSchema.safeParse(messageId).success) {
+    return { ok: false, error: "답을 찾을 수 없어요." };
+  }
+  const supabase = await createClient();
+  try {
+    return { ok: true, ...(await toggleLike(supabase, roomId, messageId)) };
+  } catch (error) {
+    if (error instanceof EditRuleError) return { ok: false, error: error.message };
+    console.error("[rooms] 좋아요 실패", error);
+    return { ok: false, error: "좋아요를 저장하지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
 }

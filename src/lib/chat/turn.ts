@@ -417,7 +417,9 @@ export type UserPreferences = {
 };
 
 /** 선호 계산에 쓰는 반응 기록 종류(지운 답·되감기는 화면에만) */
-export const PREFERENCE_KINDS = ["pick", "edit", "ooc"] as const;
+export const PREFERENCE_KINDS = ["pick", "edit", "ooc", "like"] as const;
+/** 방마다 배우는 특성에 쓰는 기록 종류 */
+export const ROOM_STYLE_KINDS = ["pick", "like"] as const;
 
 /**
  * 사용자 선호(M1-16): 켜기/끄기와 최근 반응 기록으로 계산한 선호. 꺼져 있으면 기록을 읽지 않고 기본값.
@@ -443,7 +445,11 @@ export async function loadPreferences(
       limit: PREFERENCE_WINDOW,
     }),
     roomId
-      ? listFeedbackEvents(supabase, userId, { kinds: ["pick"], limit: ROOM_STYLE_WINDOW, roomId })
+      ? listFeedbackEvents(supabase, userId, {
+          kinds: [...ROOM_STYLE_KINDS],
+          limit: ROOM_STYLE_WINDOW,
+          roomId,
+        })
       : Promise.resolve([]),
   ]);
   return {
@@ -500,4 +506,26 @@ export async function listFeedbackEvents(
       createdAt: r.created_at,
     })),
   );
+}
+
+/** DB 함수 toggle_like(M1-18): 좋아요를 누르거나(없으면) 취소한다(있으면). 지금 상태를 돌려준다 */
+export async function toggleLike(
+  supabase: SupabaseClient,
+  roomId: string,
+  messageId: string,
+): Promise<{ liked: boolean }> {
+  const { data, error } = await supabase.rpc("toggle_like", {
+    p_room_id: roomId,
+    p_message_id: messageId,
+  });
+  if (error) {
+    if (error.code === "P0002") {
+      throw new EditRuleError("not_found", "답을 찾을 수 없어요. 새로고침해 보세요.");
+    }
+    if (error.code === "22023") {
+      throw new EditRuleError("invalid", "캐릭터 답에만 좋아요를 누를 수 있어요.");
+    }
+    throw new Error(`좋아요를 저장하지 못했습니다: ${error.message}`);
+  }
+  return { liked: Boolean((data as { liked?: boolean } | null)?.liked) };
 }
