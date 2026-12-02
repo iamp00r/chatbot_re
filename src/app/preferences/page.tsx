@@ -4,6 +4,13 @@ import { Suspense } from "react";
 
 import { PreferenceControls } from "@/components/preferences/preference-controls";
 import { requireProfile } from "@/lib/auth/dal";
+import {
+  AXIS_LABEL,
+  DEFAULT_STYLE,
+  LEVEL_LABEL,
+  levelOf,
+  type StyleAxis,
+} from "@/lib/chat/explore";
 import { describeFeedback } from "@/lib/chat/feedback-view";
 import {
   computePreferences,
@@ -33,8 +40,8 @@ export default function PreferencesPage() {
         </Link>
         <h1 className="text-2xl font-semibold tracking-tight">내 취향</h1>
         <p className="text-sm text-muted-foreground">
-          다시 생성해서 고른 답, 고친 답, &lt;OOC&gt;로 한 부탁을 보고 답의 길이·형식·지문 말투를
-          맞춰요. 모든 채팅방에 함께 적용돼요.
+          다시 생성해서 고른 답, 고친 답, &lt;OOC&gt;로 한 부탁을 보고 답의 길이·전개 속도·묘사와
+          대사 비율·랜덤 정도·형식·지문 말투를 맞춰요. 모든 채팅방에 함께 적용돼요.
         </p>
       </div>
       <Suspense fallback={<p className="text-sm text-muted-foreground">불러오는 중…</p>}>
@@ -76,6 +83,21 @@ async function Preferences() {
     return acc;
   }, {});
   const { quotes, plain } = learned.dialogueVotes;
+  const axisPicks = learned.styleSignals.reduce<Partial<Record<StyleAxis, number>>>((acc, s) => {
+    acc[s.axis] = (acc[s.axis] ?? 0) + 1;
+    return acc;
+  }, {});
+  const axisRows: { axis: StyleAxis; value: string }[] = [
+    {
+      axis: "pace",
+      value: `${LEVEL_LABEL.pace[levelOf(learned.style.pace)]} (${learned.style.pace.toFixed(2)})`,
+    },
+    {
+      axis: "dialogue",
+      value: `${LEVEL_LABEL.dialogue[levelOf(learned.style.dialogue)]} (${learned.style.dialogue.toFixed(2)})`,
+    },
+    { axis: "temperature", value: learned.style.temperature.toFixed(2) },
+  ];
   const recent = events.slice(-RECENT).reverse();
   const now = new Date();
 
@@ -93,10 +115,13 @@ async function Preferences() {
             </span>
             <span className="block text-muted-foreground">
               {learned.lengthSignals.length === 0
-                ? `기본값(${DEFAULT_TARGET_CHARS}자). 다시 생성하면 후보마다 길이를 조금씩 달리 보여 드려요. 고른 길이로 옮겨 가요.`
+                ? `기본값(${DEFAULT_TARGET_CHARS}자). 다시 생성한 후보 중 길이만 바꾼 답을 고르면 옮겨 가요.`
                 : `기본 ${DEFAULT_TARGET_CHARS}자에서 옮김 — 고른 답 ${lengthSources.pick ?? 0}번, 고친 답 ${lengthSources.edit ?? 0}번, OOC ${lengthSources.ooc ?? 0}번`}
             </span>
           </dd>
+          {axisRows.map(({ axis, value }) => (
+            <AxisRow key={axis} axis={axis} value={value} picks={axisPicks[axis] ?? 0} />
+          ))}
           <dt className="text-muted-foreground">대사 형식</dt>
           <dd>
             <span className="font-medium">
@@ -171,5 +196,30 @@ async function Preferences() {
         )}
       </section>
     </div>
+  );
+}
+
+const AXIS_HINT: Record<StyleAxis, string> = {
+  pace: "-1 장면에 머물기 ~ 1 한 걸음 진행. ±0.5를 넘으면 답에 반영돼요",
+  dialogue: "-1 묘사 위주 ~ 1 대사 위주. ±0.5를 넘으면 답에 반영돼요",
+  temperature: "모델의 랜덤 정도(0.7~1.3, Claude는 1.0까지). 높을수록 뜻밖의 전개",
+};
+
+function AxisRow({ axis, value, picks }: { axis: StyleAxis; value: string; picks: number }) {
+  const base = axis === "temperature" ? DEFAULT_STYLE.temperature.toFixed(1) : "0";
+  return (
+    <>
+      <dt className="text-muted-foreground">{AXIS_LABEL[axis]}</dt>
+      <dd>
+        <span className="font-medium" data-testid={`pref-${axis}`}>
+          {value}
+        </span>
+        <span className="block text-muted-foreground">
+          {picks === 0
+            ? `기본값(${base}). 다시 생성한 후보 중 이 축만 바꾼 답을 고르면 옮겨 가요.`
+            : `고른 답 ${picks}번으로 옮김. ${AXIS_HINT[axis]}`}
+        </span>
+      </dd>
+    </>
   );
 }

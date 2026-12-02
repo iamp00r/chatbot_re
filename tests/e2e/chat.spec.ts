@@ -685,3 +685,74 @@ test("내 취향: OOC 부탁·고친 답이 기록되고, 잡힌 길이가 다�
   await expect(prefs.getByText("아직 기록이 없어요")).toBeVisible();
   await expect(prefs.getByTestId("pref-length")).toHaveText("800자 안팎");
 });
+
+test("다시 생성 탐색 축: 후보마다 한 축만 바뀌고, 전개 속도 후보를 두 번 고르면 다음 첫 답에 반영된다", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await startRoom(page, context, baseURL!);
+  const room = shown(page);
+  const regen = () => room.getByRole("button", { name: "다시 생성" });
+  const counter = () => room.getByLabel("답 번호");
+  const dialog = page.getByRole("dialog", { name: "프롬프트 보기" });
+  const nudge = () =>
+    dialog
+      .getByRole("list", { name: "보낸 프롬프트" })
+      .getByRole("listitem", { name: /^user/ })
+      .last();
+  const openPrompt = async () => {
+    await items(page).last().getByRole("button", { name: "프롬프트" }).click();
+    await expect(async () => {
+      const retry = dialog.getByRole("button", { name: "다시 불러오기" });
+      if (await retry.isVisible()) await retry.click();
+      await expect(dialog.getByText("fake:e2e")).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
+  };
+  const send = async (text: string) => {
+    await room.getByRole("textbox", { name: "메시지" }).fill(text);
+    await room.getByRole("button", { name: "보내기" }).click();
+    await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  };
+  // 답 하나에서 두 번 다시 생성: 2번째 후보 = 길이만(560자), 3번째 후보 = 전개 속도만("한 걸음 진행")
+  const exploreAndKeepPace = async () => {
+    await regen().click();
+    await expect(counter()).toHaveText("2 / 2");
+    await openPrompt();
+    await expect(nudge()).toContainText("공백 포함 560자 안팎");
+    await expect(nudge()).not.toContainText("한 걸음 진행");
+    await page.keyboard.press("Escape");
+    await regen().click();
+    await expect(counter()).toHaveText("3 / 3");
+    await openPrompt();
+    await expect(nudge()).toContainText("공백 포함 800자 안팎");
+    await expect(nudge()).toContainText("한 걸음 진행");
+    await page.keyboard.press("Escape");
+  };
+
+  await send("유자차 주세요.");
+  await openPrompt();
+  await expect(nudge()).not.toContainText("한 걸음 진행"); // 첫 답은 기본값
+  await page.keyboard.press("Escape");
+  await exploreAndKeepPace();
+  await send("고마워요."); // 3번째 후보를 고른 채 이어 감 → 고른 답 기록
+
+  const roomUrl = page.url();
+  await page.goto("/preferences");
+  const prefs = shown(page);
+  await expect(prefs.getByTestId("pref-pace")).toHaveText("기본 (0.35)");
+  await expect(prefs.getByTestId("feedback-list")).toContainText("바꾼 축: 전개 속도");
+
+  // 한 번 더 고르면 단계가 바뀌고, 다음 첫 답부터 넛지에 들어간다
+  await page.goto(roomUrl);
+  await exploreAndKeepPace();
+  await send("비가 그쳤네요.");
+  await openPrompt();
+  await expect(nudge()).toContainText("한 걸음 진행");
+  await page.keyboard.press("Escape");
+
+  await page.goto("/preferences");
+  await expect(prefs.getByTestId("pref-pace")).toHaveText("한 걸음 진행 (0.58)");
+  await expect(prefs.getByTestId("pref-dialogue")).toHaveText("기본 (0.00)");
+  await expect(prefs.getByTestId("pref-temperature")).toHaveText("1.00");
+});

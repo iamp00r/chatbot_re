@@ -244,6 +244,8 @@ export const messages = pgTable("messages", {
   flagged: boolean("flagged").notNull().default(false),
   /** 이 답을 만들 때 준 목표 길이(글자, M1-16) */
   targetChars: integer("target_chars"),
+  /** 이 답에 준 탐색 축 값(M1-17): {axis, pace, dialogue, temperature} */
+  style: jsonb("style"),
   createdAt: createdAt(),
 });
 

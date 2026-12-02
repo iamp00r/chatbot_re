@@ -239,6 +239,8 @@ export async function saveReply(
     presentCharacterIds: string[];
     /** 이 답에 준 목표 길이(M1-16) */
     targetChars?: number;
+    /** 이 답에 준 탐색 축 값(M1-17). 선호를 끄면 null */
+    style?: Record<string, unknown> | null;
   },
 ): Promise<void> {
   const variant = reply.variant ?? 0;
@@ -253,6 +255,7 @@ export async function saveReply(
     content: reply.content,
     present_character_ids: reply.presentCharacterIds,
     target_chars: reply.targetChars ?? null,
+    style: reply.style ?? null,
   });
   if (error) throw new Error(`답장을 저장하지 못했습니다: ${error.message}`);
   if (variant > 0) await selectVariant(supabase, reply.roomId, reply.seq, variant);

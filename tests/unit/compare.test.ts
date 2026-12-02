@@ -47,6 +47,38 @@ describe("parseCompareModels", () => {
     expect(candidateName("google:x@v1")).toBe("google:x · 프롬프트 v1");
   });
 
+  it("~탐색 축(M1-17): 넛지 축은 단계로, 랜덤 정도는 값으로. 이름에 함께 보인다", () => {
+    expect(parseCandidate("google:x@v2~pace=advance")).toMatchObject({
+      candidate: "google:x@v2~pace=advance",
+      promptVersion: "v2",
+      style: { pace: 1 },
+    });
+    expect(parseCandidate("google:x~dialogue=description~temp=1.2")).toMatchObject({
+      candidate: "google:x~dialogue=description~temp=1.2",
+      style: { dialogue: -1, temperature: 1.2 },
+    });
+    expect(parseCandidate("google:x").style).toEqual({});
+    expect(() => parseCandidate("google:x~pace=fast")).toThrow(/stay, advance/);
+    expect(() => parseCandidate("google:x~pace=stay~pace=advance")).toThrow(/한 번만/);
+    expect(() => parseCandidate("google:x~temp=3")).toThrow(/temp/);
+    expect(() => parseCandidate("google:x~mood=1")).toThrow(/pace, dialogue, temp/);
+    expect(candidateName("google:x@v2~pace=stay")).toBe("google:x · 프롬프트 v2 · pace=stay");
+    // 같은 모델·버전이라도 축이 다르면 다른 후보
+    expect(parseCompareModels("google:x,google:x~pace=advance")).toHaveLength(2);
+  });
+
+  it("~넛지 축은 비교 프롬프트의 넛지에 들어가고, 없으면 그대로", () => {
+    const history = buildLabelHistory(DEMO_SCENARIO, [{ turn: 1, userContent: "안녕" }], [], "A");
+    const plain = buildComparePrompt(DEMO_SCENARIO, history);
+    const nudgeOf = (p: typeof plain) => String(p.messages.at(-1)?.content);
+    expect(buildComparePrompt(DEMO_SCENARIO, history, { style: { temperature: 1.2 } })).toEqual(
+      plain,
+    );
+    const paced = buildComparePrompt(DEMO_SCENARIO, history, { style: { pace: 1 } });
+    expect(nudgeOf(paced)).toContain("한 걸음 진행");
+    expect(paced.instructions).toBe(plain.instructions);
+  });
+
   it("쉼표로 나누고 공백을 정리한다", () => {
     expect(parseCompareModels(" google:a , anthropic:claude-sonnet-5-5 ")).toEqual([
       "google:a",

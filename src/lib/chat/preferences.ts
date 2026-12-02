@@ -1,3 +1,13 @@
+import {
+  AXIS_STEP,
+  clampAxis,
+  DEFAULT_STYLE,
+  exploreStyle,
+  temperatureRange,
+  type ReplyStyle,
+  type StyleAxis,
+  type StyleValues,
+} from "./explore";
 import { checkReply } from "./reply-checks";
 
 /**
@@ -17,6 +27,8 @@ import { checkReply } from "./reply-checks";
  *   · OOC "짧게/길게/600자": 곱하기·바로 그 값(명시한 부탁이라 크게)
  * - 대사 형식: 고친 답에서 따옴표를 넣었나(quotes) 뺐나(plain) — 형식 감지(format-detect)에 표로 더한다
  * - 지문 말투: 고친 답에서 존댓말 지문이 늘었나(polite) 줄었나(plain)
+ * - 전개 속도·묘사/대사 비율·랜덤 정도(M1-17, `explore.ts`): 고른 답의 후보별 값(`detail.candidates[].style`)이
+ *   그 축에서 서로 달랐으면 고른 후보의 값 쪽으로 AXIS_STEP만큼. 값이 없는 옛 기록(M1-16)은 건너뛴다
  */
 
 export type FeedbackKind = "pick" | "edit" | "delete" | "rewind" | "ooc";
@@ -47,11 +59,6 @@ export const OOC_SHORTER = 0.75;
 export const OOC_LONGER = 1.3;
 /** 선호 계산에 쓰는 최근 기록 수 */
 export const PREFERENCE_WINDOW = 60;
-/**
- * 길이 탐색: 다시 생성한 후보(variant 1, 2, …)마다 목표에 곱하는 값.
- * 짧은 쪽·긴 쪽을 번갈아 보여 주고, 사용자가 고른 길이로 목표를 옮긴다. 첫 답(variant 0)은 목표 그대로.
- */
-export const EXPLORE_FACTORS = [0.7, 1.35, 0.85, 1.2] as const;
 
 export type LengthSignal = {
   kind: "pick" | "edit" | "ooc";
@@ -60,8 +67,19 @@ export type LengthSignal = {
   createdAt: string;
 };
 
+export type StyleSignal = {
+  axis: StyleAxis;
+  /** 이 사건 뒤의 값 */
+  value: number;
+  createdAt: string;
+};
+
 export type LearnedPreferences = {
   targetChars: number;
+  /** 전개 속도·묘사/대사 비율·랜덤 정도(M1-17) */
+  style: StyleValues;
+  /** 축 값을 움직인 사건(오래된 순) */
+  styleSignals: StyleSignal[];
   /** 목표를 움직인 사건(오래된 순) */
   lengthSignals: LengthSignal[];
   /** 고친 답에서 대사 따옴표를 넣은/뺀 횟수 */
@@ -76,12 +94,6 @@ export type LearnedPreferences = {
 export function clampTarget(n: number): number {
   const v = Math.min(MAX_TARGET_CHARS, Math.max(MIN_TARGET_CHARS, n));
   return Math.round(v / 10) * 10;
-}
-
-/** 다시 생성한 후보 번호(variant)에 줄 목표 길이 */
-export function explorationTarget(target: number, variant: number): number {
-  if (variant <= 0) return clampTarget(target);
-  return clampTarget(target * EXPLORE_FACTORS[(variant - 1) % EXPLORE_FACTORS.length]);
 }
 
 export type OocLengthRequest =
@@ -123,6 +135,25 @@ function pickedLength(detail: Record<string, unknown>): number | null {
   return chosen;
 }
 
+/** 축이 서로 달랐다고 볼 최소 차이 */
+const AXIS_SPREAD: Record<StyleAxis, number> = { pace: 0.25, dialogue: 0.25, temperature: 0.05 };
+const STYLE_AXES: StyleAxis[] = ["pace", "dialogue", "temperature"];
+
+function styleOf(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+/** 고른 답이 가리키는 축 값: 후보 모두 값이 있고 그 축에서 서로 달랐을 때만 */
+function pickedAxisValue(detail: Record<string, unknown>, axis: StyleAxis): number | null {
+  const chosen = num(styleOf(detail.style)?.[axis]);
+  const candidates = Array.isArray(detail.candidates) ? detail.candidates : [];
+  const values = candidates.map((c) => num(styleOf(styleOf(c)?.style)?.[axis]));
+  if (chosen === null || values.length < 2 || values.some((v) => v === null)) return null;
+  const nums = values as number[];
+  if (Math.max(...nums) - Math.min(...nums) < AXIS_SPREAD[axis]) return null;
+  return chosen;
+}
+
 const NAMES = { userName: "", charName: "" };
 
 /**
@@ -147,6 +178,8 @@ export function computePreferences(events: FeedbackEvent[]): LearnedPreferences 
   const dialogueVotes = { quotes: 0, plain: 0 };
   const narrationVotes = { polite: 0, plain: 0 };
   let target = DEFAULT_TARGET_CHARS;
+  const style: StyleValues = { ...DEFAULT_STYLE };
+  const styleSignals: StyleSignal[] = [];
 
   const move = (kind: LengthSignal["kind"], next: number, createdAt: string) => {
     target = clampTarget(next);
@@ -158,6 +191,14 @@ export function computePreferences(events: FeedbackEvent[]): LearnedPreferences 
     if (e.kind === "pick") {
       const chars = pickedLength(e.detail);
       if (chars !== null) move("pick", target + LENGTH_STEP * (chars - target), e.createdAt);
+      for (const axis of STYLE_AXES) {
+        const chosen = pickedAxisValue(e.detail, axis);
+        if (chosen === null) continue;
+        const next = clampAxis(axis, style[axis] + AXIS_STEP * (chosen - style[axis]));
+        if (next === style[axis]) continue;
+        style[axis] = next;
+        styleSignals.push({ axis, value: next, createdAt: e.createdAt });
+      }
     } else if (e.kind === "ooc" && e.afterText) {
       const req = classifyOocLength(e.afterText);
       if (req?.type === "chars") move("ooc", req.chars, e.createdAt);
@@ -184,12 +225,32 @@ export function computePreferences(events: FeedbackEvent[]): LearnedPreferences 
 
   return {
     targetChars: target,
+    style,
+    styleSignals,
     lengthSignals,
     dialogueVotes,
     narrationVotes,
     narration: narrationVotes.polite > narrationVotes.plain ? "polite" : "plain",
     counts,
   };
+}
+
+/**
+ * 이번 답에 줄 값(M1-17). 첫 답(variant 0)은 배운 기본값, 다시 생성은 축 하나만 바꾼 값.
+ * 선호를 끄면 늘 기본값(탐색도 하지 않음 — M1-16과 같다). modelId는 랜덤 정도 범위(Claude는 1.0까지)에 쓴다
+ */
+export function replyStyleFor(
+  learned: LearnedPreferences,
+  variant: number,
+  opts: { enabled: boolean; modelId: string | null | undefined },
+): ReplyStyle {
+  const base = opts.enabled
+    ? { ...learned.style, targetChars: learned.targetChars }
+    : { ...DEFAULT_STYLE, targetChars: DEFAULT_TARGET_CHARS };
+  return exploreStyle(base, opts.enabled ? variant : 0, {
+    temperatureRange: temperatureRange(opts.modelId),
+    clampTarget,
+  });
 }
 
 /** 선호를 끈 사용자 또는 기록이 없는 사용자 */

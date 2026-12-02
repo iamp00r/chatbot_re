@@ -6,7 +6,6 @@ import {
   classifyOocLength,
   computePreferences,
   DEFAULT_TARGET_CHARS,
-  explorationTarget,
   MAX_TARGET_CHARS,
   MIN_TARGET_CHARS,
   sortFeedback,
@@ -227,18 +226,6 @@ describe("computePreferences: 형식·지문 말투", () => {
     const history = [{ role: "user" as const, content: "*웃는다* 유자차 주세요." }];
     expect(detectDialogueStyle(history, names)).toBe("plain");
     expect(detectDialogueStyle(history, names, { quotes: 1, plain: 0 })).toBe("quotes");
-  });
-});
-
-describe("explorationTarget", () => {
-  it("첫 답은 목표 그대로, 다시 생성한 후보는 짧게·길게 번갈아", () => {
-    expect(explorationTarget(800, 0)).toBe(800);
-    expect(explorationTarget(800, 1)).toBe(560);
-    expect(explorationTarget(800, 2)).toBe(1080);
-    expect(explorationTarget(800, 3)).toBe(680);
-    expect(explorationTarget(800, 4)).toBe(960);
-    expect(explorationTarget(800, 5)).toBe(560); // 다시 처음부터
-    expect(explorationTarget(1900, 2)).toBe(MAX_TARGET_CHARS);
   });
 });
 

@@ -3,6 +3,7 @@ import type { ModelMessage } from "ai";
 import { parseExampleDialogue } from "@/lib/characters/example-dialogue";
 import { estimateTokens } from "@/lib/llm/tokens";
 
+import { levelOf, type Level } from "./explore";
 import { detectDialogueStyle, type DialogueStyle } from "./format-detect";
 import { DEFAULT_TARGET_CHARS } from "./preferences";
 
@@ -68,7 +69,32 @@ export type PromptPreferences = {
   narration?: "plain" | "polite";
   /** 고친 답에서 대사 따옴표를 넣은/뺀 횟수 — 대사 형식 감지에 더한다 */
   dialogueVotes?: { quotes: number; plain: number };
+  /** 전개 속도(M1-17, -1 머물기 ~ 1 진행). ±0.5를 넘어야 넛지에 한 줄 들어간다 */
+  pace?: number;
+  /** 묘사·대사 비율(M1-17, -1 묘사 위주 ~ 1 대사 위주). ±0.5를 넘어야 넛지에 한 줄 들어간다 */
+  dialogue?: number;
 };
+
+/**
+ * 축 넛지 문장(M1-17). 금지문이 아니라 "무엇을 할지"로 쓴다(M1-14 교훈). 기본 단계(0)면 아무것도 넣지 않는다.
+ */
+export const PACE_NUDGE: Record<Exclude<Level, 0>, string> = {
+  [-1]: "이번 답은 사건을 서두르지 않고 지금 장면에 머물러, 분위기·감정·반응을 깊게 쓴다",
+  1: "이번 답은 이야기를 한 걸음 진행시킨다(새 행동·사건·장소 변화 중 하나)",
+};
+export const DIALOGUE_NUDGE: Record<Exclude<Level, 0>, string> = {
+  [-1]: "대사는 짧게 줄이고 행동·표정·주변 묘사를 늘린다",
+  1: "묘사는 짧게 줄이고 대사를 중심으로 쓴다",
+};
+
+function axisNudges(prefs: PromptPreferences): string {
+  const lines: string[] = [];
+  const pace = levelOf(prefs.pace ?? 0);
+  const dialogue = levelOf(prefs.dialogue ?? 0);
+  if (pace !== 0) lines.push(PACE_NUDGE[pace]);
+  if (dialogue !== 0) lines.push(DIALOGUE_NUDGE[dialogue]);
+  return lines.map((l) => ` ${l}.`).join("");
+}
 
 export type BuiltPrompt = {
   instructions: string;
@@ -234,6 +260,7 @@ function nudge(
   style: DialogueStyle,
   narration: Narration,
   targetChars: number,
+  extra = "",
 ): string {
   const { user, char } = names;
   const head = `(지시: 이제 ${char}의 차례다. ${char}의 말투와 성격을 지키고, ${user}의 대사·행동은 쓰지 않는다.`;
@@ -243,7 +270,7 @@ function nudge(
     narration === "polite" ? "지문은 존댓말('-습니다'·'-요')" : "지문은 '-다'로 끝나는 평서문";
   return (
     `${head} ${tone}, ${dialogue}. ` +
-    `공백 포함 ${targetChars}자 안팎으로 쓰되, ${user}가 길이를 따로 부탁했으면 그것을 따른다.)`
+    `공백 포함 ${targetChars}자 안팎으로 쓰되, ${user}가 길이를 따로 부탁했으면 그것을 따른다.${extra})`
   );
 }
 
@@ -333,7 +360,7 @@ export function buildChatPrompt(input: PromptInput): BuiltPrompt {
   // 대화는 user 턴으로 시작해야 하는 공급사가 있다(Gemini)
   if (turns[0]?.role === "assistant") turns.unshift({ role: "user", text: "(대화 시작)" });
   // 넛지는 맨 끝 user 턴에 붙인다(시스템 메시지는 대화 중간에 못 넣는 공급사가 있다)
-  const tail = nudge(names, version, style, narration, targetChars);
+  const tail = nudge(names, version, style, narration, targetChars, axisNudges(prefs));
   const last = turns.at(-1);
   if (last && last.role === "user") last.text += `\n\n${tail}`;
   else turns.push({ role: "user", text: tail });

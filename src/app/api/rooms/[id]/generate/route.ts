@@ -4,8 +4,9 @@ import { z } from "zod";
 
 import { getProfile, getSessionUser } from "@/lib/auth/dal";
 import { checkLimits, dailyTokenLimit } from "@/lib/chat/limits";
-import { roomChatModel } from "@/lib/chat/models";
-import { explorationTarget, NO_PREFERENCES } from "@/lib/chat/preferences";
+import { styleForStorage } from "@/lib/chat/explore";
+import { currentChatModel, roomChatModel } from "@/lib/chat/models";
+import { NO_PREFERENCES, replyStyleFor } from "@/lib/chat/preferences";
 import { buildChatPrompt, CHAT_REASONING, MAX_OUTPUT_TOKENS } from "@/lib/chat/prompt-builder";
 import {
   beginRegenerate,
@@ -36,7 +37,8 @@ import { createClient } from "@/lib/supabase/server";
  *   프롬프트에는 그 seq 앞까지만 넣는다(다시 만들 답과 그 이전 변형은 보지 않는다).
  * 모델: 방이 고른 모델(`rooms.chat_model`, M1-15), 없으면 기본 모델. 로그(`generation_logs.model`)에 그대로 남는다.
  * 선호(M1-16): 사용자 반응 기록에서 잡은 목표 길이·지문 말투·대사 형식을 넛지에 넣는다("내 취향"에서 끄면 기본값).
- *   다시 생성한 후보는 목표 길이를 조금씩 달리 준다(탐색). 준 목표는 답의 `target_chars`에 남는다.
+ *   다시 생성한 후보는 축 하나만 바꿔 준다(탐색, M1-17: 길이·전개 속도·묘사/대사 비율·랜덤 정도).
+ *   준 값은 답의 `target_chars`·`style`에 남고, 고른 답 기록(begin_turn)이 후보별 값을 모아 선호를 옮긴다.
  * 이어 말하기(continue, M3), 기억 검색·추출, 모더레이션은 뒤 단계.
  */
 
@@ -165,11 +167,14 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
     prefs = { enabled: false, learned: NO_PREFERENCES };
   }
 
-  // 목표 길이: 첫 답은 선호 길이, 다시 생성은 탐색(짧게·길게 번갈아). 선호를 끄면 늘 기본값
+  // 첫 답은 배운 기본값, 다시 생성은 축 하나만 바꾼 값(M1-17). 선호를 끄면 늘 기본값
   const learned = prefs.learned;
-  const targetChars = prefs.enabled
-    ? explorationTarget(learned.targetChars, target.variant)
-    : learned.targetChars;
+  const useModel = roomChatModel(room.chatModel);
+  const style = replyStyleFor(learned, target.variant, {
+    enabled: prefs.enabled,
+    modelId: currentChatModel(room.chatModel).id,
+  });
+  const targetChars = style.targetChars;
 
   // 5. 프롬프트 조립 (4. 기억 검색은 M2)
   const prompt = buildChatPrompt({
@@ -182,6 +187,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
       targetChars,
       narration: learned.narration,
       dialogueVotes: learned.dialogueVotes,
+      pace: style.pace,
+      dialogue: style.dialogue,
     },
   });
   const speakerId = speaker.id;
@@ -200,13 +207,15 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
         injectedEdgeIds: [],
         // 방이 고른 모델(M1-15). 허용 목록 밖이거나 비어 있으면 undefined → 기본 모델(LLM_CHAT_MODEL).
         // 매 턴 방에서 새로 읽으므로 대화 도중 바꾸면 다음 답(다시 생성 포함)부터 새 모델이 쓴다
-        useModel: roomChatModel(room.chatModel),
+        useModel,
       },
       {
         instructions: prompt.instructions,
         messages: prompt.messages,
         maxOutputTokens: MAX_OUTPUT_TOKENS,
         reasoning: CHAT_REASONING,
+        // 랜덤 정도(M1-17). 선호를 끄면 주지 않는다(모델 기본값, M1-16까지와 같음)
+        temperature: prefs.enabled ? style.temperature : undefined,
         // 브라우저가 요청을 끊으면(중단 버튼·창 닫기) 생성도 멈춘다
         abortSignal: request.signal,
       },
@@ -224,6 +233,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
             content,
             presentCharacterIds,
             targetChars,
+            style: prefs.enabled ? styleForStorage(style) : null,
           });
           return replyId;
         },

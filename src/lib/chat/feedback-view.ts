@@ -1,3 +1,4 @@
+import { AXIS_LABEL, type ExploreAxis } from "./explore";
 import type { FeedbackEvent } from "./preferences";
 
 /**
@@ -39,9 +40,18 @@ export function describeFeedback(e: FeedbackEvent): FeedbackLine {
         .map(won)
         .join(" · ");
       const picked = num(e.detail.chars);
+      // M1-17: 고른 답이 어느 축을 바꾼 후보였나(첫 답이면 "기본값")
+      const style = e.detail.style as Record<string, unknown> | null | undefined;
+      const axis = style && typeof style === "object" ? style.axis : undefined;
+      const why =
+        axis === undefined
+          ? ""
+          : axis === null
+            ? " · 기본값 답"
+            : ` · 바꾼 축: ${AXIS_LABEL[axis as ExploreAxis] ?? String(axis)}`;
       return {
         label,
-        text: `후보 ${candidates.length}개(${list}) 중 ${picked === null ? "하나" : won(picked)}를 골라 이어 감`,
+        text: `후보 ${candidates.length}개(${list}) 중 ${picked === null ? "하나" : won(picked)}를 골라 이어 감${why}`,
       };
     }
     case "edit":
