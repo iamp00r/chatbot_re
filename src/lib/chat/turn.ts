@@ -98,7 +98,7 @@ export async function loadTurnContext(
       : Promise.resolve({ data: null, error: null }),
     supabase
       .from("messages")
-      .select("seq, role, character_id, content")
+      .select("seq, role, character_id, content, edited_at")
       .eq("room_id", room.id)
       .eq("is_selected", true)
       .is("deleted_at", null)
@@ -163,6 +163,7 @@ export async function loadTurnContext(
       role: PromptMessage["role"];
       character_id: string | null;
       content: string;
+      edited_at: string | null;
     }[]
   )
     .map((m) => ({
@@ -170,6 +171,8 @@ export async function loadTurnContext(
       role: m.role,
       characterId: m.character_id,
       content: m.content,
+      // 사용자가 고친 답은 형식 감지(M1-14)의 신호
+      edited: m.edited_at !== null,
     }))
     .reverse();
 

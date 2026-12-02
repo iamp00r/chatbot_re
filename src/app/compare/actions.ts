@@ -110,10 +110,11 @@ export async function runCompareTurn(comparisonId: string, content: string): Pro
   const rows = await Promise.all(
     comparison.models.map(async (model, i) => {
       const label = labelOf(i);
-      const { modelId, reasoning } = parseCandidate(model);
+      const { modelId, reasoning, promptVersion } = parseCandidate(model);
       const prompt = buildComparePrompt(
         scenario,
         buildLabelHistory(scenario, turns, comparison.replies, label),
+        { promptVersion },
       );
       let replyText = "";
       try {

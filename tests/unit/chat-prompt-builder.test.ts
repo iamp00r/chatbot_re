@@ -4,6 +4,8 @@ import {
   buildChatPrompt,
   fillNames,
   MIN_HISTORY_MESSAGES,
+  CURRENT_PROMPT_VERSION,
+  TARGET_REPLY_CHARS,
   selectHistory,
   type PromptInput,
   type PromptMessage,
@@ -38,7 +40,8 @@ function base(overrides: Partial<PromptInput> = {}): PromptInput {
 describe("buildChatPrompt", () => {
   it("고정 영역: 플랫폼 규칙 → 작품 → 캐릭터 → 사용자 → 예시 대화 순서, 빈 칸은 뺀다", () => {
     const { instructions } = buildChatPrompt(base());
-    const order = ["규칙:", "<작품>", "<캐릭터>", "<사용자>", "<예시_대화>"].map((t) =>
+    // 블록 여는 태그는 줄 끝(규칙 문장 안의 "<사용자> 설정"과 구분)
+    const order = ["규칙:", "<작품>\n", "<캐릭터>\n", "<사용자>\n", "<예시_대화>\n"].map((t) =>
       instructions.indexOf(t),
     );
     expect(order.every((i) => i >= 0)).toBe(true);
@@ -104,6 +107,59 @@ describe("buildChatPrompt", () => {
     const { messages } = buildChatPrompt(base({ history: [] }));
     expect(messages).toHaveLength(1);
     expect(messages[0].role).toBe("user");
+  });
+});
+
+describe("프롬프트 버전 (M1-14)", () => {
+  const userMsg = (seq: number, content: string): PromptMessage => ({
+    seq,
+    role: "user",
+    characterId: null,
+    content,
+  });
+
+  it("기본은 지금 버전(v1)", () => {
+    expect(CURRENT_PROMPT_VERSION).toBe("v1");
+    expect(buildChatPrompt(base())).toEqual(buildChatPrompt(base({ promptVersion: "v1" })));
+  });
+
+  it("v0은 기준선 그대로: 형식 한 줄, OOC는 짧게, 넛지는 2~4문단", () => {
+    const { instructions, messages } = buildChatPrompt(base({ promptVersion: "v0" }));
+    expect(instructions).toContain(
+      "- 형식: 행동·표정·묘사는 *별표*로 감싸고, 대사는 그대로 쓴다. 한국어로 쓴다.",
+    );
+    expect(instructions).toContain("그때는 캐릭터에서 잠시 나와 짧게 답한다.");
+    expect(String(messages.at(-1)!.content)).toMatch(
+      /하윤의 대사·행동은 쓰지 않는다\. 2~4문단 안으로\.\)$/,
+    );
+  });
+
+  it("v1: 지문은 평서문, 대사는 따옴표 없이(기본), 길이는 글자 수만, OOC 부탁은 따른다", () => {
+    const { instructions, messages } = buildChatPrompt(base());
+    expect(instructions).toContain(
+      "- 형식: 행동·표정·묘사(지문)는 *별표* 안에 현재형 평서문('-다')으로 쓰고, 대사는 별표 밖에 따옴표 없이 쓴다. 한국어로 쓴다.",
+    );
+    expect(instructions).toContain("길이·전개에 대한 부탁이면 그대로 따른다");
+    const tail = String(messages.at(-1)!.content);
+    expect(tail).toContain("지문은 '-다'로 끝나는 평서문, 대사는 따옴표 없이.");
+    expect(tail).toContain(
+      `공백 포함 ${TARGET_REPLY_CHARS}자 안팎으로 쓰되, 하윤가 길이를 따로 부탁했으면`,
+    );
+    expect(tail).not.toContain("문단");
+  });
+
+  it("v1: 사용자가 대사를 큰따옴표로 쓰면 그 형식으로 바꾼다", () => {
+    const history = [
+      userMsg(1, '*문을 연다.* "안녕하세요, 메뉴 있어요?"'),
+      userMsg(2, '"유자차 한 잔 주세요."'),
+    ];
+    const { instructions, messages } = buildChatPrompt(base({ history }));
+    expect(instructions).toContain('대사는 큰따옴표("…")로 감싼다');
+    expect(String(messages.at(-1)!.content)).toContain("대사는 큰따옴표로.");
+    // v0은 감지하지 않는다
+    expect(buildChatPrompt(base({ history, promptVersion: "v0" })).instructions).not.toContain(
+      "큰따옴표",
+    );
   });
 });
 
