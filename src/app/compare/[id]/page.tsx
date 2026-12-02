@@ -5,9 +5,9 @@ import { Suspense } from "react";
 import { z } from "zod";
 
 import { CompareBoard, type BoardReply } from "@/components/compare/compare-board";
-import { CompareResults } from "@/components/compare/compare-results";
+import { CompareChecks, CompareResults } from "@/components/compare/compare-results";
 import { requireProfile } from "@/lib/auth/dal";
-import { summarize } from "@/lib/compare/compare";
+import { summarize, summarizeChecks } from "@/lib/compare/compare";
 import { getMyComparison } from "@/lib/compare/queries";
 import { getScenario } from "@/lib/compare/scenarios";
 
@@ -71,6 +71,14 @@ async function Comparison({ params }: { params: Promise<{ id: string }> }) {
         </p>
       </header>
       {revealed && <CompareResults summaries={summarize(comparison.models, comparison.replies)} />}
+      {revealed && (
+        <CompareChecks
+          checks={summarizeChecks(comparison.models, comparison.replies, {
+            userName: scenario.user.name,
+            charName: scenario.character.name,
+          })}
+        />
+      )}
       <CompareBoard
         comparisonId={comparison.id}
         revealed={revealed}

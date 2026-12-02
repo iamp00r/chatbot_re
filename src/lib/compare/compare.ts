@@ -4,6 +4,11 @@ import {
   type BuiltPrompt,
   type PromptMessage,
 } from "@/lib/chat/prompt-builder";
+import {
+  summarizeReplyChecks,
+  type ReplyCheckContext,
+  type RunCheckSummary,
+} from "@/lib/chat/reply-checks";
 import { parseModelId, type ModelId } from "@/lib/llm/config";
 import { estimateCostUsd, MODEL_PRICES, type ModelPrice } from "@/lib/llm/prices";
 
@@ -35,16 +40,14 @@ export type CompareReasoning = (typeof COMPARE_REASONING_LEVELS)[number];
 export const COMPARE_REASONING: CompareReasoning = CHAT_REASONING;
 
 /**
- * 기본 후보 4종 — 추론 실효성 비교(2026-12-01 사용자 결정).
- * 1차 비교(모델 5종, 추론 끔)로 기본 Gemini 3.5 Flash·선택 Claude Sonnet 5.5를 정했고,
- * 2차로 두 모델을 추론 끔/중간으로 나눠 추론이 답 품질을 올리는지 잰다.
- * 1차 후보: gemini-3.5-flash-lite, gemini-3.5-flash, claude-haiku-5-5, claude-sonnet-5-5, gpt-6-luna
+ * 기본 후보 2종 — 채팅에서 고를 수 있는 두 모델(M1-15), 채팅과 같은 추론(끔).
+ * M1-14 프롬프트 튜닝의 전·후를 이 둘로 잰다(2026-12-02).
+ * 지난 후보: 1차(모델 5종) gemini-3.5-flash-lite, gemini-3.5-flash, claude-haiku-5-5, claude-sonnet-5-5, gpt-6-luna,
+ * 2차(추론 실효성) gemini-3.5-flash·claude-sonnet-5-5 × 추론 none/medium.
  */
 export const DEFAULT_COMPARE_MODELS: CompareCandidate[] = [
-  "google:gemini-3.5-flash#none",
-  "google:gemini-3.5-flash#medium",
-  "anthropic:claude-sonnet-5-5#none",
-  "anthropic:claude-sonnet-5-5#medium",
+  "google:gemini-3.5-flash",
+  "anthropic:claude-sonnet-5-5",
 ];
 
 /** 후보 문자열 → 부를 모델과 추론 정도. 형식이 틀리면 오류 */
@@ -265,5 +268,26 @@ export function summarize(
       outputTokens: mine.reduce((a, r) => a + (r.outputTokens ?? 0), 0),
       costUsd,
     };
+  });
+}
+
+export type LabelChecks = { label: string; model: string; checks: RunCheckSummary };
+
+/**
+ * 후보마다 답 자동 검사(M1-14): 대사 따옴표, 존댓말 지문, 대사 도용 의심, 반복 표현, 길이.
+ * 점수(사람)와 따로 보여 준다. 지난 비교도 같은 코드로 다시 재므로 프롬프트를 고치기 전·후를 비교할 수 있다.
+ */
+export function summarizeChecks(
+  models: string[],
+  rows: Pick<CompareReplyRow, "turn" | "label" | "content" | "error">[],
+  ctx: ReplyCheckContext,
+): LabelChecks[] {
+  return models.map((model, i) => {
+    const label = labelOf(i);
+    const mine = rows
+      .filter((r) => r.label === label && !r.error)
+      .sort((a, b) => a.turn - b.turn)
+      .map((r) => ({ turn: r.turn, content: r.content }));
+    return { label, model, checks: summarizeReplyChecks(mine, ctx) };
   });
 }

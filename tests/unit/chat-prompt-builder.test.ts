@@ -4,6 +4,7 @@ import {
   buildChatPrompt,
   fillNames,
   MIN_HISTORY_MESSAGES,
+  REPLY_LENGTH_HINT,
   selectHistory,
   type PromptInput,
   type PromptMessage,
@@ -38,7 +39,8 @@ function base(overrides: Partial<PromptInput> = {}): PromptInput {
 describe("buildChatPrompt", () => {
   it("고정 영역: 플랫폼 규칙 → 작품 → 캐릭터 → 사용자 → 예시 대화 순서, 빈 칸은 뺀다", () => {
     const { instructions } = buildChatPrompt(base());
-    const order = ["규칙:", "<작품>", "<캐릭터>", "<사용자>", "<예시_대화>"].map((t) =>
+    // 블록 여는 태그는 줄 끝(규칙 문장 안의 "<사용자> 설정"과 구분)
+    const order = ["규칙:", "<작품>\n", "<캐릭터>\n", "<사용자>\n", "<예시_대화>\n"].map((t) =>
       instructions.indexOf(t),
     );
     expect(order.every((i) => i >= 0)).toBe(true);
@@ -104,6 +106,62 @@ describe("buildChatPrompt", () => {
     const { messages } = buildChatPrompt(base({ history: [] }));
     expect(messages).toHaveLength(1);
     expect(messages[0].role).toBe("user");
+  });
+});
+
+describe("M1-14 프롬프트 튜닝", () => {
+  it("규칙: 지문은 평서문·존댓말 금지, 대사 따옴표 금지와 예시, 반복·사용자 정보·사용자 쪽 사실", () => {
+    const { instructions } = buildChatPrompt(base());
+    expect(instructions).toContain("지문에는 존댓말('-습니다', '-요')을 쓰지 않는다");
+    expect(instructions).toContain("대사는 별표 밖에 따옴표 없이 그대로 쓴다");
+    expect(instructions).toMatch(/예: \*찻잔을 내려놓고 창밖을 본다\.\* 비는 곧 그칠 겁니다\./);
+    expect(instructions).toContain("답마다 되풀이하지 않는다");
+    expect(instructions).toContain("리아는 <사용자> 설정을 처음부터 아는 것이 아니다");
+    expect(instructions).toContain(
+      "하윤에 관한 사실(과거, 물건, 생각)은 하윤가 말한 것과 설정에 있는 것만",
+    );
+    expect(instructions).toContain("하윤가 머뭇거리거나 말이 없어도 대신 정하지 말고");
+    expect(instructions).toContain("길이·전개에 대한 부탁이면 그대로 따른다");
+  });
+
+  it("넛지: 형식·길이를 한 번 더, 반복 표현이 없으면 피할 표현 목록은 없다", () => {
+    const { messages } = buildChatPrompt(base());
+    const tail = String(messages.at(-1)!.content);
+    expect(tail).toContain("지문은 '-다'로 끝나는 평서문, 대사는 따옴표 없이");
+    expect(tail).toContain(
+      `${REPLY_LENGTH_HINT}로 쓰되 하윤가 길이를 따로 부탁했으면 그것을 따른다`,
+    );
+    expect(tail).not.toContain("최근 답에 자주 나온 표현");
+  });
+
+  it("넛지: 화자의 최근 답 3개에서 2번 이상 나온 지문 표현을 피하라고 한다", () => {
+    const reply = (seq: number, content: string): PromptMessage => ({
+      seq,
+      role: "character",
+      characterId: RIA,
+      content,
+    });
+    const user = (seq: number, content: string): PromptMessage => ({
+      seq,
+      role: "user",
+      characterId: null,
+      content,
+    });
+    const history = [
+      reply(1, "*잉크 자국을 문지른다.* 어서 오세요."), // 창(최근 3개) 밖이라 세지 않는다
+      user(2, "안녕하세요."),
+      reply(3, "*잉크 자국을 본다. 무표정하게 덧붙인다.* 네."),
+      user(4, "차 주세요."),
+      reply(5, "*무표정하게 덧붙인다.* 유자차뿐이에요."),
+      user(6, "좋아요."),
+      reply(7, "*찻잔을 내려놓는다.* 여기요."),
+      user(8, "고마워요."),
+    ];
+    const tail = String(buildChatPrompt(base({ history })).messages.at(-1)!.content);
+    expect(tail).toContain(
+      '최근 답에 자주 나온 표현("무표정하게 덧붙인다")은 이번에는 쓰지 않는다.',
+    );
+    expect(tail).not.toContain("잉크 자국을");
   });
 });
 

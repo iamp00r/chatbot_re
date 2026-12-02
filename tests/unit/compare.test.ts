@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { CHAT_MODELS } from "@/lib/chat/models";
+
 import { parseExampleDialogue } from "@/lib/characters/example-dialogue";
 import {
   buildComparePrompt,
@@ -12,15 +14,16 @@ import {
   parseCompareModels,
   shuffle,
   summarize,
+  summarizeChecks,
   type CompareReplyRow,
 } from "@/lib/compare/compare";
 import { DEMO_SCENARIO, getScenario } from "@/lib/compare/scenarios";
 
 describe("parseCompareModels", () => {
-  it("비우면 기본 후보 4종(Gemini Flash·Sonnet × 추론 끔/중간)", () => {
+  it("비우면 기본 후보 2종: 채팅에서 고를 수 있는 모델(M1-14 전·후 비교)", () => {
     expect(parseCompareModels(undefined)).toEqual(DEFAULT_COMPARE_MODELS);
     expect(parseCompareModels(" , ")).toEqual(DEFAULT_COMPARE_MODELS);
-    expect(DEFAULT_COMPARE_MODELS).toHaveLength(4);
+    expect(DEFAULT_COMPARE_MODELS).toEqual(CHAT_MODELS.map((m) => m.id));
   });
 
   it("쉼표로 나누고 공백을 정리한다", () => {
@@ -209,5 +212,26 @@ describe("summarize", () => {
     expect(a.overall).toBeNull();
     expect(a.avgTtftMs).toBeNull();
     expect(a.costUsd).toBe(0);
+  });
+});
+
+describe("summarizeChecks (M1-14)", () => {
+  it("후보(이름표)마다 오류 없는 답을 턴 순서로 검사한다", () => {
+    const rows = [
+      { turn: 2, label: "A", content: "*고개를 듭니다.* 네.", error: null },
+      { turn: 1, label: "A", content: "*책을 덮는다.* 어서 오세요.", error: null },
+      { turn: 1, label: "B", content: "", error: "timeout" },
+      { turn: 2, label: "B", content: '"그건 안 팝니다, 손님."', error: null },
+    ];
+    const [a, b] = summarizeChecks(["google:x", "google:y"], rows, {
+      userName: "한결",
+      charName: "서윤하",
+    });
+    expect(a).toMatchObject({ label: "A", model: "google:x" });
+    expect(a.checks.replies).toBe(2);
+    expect(a.checks.honorificNarration).toBe(1);
+    expect(a.checks.examples[0]).toEqual({ turn: 2, kind: "honorific", text: "고개를 듭니다." });
+    expect(b.checks.replies).toBe(1); // 오류 답은 뺀다
+    expect(b.checks.repliesWithQuotes).toBe(1);
   });
 });
