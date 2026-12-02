@@ -624,6 +624,24 @@ test("내 취향: OOC 부탁·고친 답이 기록되고, 잡힌 길이가 다�
   await room.getByRole("textbox", { name: "메시지" }).fill("유자차 주세요. <답을 짧게 해 줘>");
   await room.getByRole("button", { name: "보내기" }).click();
   await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  // 그 턴의 답부터 바로 반영(800 × 0.75). 검수에서 한 턴 늦게 반영되던 문제의 회귀 테스트
+  const dialog = page.getByRole("dialog", { name: "프롬프트 보기" });
+  const lastUserTurn = () =>
+    dialog
+      .getByRole("list", { name: "보낸 프롬프트" })
+      .getByRole("listitem", { name: /^user/ })
+      .last();
+  const openPrompt = async () => {
+    await items(page).last().getByRole("button", { name: "프롬프트" }).click();
+    await expect(async () => {
+      const retry = dialog.getByRole("button", { name: "다시 불러오기" });
+      if (await retry.isVisible()) await retry.click();
+      await expect(dialog.getByText("fake:e2e")).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
+  };
+  await openPrompt();
+  await expect(lastUserTurn()).toContainText("공백 포함 600자 안팎");
+  await page.keyboard.press("Escape");
   await items(page).last().getByRole("button", { name: "수정" }).click();
   const box = room.getByRole("textbox", { name: "메시지 고치기" });
   await box.fill("*찻잔을 내민다.* 여기요.");
@@ -650,19 +668,8 @@ test("내 취향: OOC 부탁·고친 답이 기록되고, 잡힌 길이가 다�
   await room.getByRole("textbox", { name: "메시지" }).fill("고마워요.");
   await room.getByRole("button", { name: "보내기" }).click();
   await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
-  await items(page).last().getByRole("button", { name: "프롬프트" }).click();
-  const dialog = page.getByRole("dialog", { name: "프롬프트 보기" });
-  await expect(async () => {
-    const retry = dialog.getByRole("button", { name: "다시 불러오기" });
-    if (await retry.isVisible()) await retry.click();
-    await expect(dialog.getByText("fake:e2e")).toBeVisible({ timeout: 1000 });
-  }).toPass({ timeout: 10_000 });
-  await expect(
-    dialog
-      .getByRole("list", { name: "보낸 프롬프트" })
-      .getByRole("listitem", { name: /^user/ })
-      .last(),
-  ).toContainText(`공백 포함 ${length}`);
+  await openPrompt();
+  await expect(lastUserTurn()).toContainText(`공백 포함 ${length}`);
   await page.keyboard.press("Escape");
 
   // 끄기 → 새로고침해도 꺼짐
