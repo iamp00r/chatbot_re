@@ -31,10 +31,12 @@ export const MIN_COMPARE_MODELS = 2;
 export const MAX_COMPARE_MODELS = COMPARE_LABELS.length;
 
 /**
- * 후보 하나 = `"공급사:모델명[#추론정도][@프롬프트버전]"`
+ * 후보 하나 = `"공급사:모델명[#추론정도][@프롬프트버전][~축=값…]"`
  * (예: `google:gemini-3.5-flash#medium`, `anthropic:claude-sonnet-5-5@v0`).
  * - `#` 뒤가 없으면 채팅과 같은 추론 정도(CHAT_REASONING). 같은 모델을 추론만 다르게 나란히 비교할 수 있다(M1-13)
  * - `@` 뒤가 없으면 지금 채팅이 쓰는 프롬프트(CURRENT_PROMPT_VERSION). 프롬프트 버전끼리 비교할 수 있다(M1-14)
+ * - `~` 뒤는 다시 생성 탐색 축(M1-17): `~pace=stay|advance`, `~dialogue=description|dialogue`, `~temp=0.7~1.3`.
+ *   넛지로 바꾸는 축이 실제로 답을 바꾸는지 기본값과 나란히 블라인드로 본다(예: `google:gemini-3.5-flash~pace=advance`)
  */
 export type CompareCandidate = string;
 
@@ -57,7 +59,49 @@ export const DEFAULT_COMPARE_MODELS: CompareCandidate[] = [
   "anthropic:claude-sonnet-5-5@v2",
 ];
 
-/** 후보 문자열 → 부를 모델, 추론 정도, 프롬프트 버전. 형식이 틀리면 오류 */
+/** 후보의 탐색 축 값(M1-17). 넛지 축은 단계(-1·1), 랜덤 정도는 그 값 */
+export type CandidateStyle = { pace?: -1 | 1; dialogue?: -1 | 1; temperature?: number };
+
+const STYLE_VALUES = {
+  pace: { stay: -1, advance: 1 },
+  dialogue: { description: -1, dialogue: 1 },
+} as const;
+
+function parseStyle(candidate: string, parts: string[]): { style: CandidateStyle; suffix: string } {
+  const style: CandidateStyle = {};
+  const out: string[] = [];
+  for (const raw of parts) {
+    const [key, value, ...rest] = raw.trim().split("=");
+    const v = value?.trim() ?? "";
+    if (rest.length > 0 || !v) {
+      throw new CompareConfigError(`후보 "${candidate}"의 "~${raw}"는 "~축=값" 형식이어야 합니다.`);
+    }
+    if (key === "pace" || key === "dialogue") {
+      const table: Record<string, -1 | 1> = STYLE_VALUES[key];
+      if (!(v in table) || key in style) {
+        throw new CompareConfigError(
+          `후보 "${candidate}"의 ${key}는 ${Object.keys(table).join(", ")} 중 하나를 한 번만 적습니다.`,
+        );
+      }
+      style[key] = table[v];
+      out.push(`${key}=${v}`);
+    } else if (key === "temp") {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0.5 || n > 1.5 || "temperature" in style) {
+        throw new CompareConfigError(`후보 "${candidate}"의 temp는 0.5~1.5 사이 숫자 하나입니다.`);
+      }
+      style.temperature = n;
+      out.push(`temp=${n}`);
+    } else {
+      throw new CompareConfigError(
+        `후보 "${candidate}"의 축은 pace, dialogue, temp 중 하나여야 합니다.`,
+      );
+    }
+  }
+  return { style, suffix: out.map((x) => `~${x}`).join("") };
+}
+
+/** 후보 문자열 → 부를 모델, 추론 정도, 프롬프트 버전, 탐색 축. 형식이 틀리면 오류 */
 export function parseCandidate(candidate: string): {
   candidate: CompareCandidate;
   modelId: ModelId;
@@ -65,8 +109,11 @@ export function parseCandidate(candidate: string): {
   /** 후보에 추론 정도를 적었는가(화면 표시용) */
   explicit: boolean;
   promptVersion: PromptVersion;
+  style: CandidateStyle;
 } {
-  const [base, version, ...more] = candidate.trim().split("@");
+  const [main, ...styleParts] = candidate.trim().split("~");
+  const { style, suffix: styleSuffix } = parseStyle(candidate, styleParts);
+  const [base, version, ...more] = main.split("@");
   if (more.length > 0) throw new CompareConfigError(`후보 "${candidate}"에 @이 두 번 있습니다.`);
   let promptVersion: PromptVersion = CURRENT_PROMPT_VERSION;
   let suffix = "";
@@ -86,11 +133,12 @@ export function parseCandidate(candidate: string): {
   const modelId = parseModelId(model).id;
   if (level === undefined) {
     return {
-      candidate: `${modelId}${suffix}`,
+      candidate: `${modelId}${suffix}${styleSuffix}`,
       modelId,
       reasoning: COMPARE_REASONING,
       explicit: false,
       promptVersion,
+      style,
     };
   }
   const reasoning = level.trim() as CompareReasoning;
@@ -100,19 +148,21 @@ export function parseCandidate(candidate: string): {
     );
   }
   return {
-    candidate: `${modelId}#${reasoning}${suffix}`,
+    candidate: `${modelId}#${reasoning}${suffix}${styleSuffix}`,
     modelId,
     reasoning,
     explicit: true,
     promptVersion,
+    style,
   };
 }
 
-/** 화면에 보일 후보 이름: `google:gemini-3.5-flash · 추론 medium · 프롬프트 v0` */
+/** 화면에 보일 후보 이름: `google:gemini-3.5-flash · 추론 medium · 프롬프트 v0 · pace=advance` */
 export function candidateName(candidate: string): string {
-  const [base, version] = candidate.split("@");
+  const [main, ...styles] = candidate.split("~");
+  const [base, version] = main.split("@");
   const [model, level] = base.split("#");
-  return [model, level && `추론 ${level}`, version && `프롬프트 ${version}`]
+  return [model, level && `추론 ${level}`, version && `프롬프트 ${version}`, ...styles]
     .filter(Boolean)
     .join(" · ");
 }
@@ -212,8 +262,14 @@ export function buildLabelHistory(
 export function buildComparePrompt(
   scenario: CompareScenario,
   history: PromptMessage[],
-  { historyBudget, promptVersion }: { historyBudget?: number; promptVersion?: PromptVersion } = {},
+  {
+    historyBudget,
+    promptVersion,
+    style,
+  }: { historyBudget?: number; promptVersion?: PromptVersion; style?: CandidateStyle } = {},
 ): BuiltPrompt {
+  // 축 넛지가 없으면 preferences를 넘기지 않는다(M1-14·16 비교와 같은 프롬프트)
+  const nudged = style && (style.pace !== undefined || style.dialogue !== undefined);
   return buildChatPrompt({
     story: scenario.story,
     speaker: scenario.character,
@@ -221,6 +277,7 @@ export function buildComparePrompt(
     history,
     historyBudget,
     promptVersion,
+    ...(nudged ? { preferences: { pace: style.pace, dialogue: style.dialogue } } : {}),
   });
 }
 

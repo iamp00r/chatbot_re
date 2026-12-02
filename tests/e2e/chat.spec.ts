@@ -685,3 +685,86 @@ test("내 취향: OOC 부탁·고친 답이 기록되고, 잡힌 길이가 다�
   await expect(prefs.getByText("아직 기록이 없어요")).toBeVisible();
   await expect(prefs.getByTestId("pref-length")).toHaveText("800자 안팎");
 });
+
+test("다시 생성 탐색: 후보는 길이·전개·대사 비율을 무작위로 바꾸고, '진행' 후보를 계속 고르면 그 방의 첫 답에 반영된다", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  // E2E 가짜 모델에서는 후보 난수가 (자리, 후보 번호)로만 정해져 실행마다 같은 후보가 나온다(generate route)
+  test.setTimeout(120_000);
+  await startRoom(page, context, baseURL!);
+  const room = shown(page);
+  const regen = () => room.getByRole("button", { name: "다시 생성" });
+  const dialog = page.getByRole("dialog", { name: "프롬프트 보기" });
+  const ADVANCE = "이번 답은 이야기를 한 걸음 진행시킨다";
+  const nudgeText = async () => {
+    await items(page).last().getByRole("button", { name: "프롬프트" }).click();
+    await expect(async () => {
+      const retry = dialog.getByRole("button", { name: "다시 불러오기" });
+      if (await retry.isVisible()) await retry.click();
+      await expect(dialog.getByText("fake:e2e")).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
+    const text = await dialog
+      .getByRole("list", { name: "보낸 프롬프트" })
+      .getByRole("listitem", { name: /^user/ })
+      .last()
+      .innerText();
+    await page.keyboard.press("Escape");
+    return text;
+  };
+  const send = async (text: string) => {
+    await room.getByRole("textbox", { name: "메시지" }).fill(text);
+    await room.getByRole("button", { name: "보내기" }).click();
+    await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  };
+  /** '진행' 후보가 나올 때까지 다시 생성(최대 9번). 나온 후보를 띄워 둔 채로 둔다 */
+  const regenerateUntilAdvance = async () => {
+    const counter = room.getByLabel("답 번호");
+    let n = (await counter.count()) ? Number((await counter.innerText()).split("/")[1]) : 1;
+    while (n < 10) {
+      await regen().click();
+      n += 1;
+      await expect(counter).toHaveText(`${n} / ${n}`);
+      if ((await nudgeText()).includes(ADVANCE)) return;
+    }
+    throw new Error("'진행' 후보가 나오지 않음");
+  };
+
+  await send("유자차 주세요.");
+  const first = await nudgeText();
+  expect(first).toContain("공백 포함 800자 안팎");
+  expect(first).not.toContain(ADVANCE);
+
+  // 후보는 첫 답과 넛지가 다르다(길이·전개·대사 비율 중 하나 이상)
+  await regen().click();
+  await expect(room.getByLabel("답 번호")).toHaveText("2 / 2");
+  expect(await nudgeText()).not.toBe(first);
+
+  // '진행' 후보를 골라 이어 가기를 반복하면 그 방의 첫 답 넛지에 '진행'이 들어간다
+  let applied = false;
+  for (let round = 0; round < 5 && !applied; round++) {
+    await regenerateUntilAdvance();
+    await send(`다음 이야기 ${round + 1}`);
+    applied = (await nudgeText()).includes(ADVANCE);
+  }
+  expect(applied).toBe(true);
+
+  const roomUrl = page.url();
+  await page.goto("/preferences");
+  const prefs = shown(page);
+  await expect(prefs.getByTestId("pref-room-style")).toContainText("전개 속도 한 걸음 진행");
+  await expect(prefs.getByTestId("feedback-list")).toContainText("한 걸음 진행");
+
+  // 다른 방의 첫 답에는 들어가지 않는다(전개는 방마다)
+  await page.goto(roomUrl.replace(/\/rooms\/.*/, "/stories"));
+  await shown(page)
+    .getByRole("link", { name: /비 오는 찻집/ })
+    .first()
+    .click();
+  await shown(page).getByRole("button", { name: "대화 시작" }).click();
+  await expect(page).toHaveURL(/\/rooms\/[0-9a-f-]{36}$/);
+  expect(page.url()).not.toBe(roomUrl);
+  await send("안녕하세요.");
+  expect(await nudgeText()).not.toContain(ADVANCE);
+});

@@ -123,6 +123,8 @@ function promptForLog(input: PromptInput, extra?: Record<string, unknown>) {
   return {
     instructions: input.instructions ?? null,
     ...(input.messages ? { messages: input.messages } : { prompt: input.prompt }),
+    // 준 랜덤 정도(M1-17). 주지 않았으면(모델 기본값) 남기지 않는다
+    ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
     ...extra,
   };
 }

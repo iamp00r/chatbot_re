@@ -110,11 +110,11 @@ export async function runCompareTurn(comparisonId: string, content: string): Pro
   const rows = await Promise.all(
     comparison.models.map(async (model, i) => {
       const label = labelOf(i);
-      const { modelId, reasoning, promptVersion } = parseCandidate(model);
+      const { modelId, reasoning, promptVersion, style } = parseCandidate(model);
       const prompt = buildComparePrompt(
         scenario,
         buildLabelHistory(scenario, turns, comparison.replies, label),
-        { promptVersion },
+        { promptVersion, style },
       );
       let replyText = "";
       try {
@@ -134,6 +134,8 @@ export async function runCompareTurn(comparisonId: string, content: string): Pro
                 ? MAX_OUTPUT_TOKENS
                 : MAX_OUTPUT_TOKENS + REASONING_OUTPUT_HEADROOM,
             reasoning,
+            // 탐색 축 랜덤 정도(M1-17, `~temp=`). 없으면 채팅 기본처럼 주지 않는다
+            temperature: style.temperature,
           },
           {
             onSettled: async (outcome) => {

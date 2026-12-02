@@ -1,3 +1,4 @@
+import { AXIS_LABEL, LEVEL_LABEL, levelOf } from "./explore";
 import type { FeedbackEvent } from "./preferences";
 
 /**
@@ -39,9 +40,10 @@ export function describeFeedback(e: FeedbackEvent): FeedbackLine {
         .map(won)
         .join(" · ");
       const picked = num(e.detail.chars);
+      const why = pickedStyleText(e.detail.style);
       return {
         label,
-        text: `후보 ${candidates.length}개(${list}) 중 ${picked === null ? "하나" : won(picked)}를 골라 이어 감`,
+        text: `후보 ${candidates.length}개(${list}) 중 ${picked === null ? "하나" : won(picked)}를 골라 이어 감${why}`,
       };
     }
     case "edit":
@@ -56,4 +58,27 @@ export function describeFeedback(e: FeedbackEvent): FeedbackLine {
     case "ooc":
       return { label, text: `<${e.afterText ?? ""}>` };
   }
+}
+
+/**
+ * 고른 답이 어떤 후보였나(M1-17). 무작위 후보면 그 답의 특성("짧게 · 한 걸음 진행 · 대사 위주"),
+ * 첫 답이면 "기본값 답". 고정 순서 시절 기록은 바꾼 특성 이름. 값이 없으면(M1-16 기록) 빈 글
+ */
+export function pickedStyleText(style: unknown): string {
+  if (!style || typeof style !== "object") return "";
+  const s = style as Record<string, unknown>;
+  if (s.axis === null) return " · 기본값 답";
+  if (s.axis !== "random") {
+    const label = AXIS_LABEL[s.axis as keyof typeof AXIS_LABEL] ?? String(s.axis);
+    return ` · 바꾼 축: ${label}`;
+  }
+  const parts: string[] = [];
+  const f = num(s.lengthFactor);
+  if (f !== null && f < 1) parts.push("짧게");
+  if (f !== null && f > 1) parts.push("길게");
+  for (const axis of ["pace", "dialogue"] as const) {
+    const v = num(s[axis]);
+    if (v !== null && levelOf(v) !== 0) parts.push(LEVEL_LABEL[axis][levelOf(v)]);
+  }
+  return parts.length ? ` · 고른 답: ${parts.join(" · ")}` : "";
 }

@@ -4,8 +4,9 @@ import { z } from "zod";
 
 import { getProfile, getSessionUser } from "@/lib/auth/dal";
 import { checkLimits, dailyTokenLimit } from "@/lib/chat/limits";
+import { seededRandom, styleForStorage } from "@/lib/chat/explore";
 import { roomChatModel } from "@/lib/chat/models";
-import { explorationTarget, NO_PREFERENCES } from "@/lib/chat/preferences";
+import { NO_PREFERENCES, replyStyleFor } from "@/lib/chat/preferences";
 import { buildChatPrompt, CHAT_REASONING, MAX_OUTPUT_TOKENS } from "@/lib/chat/prompt-builder";
 import {
   beginRegenerate,
@@ -18,6 +19,7 @@ import {
   TurnRuleError,
 } from "@/lib/chat/turn";
 import { LlmConfigError } from "@/lib/llm/config";
+import { isFakeLlmEnabled } from "@/lib/llm/fake-flag";
 import { stream } from "@/lib/llm/gateway";
 import { createClient } from "@/lib/supabase/server";
 
@@ -36,7 +38,8 @@ import { createClient } from "@/lib/supabase/server";
  *   프롬프트에는 그 seq 앞까지만 넣는다(다시 만들 답과 그 이전 변형은 보지 않는다).
  * 모델: 방이 고른 모델(`rooms.chat_model`, M1-15), 없으면 기본 모델. 로그(`generation_logs.model`)에 그대로 남는다.
  * 선호(M1-16): 사용자 반응 기록에서 잡은 목표 길이·지문 말투·대사 형식을 넛지에 넣는다("내 취향"에서 끄면 기본값).
- *   다시 생성한 후보는 목표 길이를 조금씩 달리 준다(탐색). 준 목표는 답의 `target_chars`에 남는다.
+ *   다시 생성한 후보는 길이·전개 속도·묘사/대사 비율을 각각 무작위로 준다(탐색, M1-17).
+ *   준 값은 답의 `target_chars`·`style`에 남고, 고른 답 기록(begin_turn)이 후보별 값을 모아 선호를 옮긴다.
  * 이어 말하기(continue, M3), 기억 검색·추출, 모더레이션은 뒤 단계.
  */
 
@@ -103,7 +106,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
   const now = new Date();
   // 선호(M1-16): 다시 생성은 새 기록이 생기지 않으니 함께 읽는다. 보내기는 begin_turn이 방금 남긴
   // 고른 답·OOC 기록까지 반영해야 하므로 그 뒤에 읽는다(검수에서 한 턴 늦게 반영되던 문제)
-  const earlyPrefs = body.mode === "regenerate" ? loadPreferences(supabase, user.id) : null;
+  const earlyPrefs =
+    body.mode === "regenerate" ? loadPreferences(supabase, user.id, room.id) : null;
   earlyPrefs?.catch(() => {}); // 아래에서 먼저 응답하고 끝나도 처리 안 된 거부로 남지 않게
   const [usage, turn] = await Promise.all([
     getTodayUsage(supabase, now),
@@ -158,18 +162,23 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
 
   let prefs: Awaited<ReturnType<typeof loadPreferences>>;
   try {
-    prefs = await (earlyPrefs ?? loadPreferences(supabase, user.id));
+    prefs = await (earlyPrefs ?? loadPreferences(supabase, user.id, room.id));
   } catch (error) {
     // 선호를 못 읽어도 답은 한다(기본값). 사용자 메시지는 이미 저장됐다
     console.error("[generate] 선호 읽기 실패", error);
     prefs = { enabled: false, learned: NO_PREFERENCES };
   }
 
-  // 목표 길이: 첫 답은 선호 길이, 다시 생성은 탐색(짧게·길게 번갈아). 선호를 끄면 늘 기본값
+  // 첫 답은 배운 기본값, 다시 생성은 길이·전개·대사 비율을 각각 무작위로(M1-17). 선호를 끄면 늘 기본값.
+  // 난수는 (방, 자리, 후보 번호)로 정한다. E2E 가짜 모델에서는 방 id를 빼 실행마다 같은 후보가 나오게 한다
   const learned = prefs.learned;
-  const targetChars = prefs.enabled
-    ? explorationTarget(learned.targetChars, target.variant)
-    : learned.targetChars;
+  const useModel = roomChatModel(room.chatModel);
+  const seed = `${isFakeLlmEnabled() ? "e2e" : room.id}:${target.seq}:${target.variant}`;
+  const style = replyStyleFor(learned, target.variant, {
+    enabled: prefs.enabled,
+    random: seededRandom(seed),
+  });
+  const targetChars = style.targetChars;
 
   // 5. 프롬프트 조립 (4. 기억 검색은 M2)
   const prompt = buildChatPrompt({
@@ -182,6 +191,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
       targetChars,
       narration: learned.narration,
       dialogueVotes: learned.dialogueVotes,
+      pace: style.pace,
+      dialogue: style.dialogue,
     },
   });
   const speakerId = speaker.id;
@@ -200,7 +211,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
         injectedEdgeIds: [],
         // 방이 고른 모델(M1-15). 허용 목록 밖이거나 비어 있으면 undefined → 기본 모델(LLM_CHAT_MODEL).
         // 매 턴 방에서 새로 읽으므로 대화 도중 바꾸면 다음 답(다시 생성 포함)부터 새 모델이 쓴다
-        useModel: roomChatModel(room.chatModel),
+        useModel,
       },
       {
         instructions: prompt.instructions,
@@ -224,6 +235,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
             content,
             presentCharacterIds,
             targetChars,
+            style: prefs.enabled ? styleForStorage(style) : null,
           });
           return replyId;
         },

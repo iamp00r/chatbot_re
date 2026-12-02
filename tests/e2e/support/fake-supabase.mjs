@@ -591,10 +591,12 @@ async function handleBeginTurn(req, res, claims) {
           variant: last.variant,
           chars: chars(last),
           target: last.target_chars ?? null,
+          style: last.style ?? null,
           candidates: cands.map((m) => ({
             variant: m.variant,
             chars: chars(m),
             target: m.target_chars ?? null,
+            style: m.style ?? null,
           })),
         },
       });
