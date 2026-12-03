@@ -14,9 +14,10 @@ import { loadMessages, type Db, type Exec } from "./store";
  * 흐름: 답 저장 → `after()`에서 추출 다음에 `runSummaryJobs` → 요약 위치 뒤 "확정된" 메시지(마지막 사용자 메시지까지,
  * 추출과 같은 기준)가 20개 이상이면 작업 등록 → 잡기 → LLM 1회(이전 요약 + 최대 30개) → 트랜잭션에서 저장.
  *
- * 저장: 잠기지 않았으면 `rooms.summary`, 사용자가 고쳐 잠겼으면 `rooms.summary_proposal`(제안)에만.
- * 둘 다 `summary_upto_seq`를 옮기고 스냅샷(`room_summaries`, 방마다 최근 10개)을 남긴다 — 되감기 때 복원용.
+ * 저장: `rooms.summary`와 `summary_upto_seq`를 옮기고 스냅샷(`room_summaries`, 방마다 최근 10개)을 남긴다 — 되감기 때 복원용.
  * 되감기는 진행 중인 요약 작업을 canceled로 바꾸므로, 그 사이에 끝난 결과는 버린다.
+ * 사용자가 고쳐 잠근 요약은 AI가 건드리지 않는다 — 잠긴 동안은 요약을 아예 부르지 않는다(제안도 없음, C1 검수 결정:
+ * 토큰 절약, 이상하면 사용자가 고친다). 잠금을 풀면 그때까지 쌓인 메시지를 고친 요약에 이어 요약한다.
  */
 
 /** 요약 위치 뒤 확정된 메시지가 이만큼 쌓이면 요약한다(M2-4 인수 조건). 환경 변수 SUMMARY_EVERY로 바꿀 수 있다 */
@@ -60,7 +61,6 @@ type SummaryRoom = {
   userName: string;
   summary: string;
   locked: boolean;
-  proposal: string | null;
   uptoSeq: number;
 };
 
@@ -71,11 +71,10 @@ async function loadSummaryRoom(db: Exec, roomId: string): Promise<SummaryRoom | 
     user_name: string;
     summary: string | null;
     locked: boolean | null;
-    proposal: string | null;
     upto: number;
   }>(
     db,
-    sql`select r.owner_id, s.title, r.summary, r.summary_locked as locked, r.summary_proposal as proposal,
+    sql`select r.owner_id, s.title, r.summary, r.summary_locked as locked,
                coalesce(r.summary_upto_seq, 0)::int as upto,
                coalesce(nullif(btrim(p.name), ''), pr.nickname, '나') as user_name
           from rooms r
@@ -91,7 +90,6 @@ async function loadSummaryRoom(db: Exec, roomId: string): Promise<SummaryRoom | 
     userName: r.user_name,
     summary: r.summary ?? "",
     locked: r.locked ?? false,
-    proposal: r.proposal,
     uptoSeq: r.upto,
   };
 }
@@ -113,7 +111,7 @@ async function pendingSummarySeqs(db: Exec, roomId: string, afterSeq: number): P
 
 export async function enqueueSummaryIfDue(db: Db, roomId: string): Promise<boolean> {
   const room = await loadSummaryRoom(db, roomId);
-  if (!room) return false;
+  if (!room || room.locked) return false;
   const seqs = await pendingSummarySeqs(db, roomId, room.uptoSeq);
   if (seqs.length < summaryEvery()) return false;
   const toSeq = seqs[Math.min(seqs.length, SUMMARY_MAX_MESSAGES) - 1];
@@ -167,11 +165,9 @@ export async function claimSummaryJob(db: Db, roomId: string): Promise<SummaryJo
 }
 
 export type SummaryOutcome =
-  | { status: "done"; text: string; proposed: boolean }
-  | { status: "canceled" }
-  | { status: "empty" };
+  { status: "done"; text: string } | { status: "canceled" } | { status: "empty" };
 
-/** 작업 하나: 이전 요약 + 대상 메시지 → LLM → 트랜잭션에서 저장(잠겼으면 제안) */
+/** 작업 하나: 이전 요약 + 대상 메시지 → LLM → 트랜잭션에서 저장(그 사이 잠겼으면 버림) */
 export async function runSummaryJob(deps: SummaryDeps, job: SummaryJob): Promise<SummaryOutcome> {
   const { db } = deps;
   const room = await loadSummaryRoom(db, job.roomId);
@@ -185,8 +181,12 @@ export async function runSummaryJob(deps: SummaryDeps, job: SummaryJob): Promise
     );
     return { status: "empty" };
   }
-  // 잠긴 요약이면 사용자가 고친 요약(+ 그 뒤 쌓인 제안)에 이어 쓴다
-  const previous = room.locked ? (room.proposal ?? room.summary) : room.summary;
+  if (room.locked) {
+    await db.execute(sql`update memory_jobs set status = 'canceled', locked_until = null,
+           error = 'canceled: summary locked' where id = ${job.id}`);
+    return { status: "canceled" };
+  }
+  const previous = room.summary;
   const prompt = buildSummaryPrompt({
     storyTitle: room.storyTitle,
     userName: room.userName,
@@ -225,15 +225,14 @@ export async function runSummaryJob(deps: SummaryDeps, job: SummaryJob): Promise
     if (!locked || current?.status !== "running" || locked.upto >= job.toSeq) {
       return { status: "canceled" } as const;
     }
-    // 잠금 여부는 지금 값으로(LLM을 기다리는 사이 사용자가 고쳤을 수 있다)
-    const proposed = locked.summary_locked ?? false;
-    if (proposed) {
-      await tx.execute(sql`update rooms set summary_proposal = ${text}, summary_upto_seq = ${job.toSeq}
-           where id = ${job.roomId}`);
-    } else {
-      await tx.execute(sql`update rooms set summary = ${text}, summary_proposal = null,
-             summary_upto_seq = ${job.toSeq} where id = ${job.roomId}`);
+    // LLM을 기다리는 사이 사용자가 고쳐 잠갔으면 버린다
+    if (locked.summary_locked) {
+      await tx.execute(sql`update memory_jobs set status = 'canceled', locked_until = null,
+             error = 'canceled: summary locked' where id = ${job.id}`);
+      return { status: "canceled" } as const;
     }
+    await tx.execute(sql`update rooms set summary = ${text}, summary_proposal = null,
+           summary_upto_seq = ${job.toSeq} where id = ${job.roomId}`);
     await tx.execute(sql`insert into room_summaries (room_id, upto_seq, text)
          values (${job.roomId}, ${job.toSeq}, ${text})`);
     await tx.execute(sql`delete from room_summaries where room_id = ${job.roomId} and id not in (
@@ -241,7 +240,7 @@ export async function runSummaryJob(deps: SummaryDeps, job: SummaryJob): Promise
             order by upto_seq desc, id desc limit ${SUMMARY_SNAPSHOTS_KEPT})`);
     await tx.execute(sql`update memory_jobs set status = 'done', locked_until = null, error = null
          where id = ${job.id}`);
-    return { status: "done", text, proposed } as const;
+    return { status: "done", text } as const;
   });
 }
 

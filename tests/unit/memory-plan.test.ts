@@ -261,7 +261,7 @@ describe("planExtraction", () => {
     expect(plan.dropped.map((d) => d.reason)).toEqual(["기존 관계와 같음", "같은 기억이 있음"]);
   });
 
-  it("잠긴 항목을 바꾸려 하면 제안으로만 남긴다", () => {
+  it("잠긴 항목을 바꾸려 하면 버린다(제안도 없음)", () => {
     const locked = state({
       edges: [
         {
@@ -314,9 +314,8 @@ describe("planExtraction", () => {
       },
       locked,
     );
-    expect(
-      plan.actions.map((a) => (a.type === "propose" ? `${a.op}:${a.targetId}` : a.type)),
-    ).toEqual(["update_node:ria", "update_edge:e1", "replace_memory:m1", "invalidate:m1"]);
+    expect(plan.actions).toEqual([]);
+    expect(plan.dropped.filter((d) => d.reason.startsWith("잠긴 항목"))).toHaveLength(4);
   });
 
   it("대체와 무효화가 같은 대상을 가리키면 대체만", () => {

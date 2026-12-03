@@ -8,7 +8,8 @@ import { nameKey, similarity } from "./trigram";
  * 하는 일
  * - 없는 참조(id·tempId) 버리기(환각 방지), 근거 seq를 이번 대상 메시지로 거르기
  * - 새 노드: 이름·별칭이 같거나(대소문자·공백 무시) trigram 유사도 0.8 이상인 노드가 있으면 그 노드로 잇기
- * - 잠긴 항목을 고치거나 대체·무효화하려 하면 적용하지 않고 "제안"(memory_ops.status='proposed')으로
+ * - 잠긴 항목(사용자가 고친 것)을 고치거나 대체·무효화하려 하면 버린다. 제안은 남기지 않는다(C1 검수 결정 —
+ *   이상하면 사용자가 표에서 직접 고친다)
  * - 관계: 같은 방향 관계가 이미 있으면 새 행을 만들고 옛 행을 대체(superseded) — 되감기로 되살릴 수 있게.
  *   호감도는 한 번에 ±20까지(관계 이름 자체가 바뀐 대체는 예외), "나 → 캐릭터"는 숫자 없이(묶음 A 결정)
  * - 같은 내용의 기억은 만들지 않기(NOOP), 길이·범위 맞추기
@@ -20,6 +21,8 @@ export const MEMORY_DUPLICATE_SIMILARITY = 0.9;
 export const AFFINITY_STEP_LIMIT = 20;
 /** 한 번의 추출에서 적용할 연산 수 상한(명세 `ops.max(25)`) */
 export const MAX_ACTIONS = 25;
+/** 잠긴 항목을 바꾸려 한 연산을 버린 이유(로그) */
+const LOCKED = "잠긴 항목 — 사용자가 고친 값 유지";
 
 const LIMITS = {
   name: 40,
@@ -113,15 +116,7 @@ export type PlanAction =
       supersedes: string | null;
       sourceSeqs: number[];
     }
-  | { type: "invalidate"; table: "memories" | "mem_edges"; id: string; reason: string }
-  | {
-      /** 잠긴 항목에 대한 변경 — 적용하지 않고 제안으로만 남긴다 */
-      type: "propose";
-      op: "update_node" | "update_edge" | "replace_memory" | "invalidate";
-      table: "mem_nodes" | "mem_edges" | "memories";
-      targetId: string;
-      after: Record<string, unknown>;
-    };
+  | { type: "invalidate"; table: "memories" | "mem_edges"; id: string; reason: string };
 
 export type Dropped = { what: string; reason: string };
 export type ExtractPlan = { actions: PlanAction[]; dropped: Dropped[] };
@@ -247,13 +242,7 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
       continue;
     }
     if (node.locked) {
-      actions.push({
-        type: "propose",
-        op: "update_node",
-        table: "mem_nodes",
-        targetId: node.id,
-        after: { summary: summaryChanged ? summary : undefined, attributes, addAliases },
-      });
+      drop(`노드 갱신 ${node.name}`, LOCKED);
       continue;
     }
     actions.push({
@@ -330,13 +319,7 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
       continue;
     }
     if (old?.locked) {
-      actions.push({
-        type: "propose",
-        op: "update_edge",
-        table: "mem_edges",
-        targetId: old.id,
-        after: { relation, description, affinity, sourceSeqs: seqsOf(raw.sourceSeqs) },
-      });
+      drop(`관계 ${raw.src}→${raw.dst}`, LOCKED);
       continue;
     }
     actions.push({
@@ -401,13 +384,7 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
     const importance = clamp(Math.round(raw.importance || 3), 1, 5);
     const sourceSeqs = seqsOf(raw.sourceSeqs);
     if (replaced?.locked) {
-      actions.push({
-        type: "propose",
-        op: "replace_memory",
-        table: "memories",
-        targetId: replaced.id,
-        after: { content, kind: raw.kind, importance, sourceSeqs },
-      });
+      drop(`기억 대체 ${raw.replacesMemoryId}`, LOCKED);
       continue;
     }
     seenContent.push(content);
@@ -440,7 +417,7 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
     const table = memory ? "memories" : "mem_edges";
     const reason = clip(raw.reason, LIMITS.reason);
     if (target.locked) {
-      actions.push({ type: "propose", op: "invalidate", table, targetId: id, after: { reason } });
+      drop(`무효화 ${raw.target}`, LOCKED);
       continue;
     }
     actions.push({ type: "invalidate", table, id, reason });

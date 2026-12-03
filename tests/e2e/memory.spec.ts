@@ -7,10 +7,10 @@ import { FAKE_SUPABASE_URL } from "./support/session";
 /**
  * 기억(M2 묶음 A~C1). E2E에는 추출 LLM·DB 함수가 없어 가짜 Supabase(fake-memory.mjs)가 모양만 흉내 낸다.
  * 규칙의 세부(되감기 무효화·제안 거둠 등)는 supabase/tests/*.test.sql이 검사한다.
- * 고정 기억·자동 추출·AI 제안은 /__e2e/memory_* 로 넣는다.
+ * 고정 기억·자동 추출은 /__e2e/memory_* 로 넣는다. 잠긴 항목은 자동 추출이 건드리지 않는다(제안도 없음 — 단위 테스트).
  */
 
-async function e2e(kind: "fixture" | "extract" | "proposal", body: Record<string, unknown>) {
+async function e2e(kind: "fixture" | "extract", body: Record<string, unknown>) {
   const res = await fetch(`${FAKE_SUPABASE_URL}/__e2e/memory_${kind}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -150,34 +150,6 @@ test("기억 표: 고치면 잠기고, 추가·지우기·되살리기", async (
   await page.getByRole("combobox", { name: "상태" }).selectOption("removed");
   await table.getByRole("button", { name: "찻집 고양이 이름은 모카다 되살리기" }).click();
   await expect(tab(page, /기억 3/)).toBeVisible();
-});
-
-/** M2-7: 잠긴 항목에는 AI가 제안만 남긴다 → 수락하면 바뀌고, 거절하면 그대로 */
-test("AI 제안: 잠긴 기억의 제안을 수락·거절", async ({ page, context, baseURL }) => {
-  const { roomId } = await seedRoom(page, context, baseURL!, { nickname: "손님" });
-  await e2e("fixture", { room_id: roomId });
-  await e2e("proposal", {
-    room_id: roomId,
-    match: "유자차",
-    content: "손님은 유자차보다 생강차를 좋아하게 됐다",
-  });
-  await e2e("proposal", { room_id: roomId, match: "모카", content: "찻집 고양이는 모카와 라떼다" });
-  await openMemory(page);
-
-  await tab(page, /AI 제안 2/).click();
-  const list = page.getByRole("list", { name: "AI 제안" });
-  const accept = list.getByRole("listitem").filter({ hasText: "생강차" });
-  await accept.getByRole("button", { name: "수락" }).click();
-  await expect(tab(page, /AI 제안 1/)).toBeVisible();
-  const reject = list.getByRole("listitem").filter({ hasText: "라떼" });
-  await reject.getByRole("button", { name: "거절" }).click();
-  await expect(tab(page, /AI 제안/)).toHaveCount(0);
-
-  await tab(page, /기억 2/).click();
-  const table = page.getByTestId("memory-table");
-  await expect(table).toContainText("손님은 유자차보다 생강차를 좋아하게 됐다");
-  await expect(table).toContainText("찻집 고양이 이름은 모카다");
-  await expect(table).not.toContainText("라떼");
 });
 
 /** M2-10: 답 뒤에 새로 정리된 기억이 있으면 알림 → 누르면 기억 표에서 그 항목을 강조 */

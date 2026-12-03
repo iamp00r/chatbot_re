@@ -12,7 +12,7 @@ import { getMyRoomTitle } from "@/lib/rooms/queries";
 export const metadata: Metadata = { title: "기억 · Loom" };
 
 /**
- * 기억 표(M2 묶음 C1, M2-6·7): 채팅 ⋮ "기억 보기"로 온다. 표에서 고치면 잠기고 AI는 제안만 한다.
+ * 기억 표(M2 묶음 C1, M2-6·7): 채팅 ⋮ "기억 보기"로 온다. 표에서 고치면 잠기고 AI는 그 항목을 바꾸지 않는다.
  * `?since=<기록 번호>`(새 기억 알림, M2-10)로 오면 그 뒤 자동 추출이 만든·바꾼 항목을 강조한다.
  */
 export default function RoomMemoryPage({ params, searchParams }: PageProps<"/rooms/[id]/memory">) {
@@ -52,7 +52,7 @@ async function Memory({
         </nav>
         <h1 className="text-xl font-semibold tracking-tight">기억 — {room.title}</h1>
         <p className="text-sm text-muted-foreground">
-          대화에서 뽑은 인물·관계·기억이에요. 고치면 잠겨서 AI는 바꾸지 않고 제안만 해요.
+          대화에서 뽑은 인물·관계·기억이에요. 고치거나 잠근 항목은 AI가 바꾸지 않아요.
         </p>
       </header>
       {result.ok ? (

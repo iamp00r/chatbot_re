@@ -70,15 +70,29 @@ export async function loadCanon(
   for (const c of characters) {
     const node = nodes.find((n) => n.character_id === c.id);
     if (!node)
-      inserts.push({ story_id: storyId, kind: "character", name: c.name, character_id: c.id });
+      inserts.push({
+        story_id: storyId,
+        kind: "character",
+        name: c.name,
+        character_id: c.id,
+        is_user: false,
+      });
     else if (node.name !== c.name) {
       await supabase.from("canon_nodes").update({ name: c.name }).eq("id", node.id);
       node.name = c.name;
     }
   }
   if (!nodes.some((n) => n.is_user)) {
-    inserts.push({ story_id: storyId, kind: "user", name: "나", is_user: true });
+    inserts.push({
+      story_id: storyId,
+      kind: "user",
+      name: "나",
+      character_id: null,
+      is_user: true,
+    });
   }
+  // 여러 행 insert는 supabase-js가 `columns=`(모든 행의 키 합)를 붙이고, PostgREST는 행에 없는 키를
+  // 기본값이 아니라 null로 채운다 → is_user(not null)가 빠진 행은 400. 그래서 행마다 키를 모두 적는다.
   if (inserts.length) {
     const { data: added, error: insError } = await supabase
       .from("canon_nodes")

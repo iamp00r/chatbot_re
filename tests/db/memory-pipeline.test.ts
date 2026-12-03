@@ -284,7 +284,7 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
     expect(old).toEqual({ status: "superseded", v: 10 });
   });
 
-  it("잠긴 항목은 바꾸지 않고 제안(proposed)으로 남긴다", async () => {
+  it("잠긴 항목은 바꾸지 않는다(제안도 남기지 않음)", async () => {
     await sql`update mem_edges set locked = true where room_id = ${roomId} and relation = '소꿉친구' and affinity = 80`;
     await addTurns(13, 18);
     const result: ExtractResult = {
@@ -306,10 +306,9 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
     const [edge] =
       await sql`select affinity, status from mem_edges where room_id = ${roomId} and locked`;
     expect(edge).toEqual({ affinity: 80, status: "active" });
-    const [op] =
-      await sql`select op, status, after from memory_ops where room_id = ${roomId} order by id desc limit 1`;
-    expect(op.op).toBe("update_edge");
-    expect(op.status).toBe("proposed");
+    const [{ n }] =
+      await sql`select count(*)::int as n from memory_ops where room_id = ${roomId} and status = 'proposed'`;
+    expect(n).toBe(0);
   });
 
   it("스키마가 두 번 틀리면 실패(failed), 다른 오류는 3회까지 재시도", async () => {

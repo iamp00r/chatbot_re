@@ -2,12 +2,11 @@
 // 실제 DB 함수의 "모양"만 흉내 낸다 — 규칙의 세부(되감기 무효화 등)는 supabase/tests/*.test.sql이 검사한다.
 //  - 방을 만들면 노드(등장 캐릭터·나) + 작품의 원작 기억(canon_*) 복사 (ensure_room_nodes)
 //  - room_memory_view(방, since) · room_memory_for_prompt · memory_items
-//  - save_memory_item · set_memory_item_state · resolve_memory_proposal (기억 표, 묶음 C1)
+//  - save_memory_item · set_memory_item_state (기억 표, 묶음 C1)
 //  - fork_room (여기서 갈라 시작): seq까지의 고른 메시지 + 유효한 기억 복사
 //  - GET memory_ops · memory_jobs (새 기억 알림): room_id eq, actor eq, id gt, status in, order id, limit
 //  - /rest/v1/canon_nodes · canon_edges · canon_memories : 작품 주인만 쓰기(RLS 흉내)
 //  - E2E 전용: /__e2e/memory_fixture(고정 기억), /__e2e/memory_extract(자동 추출 흉내),
-//    /__e2e/memory_proposal(잠긴 기억에 AI 제안)
 import { randomUUID } from "node:crypto";
 
 export function createFakeMemory({
@@ -174,7 +173,6 @@ export function createFakeMemory({
       confirmedSeq: users.length ? Math.max(...users) : null,
       summary: room.summary ?? "",
       summaryLocked: room.summary_locked ?? false,
-      summaryProposal: room.summary_proposal ?? null,
       summaryUptoSeq: 0,
       nodes: mem.nodes
         .filter((n) => n.status !== "merged")
@@ -195,16 +193,6 @@ export function createFakeMemory({
         .reverse()
         .sort((a, b) => rank(a.status) - rank(b.status))
         .map((m) => ({ ...m, sourceGone: gone(m) })),
-      proposals: mem.ops
-        .filter((o) => o.status === "proposed")
-        .map((o) => ({
-          id: o.id,
-          op: o.op,
-          table: o.target_table,
-          targetId: o.target_id,
-          after: o.after,
-          createdAt: o.created_at,
-        })),
       latestOpId: mem.ops.reduce((m, o) => Math.max(m, o.id), 0),
       highlightIds:
         since == null
@@ -286,21 +274,6 @@ export function createFakeMemory({
     mem.edges.push(e);
     op(room, { actor: "auto", op: "add_edge", target_table: "mem_edges", target_id: e.id });
     return { memoryId: m.id, edgeId: e.id };
-  }
-
-  /** 잠긴 기억에 AI 제안(replace_memory) — plan.ts가 잠긴 항목을 바꾸려 할 때와 같은 모양 */
-  function propose(room, match, content) {
-    const mem = ensureMem(room);
-    const m = mem.memories.find((x) => x.status === "active" && x.content.includes(match));
-    if (!m) return null;
-    return op(room, {
-      actor: "auto",
-      op: "replace_memory",
-      target_table: "memories",
-      target_id: m.id,
-      status: "proposed",
-      after: { content, kind: m.kind, importance: m.importance, sourceSeqs: [5] },
-    });
   }
 
   const listOf = (mem, table) =>
@@ -387,33 +360,6 @@ export function createFakeMemory({
       actor: "user",
       op: `user_${action}`,
       target_table: body.p_table,
-      target_id: item.id,
-    });
-    return send(res, 200, null);
-  }
-
-  function resolve(room, body, res) {
-    const mem = ensureMem(room);
-    const o = mem.ops.find((x) => x.id === Number(body.p_op_id) && x.status === "proposed");
-    if (!o) return bad(res, "이미 처리했거나 없는 제안이에요");
-    if (!body.p_accept) {
-      o.status = "rejected";
-      return send(res, 200, null);
-    }
-    const item = listOf(mem, o.target_table).find(
-      (x) => x.id === o.target_id && x.status === "active",
-    );
-    if (!item) return bad(res, "대상이 지워져 있어 적용할 수 없어요");
-    if (o.op === "invalidate") item.status = "invalidated";
-    else if (o.op === "replace_memory") Object.assign(item, { content: o.after.content });
-    else if (o.op === "update_edge")
-      Object.assign(item, { relation: o.after.relation, affinity: o.after.affinity });
-    else if (o.op === "update_node" && o.after.summary) item.summary = o.after.summary;
-    o.status = "applied";
-    op(room, {
-      actor: "user",
-      op: "accept_proposal",
-      target_table: o.target_table,
       target_id: item.id,
     });
     return send(res, 200, null);
@@ -506,7 +452,25 @@ export function createFakeMemory({
     if (req.method === "GET") return sendRows(req, res, filter(all()));
     if (req.method === "POST") {
       const body = await readBody(req);
-      const list = Array.isArray(body) ? body : [body];
+      // PostgREST: `columns=`가 있으면 행에 없는 키는 기본값이 아니라 null → not null 칸이면 400(23502)
+      const cols = (p.get("columns") ?? "")
+        .split(",")
+        .map((c) => c.replace(/"/g, ""))
+        .filter(Boolean);
+      const list = (Array.isArray(body) ? body : [body]).map((r) => ({
+        ...Object.fromEntries(cols.map((c) => [c, null])),
+        ...r,
+      }));
+      const notNull = {
+        nodes: ["kind", "name", "is_user"],
+        edges: ["src", "dst", "relation"],
+        memories: ["content", "kind"],
+      }[key];
+      if (list.some((r) => notNull.some((c) => c in r && r[c] === null)))
+        return send(res, 400, {
+          code: "23502",
+          message: "null value violates not-null constraint",
+        });
       if (list.some((r) => !owns(r.story_id)))
         return send(res, 403, {
           code: "42501",
@@ -555,12 +519,10 @@ export function createFakeMemory({
     forPrompt,
     fixture,
     extract,
-    propose,
     ownRoom,
     notFound,
     saveItem,
     setState,
-    resolve,
     fork,
     readOps,
     handleCanon,

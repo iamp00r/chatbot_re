@@ -111,9 +111,7 @@ describe.skipIf(!url)("줄거리 요약 (DB)", () => {
     await addTurns(20, 21); // 확정은 20(사용자)까지, 21은 아직 바뀔 수 있는 답
     const { model, prompts } = scriptedModel(["새 줄거리: 리아와 하준은 축제 전날 만났다."]);
     const out = await runSummaryJobs({ db, model, logWriter, retryDelayMs: 0 }, roomId);
-    expect(out).toEqual([
-      { status: "done", text: "리아와 하준은 축제 전날 만났다.", proposed: false },
-    ]);
+    expect(out).toEqual([{ status: "done", text: "리아와 하준은 축제 전날 만났다." }]);
     expect(await room()).toMatchObject({ summary: "리아와 하준은 축제 전날 만났다.", upto: 20 });
     expect(prompts[0]).toContain("[20] 하준: 메시지 20");
     expect(prompts[0]).not.toContain("메시지 21");
@@ -123,28 +121,24 @@ describe.skipIf(!url)("줄거리 요약 (DB)", () => {
     expect(snaps.map((s) => s.upto)).toEqual([20]);
   });
 
-  it("고쳐서 잠그면 다음 요약은 제안으로만, 이전 요약은 고친 글", async () => {
+  it("고쳐서 잠그면 잠긴 동안은 요약을 부르지 않는다(제안도 없음)", async () => {
     await asOwner((tx) => tx`select public.set_room_summary(${roomId}, '내가 고친 줄거리')`);
     await addTurns(22, 41); // 21~40 확정 = 20개
-    const { model, prompts } = scriptedModel(["리아와 하준은 시계탑에 올랐다."]);
+    const { model, calls } = scriptedModel(["리아와 하준은 시계탑에 올랐다."]);
     const out = await runSummaryJobs({ db, model, logWriter, retryDelayMs: 0 }, roomId);
-    expect(out[0]).toMatchObject({ status: "done", proposed: true });
-    expect(prompts[0]).toContain("내가 고친 줄거리");
+    expect(out).toEqual([]);
+    expect(calls()).toBe(0);
     expect(await room()).toMatchObject({
       summary: "내가 고친 줄거리",
       locked: true,
-      proposal: "리아와 하준은 시계탑에 올랐다.",
-      upto: 40,
+      proposal: null,
+      upto: 20,
     });
   });
 
-  it("되감으면 그 앞 스냅샷으로(잠겼으면 제안만)", async () => {
+  it("잠긴 요약은 되감아도 그대로", async () => {
     await asOwner((tx) => tx`select public.rewind_room(${roomId}, 30)`);
-    expect(await room()).toMatchObject({
-      summary: "내가 고친 줄거리",
-      proposal: "리아와 하준은 축제 전날 만났다.",
-      upto: 20,
-    });
+    expect(await room()).toMatchObject({ summary: "내가 고친 줄거리", locked: true, upto: 20 });
   });
 
   it("실패하면 다시 시도하고, 3회 실패하면 failed", async () => {

@@ -7,23 +7,16 @@ import {
   PlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
-  SparklesIcon,
   Trash2Icon,
   UnlinkIcon,
 } from "lucide-react";
 import { useMemo, useState, useTransition } from "react";
 
 import { getRoomMemory } from "@/app/rooms/actions";
-import {
-  resolveMemoryProposal,
-  saveMemoryItem,
-  setMemoryItemState,
-  type MemoryTable,
-} from "@/app/rooms/memory-actions";
+import { saveMemoryItem, setMemoryItemState, type MemoryTable } from "@/app/rooms/memory-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  describeProposal,
   formatAffinity,
   jobStatusText,
   MEMORY_KIND_LABEL,
@@ -31,7 +24,6 @@ import {
   messagesUntilNextExtract,
   NODE_KIND_LABEL,
   ORIGIN_LABEL,
-  type MemoryProposal,
   type MemoryView,
   type MemoryViewEdge,
   type MemoryViewMemory,
@@ -54,14 +46,13 @@ import { SummaryPanel } from "./summary-panel";
 
 /**
  * 기억 표(M2-6·M2-7, 묶음 C1): 채팅방의 기억·인물·관계·줄거리를 표로 보고 고친다.
- * - 고치거나 추가하면 그 항목은 잠긴다(🔒) — 이후 자동 추출은 그 항목을 바꾸지 못하고 "AI 제안"만 남긴다.
- * - AI 제안은 해당 행의 배지와 "AI 제안" 탭에서 수락(적용)·거절.
+ * - 고치거나 추가하면 그 항목은 잠긴다(🔒) — 이후 자동 추출은 그 항목을 바꾸지 않는다(제안도 없음, C1 검수 결정).
  * - 지우기는 무효로 바꾸는 것(휴지통) — 상태 필터 "지운·대체된 것"에서 되살린다.
  * - 새 기억 알림(M2-10)을 눌러 오면 since 뒤에 자동 추출이 만든·바꾼 항목을 강조한다.
  */
-type Tab = "memories" | "nodes" | "edges" | "summary" | "proposals";
+type Tab = "memories" | "nodes" | "edges" | "summary";
 type StatusFilter = "active" | "removed" | "all";
-type Expanded = { id: string; mode: "edit" | "proposals" } | null;
+type Expanded = { id: string } | null;
 
 export function MemoryBoard({ roomId, initialView }: { roomId: string; initialView: MemoryView }) {
   const [view, setView] = useState(initialView);
@@ -99,14 +90,6 @@ export function MemoryBoard({ roomId, initialView }: { roomId: string; initialVi
     await refresh();
     return null;
   };
-  const resolve = async (opId: number, accept: boolean) => {
-    const r = await resolveMemoryProposal(roomId, opId, accept);
-    if (!r.ok) return r.error;
-    await refresh();
-    return null;
-  };
-
-  const proposalsOf = (id: string) => view.proposals.filter((p) => p.targetId === id);
   const activeNodes = view.nodes.filter((n) => n.status === "active");
   const nodeOptions: NodeOption[] = activeNodes.map((n) => ({
     id: n.id,
@@ -118,8 +101,6 @@ export function MemoryBoard({ roomId, initialView }: { roomId: string; initialVi
     view,
     save,
     setState,
-    resolve,
-    proposalsOf,
     nodeOptions,
     nameOf,
     highlight,
@@ -131,7 +112,6 @@ export function MemoryBoard({ roomId, initialView }: { roomId: string; initialVi
     ["edges", `관계 ${view.edges.filter((e) => e.status === "active").length}`],
     ["summary", "줄거리"],
   ];
-  if (view.proposals.length) tabs.push(["proposals", `AI 제안 ${view.proposals.length}`]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -147,10 +127,8 @@ export function MemoryBoard({ roomId, initialView }: { roomId: string; initialVi
             aria-selected={tab === key}
             size="sm"
             variant={tab === key ? "secondary" : "ghost"}
-            className={cn(key === "proposals" && "text-amber-700 dark:text-amber-400")}
             onClick={() => setTab(key)}
           >
-            {key === "proposals" && <SparklesIcon />}
             {label}
           </Button>
         ))}
@@ -178,9 +156,6 @@ export function MemoryBoard({ roomId, initialView }: { roomId: string; initialVi
         {tab === "summary" && (
           <SummaryPanel roomId={roomId} view={view} onChanged={() => void refresh()} />
         )}
-        {tab === "proposals" && (
-          <ProposalList proposals={view.proposals} view={view} onResolve={resolve} />
-        )}
       </div>
     </div>
   );
@@ -194,8 +169,6 @@ type TabContext = {
     id: string,
     action: "delete" | "restore" | "lock" | "unlock",
   ) => Promise<string | null>;
-  resolve: (opId: number, accept: boolean) => Promise<string | null>;
-  proposalsOf: (id: string) => MemoryProposal[];
   nodeOptions: NodeOption[];
   nameOf: (id: string) => string;
   highlight: Set<string>;
@@ -273,12 +246,11 @@ function ItemBadges({
   );
 }
 
-/** 행 끝의 도구: AI 제안 배지·고치기·잠금·지우기/되살리기 */
+/** 행 끝의 도구: 고치기·잠금·지우기/되살리기 */
 function RowActions({
   table,
   item,
   label,
-  proposals,
   expanded,
   onExpand,
   setState,
@@ -287,7 +259,6 @@ function RowActions({
   table: MemoryTable;
   item: { id: string; status: string; locked: boolean };
   label: string;
-  proposals: number;
   expanded: Expanded;
   onExpand: (e: Expanded) => void;
   setState: TabContext["setState"];
@@ -307,25 +278,11 @@ function RowActions({
       if (failed) setError(failed);
     });
   };
-  const toggle = (mode: "edit" | "proposals") =>
-    onExpand(expanded?.id === item.id && expanded.mode === mode ? null : { id: item.id, mode });
+  const toggle = () => onExpand(expanded?.id === item.id ? null : { id: item.id });
   const active = item.status === "active";
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex items-center gap-0.5">
-        {proposals > 0 && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-7 border-amber-300 px-2 text-xs text-amber-700 dark:text-amber-400"
-            aria-expanded={expanded?.id === item.id && expanded.mode === "proposals"}
-            onClick={() => toggle("proposals")}
-          >
-            <SparklesIcon />
-            AI 제안{proposals > 1 ? ` ${proposals}` : ""}
-          </Button>
-        )}
         {active && (
           <Button
             type="button"
@@ -334,7 +291,7 @@ function RowActions({
             className="size-7"
             aria-label={`${label} 고치기`}
             title="고치기(고치면 잠겨요)"
-            onClick={() => toggle("edit")}
+            onClick={toggle}
           >
             <PencilIcon />
           </Button>
@@ -347,7 +304,7 @@ function RowActions({
             className="size-7"
             aria-label={item.locked ? `${label} 잠금 풀기` : `${label} 잠그기`}
             title={
-              item.locked ? "잠금 풀기 — AI가 다시 고칠 수 있어요" : "잠그기 — AI는 제안만 해요"
+              item.locked ? "잠금 풀기 — AI가 다시 고칠 수 있어요" : "잠그기 — AI가 바꾸지 않아요"
             }
             disabled={pending}
             onClick={() => run(item.locked ? "unlock" : "lock")}
@@ -390,80 +347,6 @@ function RowActions({
         </p>
       )}
     </div>
-  );
-}
-
-function ProposalList({
-  proposals,
-  view,
-  onResolve,
-}: {
-  proposals: MemoryProposal[];
-  view: MemoryView;
-  onResolve: TabContext["resolve"];
-}) {
-  if (!proposals.length) return <p className="text-sm text-muted-foreground">AI 제안이 없어요.</p>;
-  return (
-    <ul className="flex flex-col gap-2" aria-label="AI 제안">
-      {proposals.map((p) => (
-        <ProposalItem key={p.id} proposal={p} view={view} onResolve={onResolve} />
-      ))}
-    </ul>
-  );
-}
-
-function ProposalItem({
-  proposal,
-  view,
-  onResolve,
-}: {
-  proposal: MemoryProposal;
-  view: MemoryView;
-  onResolve: TabContext["resolve"];
-}) {
-  const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
-  const text = describeProposal(proposal, view) ?? "(대상을 찾을 수 없는 제안)";
-  const run = (accept: boolean) => {
-    setError(null);
-    startTransition(async () => {
-      const failed = await onResolve(proposal.id, accept);
-      if (failed) setError(failed);
-    });
-  };
-  return (
-    <li className="flex flex-col gap-1 rounded-md border border-dashed border-amber-300 p-2">
-      <p className="text-sm">{text}</p>
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-muted-foreground">
-          잠긴 항목이라 AI가 바꾸지 않고 제안만 남겼어요
-        </span>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className="ml-auto h-7"
-          disabled={pending}
-          onClick={() => run(false)}
-        >
-          거절
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          className="h-7"
-          disabled={pending}
-          onClick={() => run(true)}
-        >
-          수락
-        </Button>
-      </div>
-      {error && (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      )}
-    </li>
   );
 }
 
@@ -585,7 +468,6 @@ function MemoriesTab({ ctx }: { ctx: TabContext }) {
           table="memories"
           item={row.original}
           label={row.original.content.slice(0, 20)}
-          proposals={ctx.proposalsOf(row.original.id).length}
           expanded={expanded}
           onExpand={setExpanded}
           setState={ctx.setState}
@@ -702,22 +584,18 @@ function MemoriesTab({ ctx }: { ctx: TabContext }) {
             ? "조건에 맞는 기억이 없어요."
             : "아직 뽑힌 기억이 없어요. 대화가 6메시지 쌓일 때마다 정리해요."
         }
-        renderExpanded={(m) =>
-          expanded?.mode === "edit" ? (
-            <MemoryForm
-              initial={toValue(m)}
-              nodes={nodeOptions}
-              onCancel={() => setExpanded(null)}
-              onSave={async (v) => {
-                const failed = await ctx.save("memories", m.id, toData(v));
-                if (!failed) setExpanded(null);
-                return failed;
-              }}
-            />
-          ) : (
-            <ProposalList proposals={ctx.proposalsOf(m.id)} view={view} onResolve={ctx.resolve} />
-          )
-        }
+        renderExpanded={(m) => (
+          <MemoryForm
+            initial={toValue(m)}
+            nodes={nodeOptions}
+            onCancel={() => setExpanded(null)}
+            onSave={async (v) => {
+              const failed = await ctx.save("memories", m.id, toData(v));
+              if (!failed) setExpanded(null);
+              return failed;
+            }}
+          />
+        )}
       />
     </div>
   );
@@ -791,7 +669,6 @@ function NodesTab({ ctx }: { ctx: TabContext }) {
           table="mem_nodes"
           item={row.original}
           label={row.original.name}
-          proposals={ctx.proposalsOf(row.original.id).length}
           expanded={expanded}
           onExpand={setExpanded}
           setState={ctx.setState}
@@ -855,21 +732,17 @@ function NodesTab({ ctx }: { ctx: TabContext }) {
         expandedId={expanded?.id}
         rowClassName={(n) => rowTone(highlight, n)}
         empty="조건에 맞는 인물·장소가 없어요."
-        renderExpanded={(n) =>
-          expanded?.mode === "edit" ? (
-            <NodeForm
-              initial={toValue(n)}
-              onCancel={() => setExpanded(null)}
-              onSave={async (v) => {
-                const failed = await ctx.save("mem_nodes", n.id, toData(v, n));
-                if (!failed) setExpanded(null);
-                return failed;
-              }}
-            />
-          ) : (
-            <ProposalList proposals={ctx.proposalsOf(n.id)} view={view} onResolve={ctx.resolve} />
-          )
-        }
+        renderExpanded={(n) => (
+          <NodeForm
+            initial={toValue(n)}
+            onCancel={() => setExpanded(null)}
+            onSave={async (v) => {
+              const failed = await ctx.save("mem_nodes", n.id, toData(v, n));
+              if (!failed) setExpanded(null);
+              return failed;
+            }}
+          />
+        )}
       />
     </div>
   );
@@ -952,7 +825,6 @@ function EdgesTab({ ctx }: { ctx: TabContext }) {
           table="mem_edges"
           item={row.original}
           label={`${row.original.srcName} → ${row.original.dstName}`}
-          proposals={ctx.proposalsOf(row.original.id).length}
           expanded={expanded}
           onExpand={setExpanded}
           setState={ctx.setState}
@@ -1015,27 +887,23 @@ function EdgesTab({ ctx }: { ctx: TabContext }) {
         expandedId={expanded?.id}
         rowClassName={(e) => rowTone(highlight, e)}
         empty={view.edges.length ? "조건에 맞는 관계가 없어요." : "아직 정리된 관계가 없어요."}
-        renderExpanded={(e) =>
-          expanded?.mode === "edit" ? (
-            <EdgeForm
-              initial={toValue(e)}
-              nodes={nodeOptions}
-              isNew={false}
-              onCancel={() => setExpanded(null)}
-              onSave={async (v) => {
-                const failed = await ctx.save("mem_edges", e.id, {
-                  relation: v.relation,
-                  description: v.description,
-                  affinity: v.affinity,
-                });
-                if (!failed) setExpanded(null);
-                return failed;
-              }}
-            />
-          ) : (
-            <ProposalList proposals={ctx.proposalsOf(e.id)} view={view} onResolve={ctx.resolve} />
-          )
-        }
+        renderExpanded={(e) => (
+          <EdgeForm
+            initial={toValue(e)}
+            nodes={nodeOptions}
+            isNew={false}
+            onCancel={() => setExpanded(null)}
+            onSave={async (v) => {
+              const failed = await ctx.save("mem_edges", e.id, {
+                relation: v.relation,
+                description: v.description,
+                affinity: v.affinity,
+              });
+              if (!failed) setExpanded(null);
+              return failed;
+            }}
+          />
+        )}
       />
     </div>
   );

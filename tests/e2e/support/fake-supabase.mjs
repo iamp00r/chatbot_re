@@ -20,8 +20,8 @@
 // - POST   /rest/v1/rpc/rewind_room : 되감기(함수 흉내, M1-9)
 // - POST   /rest/v1/rpc/toggle_like : 답 좋아요 누르기·취소(함수 흉내, M1-18)
 // - 기억(M2 묶음 A~C1)은 fake-memory.mjs: room_memory_view · room_memory_for_prompt · memory_items ·
-//   save_memory_item · set_memory_item_state · resolve_memory_proposal · fork_room · GET memory_ops·memory_jobs ·
-//   canon_nodes·canon_edges·canon_memories · /__e2e/memory_fixture·memory_extract·memory_proposal(E2E 전용)
+//   save_memory_item · set_memory_item_state · fork_room · GET memory_ops·memory_jobs ·
+//   canon_nodes·canon_edges·canon_memories · /__e2e/memory_fixture·memory_extract(E2E 전용)
 // - GET·DELETE /rest/v1/feedback_events : 본인 반응 기록(M1-16). 기록은 begin_turn·edit_message·delete_message·rewind_room 흉내가 남긴다
 // - PATCH  /rest/v1/profiles      : 본인 행의 learn_preferences(M1-16 "내 취향" 켜기/끄기)
 // - GET    /rest/v1/generation_logs : 본인 로그(owner_id)·본인 방 로그만, `eq`·`gte` 필터, order=created_at.desc, limit
@@ -673,10 +673,7 @@ function handleSummaryEdit(pathname, body, res, claims) {
       return send(res, 400, { code: "22001", message: "줄거리는 800자까지입니다" });
     room.summary = text;
     room.summary_locked = true;
-    room.summary_proposal = null;
   } else {
-    room.summary = room.summary_proposal ?? room.summary ?? "";
-    room.summary_proposal = null;
     room.summary_locked = false;
   }
   return send(res, 200, null);
@@ -1158,7 +1155,7 @@ const server = createServer(async (req, res) => {
     return send(res, 201, { id });
   }
   if (url.pathname.startsWith("/__e2e/memory_") && req.method === "POST") {
-    // E2E 전용(추출 LLM이 없다): fixture = 고정 기억, extract = 자동 추출 흉내, proposal = 잠긴 기억에 AI 제안
+    // E2E 전용(추출 LLM이 없다): fixture = 고정 기억, extract = 자동 추출 흉내
     const body = await readBody(req);
     const room = rooms.get(body.room_id);
     if (!room) return send(res, 404, { message: "no room" });
@@ -1168,10 +1165,6 @@ const server = createServer(async (req, res) => {
       return send(res, 201, { ok: true });
     }
     if (kind === "extract") return send(res, 201, mem.extract(room));
-    if (kind === "proposal") {
-      const op = mem.propose(room, body.match, body.content);
-      return op ? send(res, 201, { id: op.id }) : send(res, 404, { message: "no memory" });
-    }
   }
 
   if (url.pathname === "/auth/v1/user" && req.method === "GET") {
@@ -1291,7 +1284,6 @@ const server = createServer(async (req, res) => {
       "/rest/v1/rpc/unlock_room_summary",
       "/rest/v1/rpc/save_memory_item",
       "/rest/v1/rpc/set_memory_item_state",
-      "/rest/v1/rpc/resolve_memory_proposal",
       "/rest/v1/rpc/fork_room",
       "/rest/v1/memory_ops",
       "/rest/v1/memory_jobs",
@@ -1324,7 +1316,6 @@ const server = createServer(async (req, res) => {
       [
         "/rest/v1/rpc/save_memory_item",
         "/rest/v1/rpc/set_memory_item_state",
-        "/rest/v1/rpc/resolve_memory_proposal",
         "/rest/v1/rpc/fork_room",
       ].includes(url.pathname) &&
       req.method === "POST"
@@ -1335,7 +1326,6 @@ const server = createServer(async (req, res) => {
       if (!room) mem.notFound(res);
       else if (fn === "save_memory_item") mem.saveItem(room, body, res);
       else if (fn === "set_memory_item_state") mem.setState(room, body, res);
-      else if (fn === "resolve_memory_proposal") mem.resolve(room, body, res);
       else mem.fork(room, body, res);
     } else if (
       (url.pathname === "/rest/v1/memory_ops" || url.pathname === "/rest/v1/memory_jobs") &&

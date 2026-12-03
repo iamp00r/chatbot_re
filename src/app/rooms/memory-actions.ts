@@ -11,7 +11,6 @@ import { createClient } from "@/lib/supabase/server";
  * memory_ops(사용자에게는 읽기 전용)에 기록을 남긴다(security definer). 입력 검사는 여기서 한 번, DB가 한 번 더.
  *  - saveMemoryItem: 추가·고치기 → 자동 잠금 (M2-6)
  *  - setMemoryItemState: 지우기·되살리기·잠그기·잠금 풀기
- *  - resolveMemoryProposal: AI 제안 수락·거절 (M2-7)
  *  - getMemoryNews: 답 뒤 새 기억 알림 (M2-10)
  *  - forkRoomAt: 여기서 갈라 시작 (M2-15)
  */
@@ -123,28 +122,6 @@ export async function setMemoryItemState(
   if (error) {
     if (error.code !== "22023") console.error("[memory] 상태 바꾸기 실패", error);
     return { ok: false, error: messageOf(error, "바꾸지 못했어요. 잠시 뒤 다시 시도하세요.") };
-  }
-  return { ok: true };
-}
-
-export async function resolveMemoryProposal(
-  roomId: string,
-  opId: number,
-  accept: boolean,
-): Promise<MemoryActionResult> {
-  await requireProfile();
-  if (!idSchema.safeParse(roomId).success || !Number.isSafeInteger(opId) || opId < 1) {
-    return { ok: false, error: "잘못된 요청이에요." };
-  }
-  const supabase = await createClient();
-  const { error } = await supabase.rpc("resolve_memory_proposal", {
-    p_room_id: roomId,
-    p_op_id: opId,
-    p_accept: accept === true,
-  });
-  if (error) {
-    if (error.code !== "22023") console.error("[memory] 제안 처리 실패", error);
-    return { ok: false, error: messageOf(error, "처리하지 못했어요. 잠시 뒤 다시 시도하세요.") };
   }
   return { ok: true };
 }

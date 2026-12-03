@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * 기억 표의 공통 표(TanStack Table v9). 정렬(머리 칸을 누르면 오름·내림)과 열 필터(부르는 쪽이 값을 넘김).
- * 행 아래에 펼친 칸(고치기 폼·AI 제안)을 끼워 넣을 수 있다. 좁은 화면에서는 가로로 스크롤한다.
+ * 행 아래에 펼친 칸(고치기 폼)을 끼워 넣을 수 있다. 좁은 화면에서는 가로로 스크롤한다.
  */
 export const tableFeaturesSet = tableFeatures({
   columnFilteringFeature,

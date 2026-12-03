@@ -415,7 +415,7 @@ export async function toggleRoomLike(roomId: string, messageId: string): Promise
 export type RoomMemoryResult = { ok: true; view: MemoryView } | { ok: false; error: string };
 
 /**
- * 기억 표(M2 묶음 C1, 묶음 A "기억 보기"에서 시작): 이 방의 인물·관계(호감도)·기억(지운·대체된 것 포함)·AI 제안·추출 상태.
+ * 기억 표(M2 묶음 C1, 묶음 A "기억 보기"에서 시작): 이 방의 인물·관계(호감도)·기억(지운·대체된 것 포함)·추출 상태.
  * since를 주면 그 기록 번호 뒤에 자동 추출이 만든·바꾼 항목 id(highlightIds)도 함께(새 기억 알림 → 강조, M2-10).
  * DB 함수 room_memory_view(security invoker)라 RLS가 내 방만 보여 준다(남의 방이면 null → 찾을 수 없음).
  */
@@ -439,7 +439,7 @@ export type SummaryActionResult = { ok: true } | { ok: false; error: string };
 const SUMMARY_MAX = 800;
 
 /**
- * 줄거리 고치기(M2-4): 고치면 잠긴다 — 이후 자동 요약은 덮어쓰지 않고 "AI 제안"으로만 쌓인다(명세 §6.6).
+ * 줄거리 고치기(M2-4): 고치면 잠긴다 — 잠긴 동안 자동 요약은 돌지 않는다(명세 §6.6, C1 검수에서 제안 없앰).
  * DB 함수 set_room_summary(security invoker, 내 방만).
  */
 export async function saveRoomSummary(roomId: string, text: string): Promise<SummaryActionResult> {
@@ -460,7 +460,10 @@ export async function saveRoomSummary(roomId: string, text: string): Promise<Sum
   return { ok: true };
 }
 
-/** 줄거리 잠금 풀기: 쌓인 AI 제안이 있으면 그것으로 바꾸고, 다음 요약부터 AI가 다시 고친다 */
+/**
+ * 줄거리 잠금 풀기: 다음 요약부터 AI가 고친 줄거리에 이어 쓴다.
+ * (DB 함수는 묶음 B의 `summary_proposal`이 있으면 그것으로 바꾸지만, 이제 앱이 제안을 쓰지 않아 늘 비어 있다)
+ */
 export async function unlockRoomSummary(roomId: string): Promise<SummaryActionResult> {
   await requireProfile();
   if (!idSchema.safeParse(roomId).success) return { ok: false, error: "채팅방을 찾을 수 없어요." };
