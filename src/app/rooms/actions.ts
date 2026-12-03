@@ -15,6 +15,7 @@ import {
 import { chatModelLabel, isChatModelId } from "@/lib/chat/models";
 import { toPromptTrace, type GenerationLogRow, type PromptTrace } from "@/lib/chat/trace";
 import { displayRoomTitle, normalizeRoomTitle } from "@/lib/rooms/fields";
+import type { MemoryView } from "@/lib/memory/view";
 import { readVariants, type RoomVariant } from "@/lib/rooms/queries";
 import { createClient } from "@/lib/supabase/server";
 
@@ -389,4 +390,23 @@ export async function toggleRoomLike(roomId: string, messageId: string): Promise
     console.error("[rooms] 좋아요 실패", error);
     return { ok: false, error: "좋아요를 저장하지 못했어요. 잠시 뒤 다시 시도하세요." };
   }
+}
+
+export type RoomMemoryResult = { ok: true; view: MemoryView } | { ok: false; error: string };
+
+/**
+ * 기억 보기(간단, M2 묶음 A): 이 방에 쌓인 인물·관계(호감도)·기억과 추출 상태. 읽기 전용.
+ * DB 함수 room_memory_view(security invoker)라 RLS가 내 방만 보여 준다(남의 방이면 null → 찾을 수 없음).
+ */
+export async function getRoomMemory(roomId: string): Promise<RoomMemoryResult> {
+  await requireProfile();
+  if (!idSchema.safeParse(roomId).success) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("room_memory_view", { p_room_id: roomId });
+  if (error) {
+    console.error("[rooms] 기억 읽기 실패", error);
+    return { ok: false, error: "기억을 읽지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+  if (!data) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  return { ok: true, view: data as MemoryView };
 }

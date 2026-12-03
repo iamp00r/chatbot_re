@@ -1,10 +1,11 @@
 "use client";
 
-import { EllipsisVerticalIcon, PencilIcon, Trash2Icon } from "lucide-react";
+import { BrainIcon, EllipsisVerticalIcon, PencilIcon, Trash2Icon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { deleteRoom, renameRoom, setRoomChatModel } from "@/app/rooms/actions";
+import { MemoryViewDialog } from "@/components/chat/memory-view";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -34,6 +35,7 @@ import { ROOM_TITLE_MAX } from "@/lib/rooms/fields";
  * - 지우기: 확인 창. 지우면 목록은 새로 읽고, 채팅 화면에서는 목록(/rooms)으로 간다.
  * - 답할 모델(M1-15, 채팅 화면만 `chatModel`을 넘긴다): 고르면 바로 저장하고 화면을 새로 읽는다.
  *   대화 도중에도 바꿀 수 있고, 다음 답(다시 생성 포함)부터 새 모델이 답한다.
+ * - 기억 보기(M2 묶음 A, 채팅 화면만 — `chatModel`을 넘길 때): 읽기 전용 인물·관계·기억 목록.
  */
 export function RoomMenu({
   roomId,
@@ -56,6 +58,7 @@ export function RoomMenu({
 }) {
   const router = useRouter();
   const [renaming, setRenaming] = useState(false);
+  const [viewingMemory, setViewingMemory] = useState(false);
   const [pending, startTransition] = useTransition();
 
   const onDelete = () => {
@@ -113,6 +116,10 @@ export function RoomMenu({
           </DropdownMenuItem>
           {chatModel && (
             <>
+              <DropdownMenuItem onSelect={() => setViewingMemory(true)}>
+                <BrainIcon />
+                기억 보기
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuLabel>답할 모델</DropdownMenuLabel>
               <DropdownMenuRadioGroup value={chatModel.id ?? ""} onValueChange={onPickModel}>
@@ -129,6 +136,9 @@ export function RoomMenu({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      {viewingMemory && (
+        <MemoryViewDialog roomId={roomId} onClose={() => setViewingMemory(false)} />
+      )}
       {renaming && (
         <RenameDialog
           roomId={roomId}

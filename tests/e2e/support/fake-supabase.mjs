@@ -19,6 +19,8 @@
 // - POST   /rest/v1/rpc/edit_message · delete_message : 메시지 수정·삭제(함수 흉내, M1-8)
 // - POST   /rest/v1/rpc/rewind_room : 되감기(함수 흉내, M1-9)
 // - POST   /rest/v1/rpc/toggle_like : 답 좋아요 누르기·취소(함수 흉내, M1-18)
+// - POST   /rest/v1/rpc/room_memory_view : 기억 보기(M2 묶음 A). 본인 방만. E2E에는 추출(DB)이 없어
+//   start_room이 만드는 기본 노드(등장 캐릭터·나)만 보이고 관계·기억은 비어 있다(함수 흉내)
 // - GET·DELETE /rest/v1/feedback_events : 본인 반응 기록(M1-16). 기록은 begin_turn·edit_message·delete_message·rewind_room 흉내가 남긴다
 // - PATCH  /rest/v1/profiles      : 본인 행의 learn_preferences(M1-16 "내 취향" 켜기/끄기)
 // - GET    /rest/v1/generation_logs : 본인 로그(owner_id)·본인 방 로그만, `eq`·`gte` 필터, order=created_at.desc, limit
@@ -640,6 +642,43 @@ async function handleBeginTurn(req, res, claims) {
 
 /** edit_message 함수 흉내(M1-8): 활성 메시지만, 빈 글·글자 수, 같은 내용이면 그대로 */
 /** toggle_like 흉내(M1-18): 모델이 만든 캐릭터 답(인트로 제외)에 좋아요를 누르거나 취소 */
+/** room_memory_view 흉내: 기본 노드(등장 캐릭터 + 나)만. 남의 방이면 null(RLS) */
+function handleRoomMemoryView(body, res, claims) {
+  const room = rooms.get(body?.p_room_id);
+  if (!room || room.owner_id !== claims.sub) return send(res, 200, null);
+  const persona = room.persona_id ? personas.get(room.persona_id) : null;
+  const userName = persona?.name ?? profiles.get(room.owner_id)?.nickname ?? "나";
+  const node = (id, kind, name) => ({
+    id,
+    kind,
+    name,
+    aliases: [],
+    summary: "",
+    attributes: {},
+    origin: "canon",
+    locked: false,
+    sourceSeqs: [],
+  });
+  const active = roomMessages.filter(
+    (m) => m.room_id === room.id && m.is_selected && m.deleted_at == null,
+  );
+  return send(res, 200, {
+    extractedUptoSeq: 0,
+    lastSeq: active.length ? Math.max(...active.map((m) => Number(m.seq))) : null,
+    confirmedSeq: active.some((m) => m.role === "user")
+      ? Math.max(...active.filter((m) => m.role === "user").map((m) => Number(m.seq)))
+      : null,
+    nodes: [
+      ...room.participants.map((cid) => node(cid, "character", characters.get(cid)?.name ?? "?")),
+      node(`user-${room.id}`, "user", userName),
+    ],
+    edges: [],
+    memories: [],
+    proposals: 0,
+    lastJob: null,
+  });
+}
+
 async function handleToggleLike(req, res, claims) {
   const body = await readBody(req);
   const room = rooms.get(body?.p_room_id);
@@ -1211,6 +1250,7 @@ const server = createServer(async (req, res) => {
       "/rest/v1/rpc/rewind_room",
       "/rest/v1/rpc/toggle_like",
       "/rest/v1/rpc/list_my_rooms",
+      "/rest/v1/rpc/room_memory_view",
       "/rest/v1/generation_logs",
     ].includes(url.pathname)
   ) {
@@ -1227,6 +1267,8 @@ const server = createServer(async (req, res) => {
       await handleRewind(req, res, claims);
     } else if (url.pathname === "/rest/v1/rpc/toggle_like" && req.method === "POST") {
       await handleToggleLike(req, res, claims);
+    } else if (url.pathname === "/rest/v1/rpc/room_memory_view" && req.method === "POST") {
+      handleRoomMemoryView(await readBody(req), res, claims);
     } else if (url.pathname === "/rest/v1/rpc/list_my_rooms" && req.method === "POST") {
       await handleListMyRooms(req, res, claims);
     } else if (url.pathname.startsWith("/rest/v1/rpc/") && !url.pathname.endsWith("start_room")) {

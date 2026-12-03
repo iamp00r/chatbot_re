@@ -23,7 +23,7 @@ create table if not exists auth.users (
   email text
 );
 
--- Supabase와 같은 방식: 요청의 JWT claims에서 sub를 읽는다
+-- Supabase와 같은 방식: 요청의 JWT claims에서 sub를 읽는다(빈 값이면 null — 트랜잭션에서 설정했다가 끝난 연결)
 create or replace function auth.uid()
 returns uuid
 language sql stable
@@ -31,7 +31,7 @@ as $$
   select nullif(
     coalesce(
       current_setting('request.jwt.claim.sub', true),
-      (current_setting('request.jwt.claims', true)::jsonb ->> 'sub')
+      (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')
     ),
     ''
   )::uuid;
