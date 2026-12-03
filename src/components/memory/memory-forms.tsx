@@ -352,7 +352,11 @@ export function NodeForm({
       </div>
       <label className="flex flex-col gap-1 text-sm">
         별칭(쉼표로 구분)
-        <Input value={aliases} onChange={(e) => setAliases(e.target.value)} placeholder="리아쨩, 꽃집 딸" />
+        <Input
+          value={aliases}
+          onChange={(e) => setAliases(e.target.value)}
+          placeholder="리아쨩, 꽃집 딸"
+        />
       </label>
       <label className="flex flex-col gap-1 text-sm">
         설명

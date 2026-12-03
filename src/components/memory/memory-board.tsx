@@ -108,7 +108,11 @@ export function MemoryBoard({ roomId, initialView }: { roomId: string; initialVi
 
   const proposalsOf = (id: string) => view.proposals.filter((p) => p.targetId === id);
   const activeNodes = view.nodes.filter((n) => n.status === "active");
-  const nodeOptions: NodeOption[] = activeNodes.map((n) => ({ id: n.id, name: n.name, kind: n.kind }));
+  const nodeOptions: NodeOption[] = activeNodes.map((n) => ({
+    id: n.id,
+    name: n.name,
+    kind: n.kind,
+  }));
   const nameOf = (id: string) => view.nodes.find((n) => n.id === id)?.name ?? "(지운 인물)";
   const ctx: TabContext = {
     view,
@@ -292,7 +296,10 @@ function RowActions({
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const run = (action: "delete" | "restore" | "lock" | "unlock") => {
-    if (action === "delete" && !window.confirm(`"${label}"을(를) 지울까요? 지운 항목은 되살릴 수 있어요.`))
+    if (
+      action === "delete" &&
+      !window.confirm(`"${label}"을(를) 지울까요? 지운 항목은 되살릴 수 있어요.`)
+    )
       return;
     setError(null);
     startTransition(async () => {
@@ -339,7 +346,9 @@ function RowActions({
             variant="ghost"
             className="size-7"
             aria-label={item.locked ? `${label} 잠금 풀기` : `${label} 잠그기`}
-            title={item.locked ? "잠금 풀기 — AI가 다시 고칠 수 있어요" : "잠그기 — AI는 제안만 해요"}
+            title={
+              item.locked ? "잠금 풀기 — AI가 다시 고칠 수 있어요" : "잠그기 — AI는 제안만 해요"
+            }
             disabled={pending}
             onClick={() => run(item.locked ? "unlock" : "lock")}
           >
@@ -439,7 +448,13 @@ function ProposalItem({
         >
           거절
         </Button>
-        <Button type="button" size="sm" className="h-7" disabled={pending} onClick={() => run(true)}>
+        <Button
+          type="button"
+          size="sm"
+          className="h-7"
+          disabled={pending}
+          onClick={() => run(true)}
+        >
           수락
         </Button>
       </div>
@@ -894,7 +909,9 @@ function EdgesTab({ ctx }: { ctx: TabContext }) {
             <span className={cn("font-medium", e.status !== "active" && "line-through")}>
               {e.relation}
             </span>
-            {e.description && <span className="text-xs text-muted-foreground">{e.description}</span>}
+            {e.description && (
+              <span className="text-xs text-muted-foreground">{e.description}</span>
+            )}
             <ItemBadges item={e} isNew={highlight.has(e.id)} />
           </div>
         );

@@ -422,7 +422,8 @@ export type RoomMemoryResult = { ok: true; view: MemoryView } | { ok: false; err
 export async function getRoomMemory(roomId: string, since?: number): Promise<RoomMemoryResult> {
   await requireProfile();
   if (!idSchema.safeParse(roomId).success) return { ok: false, error: "채팅방을 찾을 수 없어요." };
-  const p_since = typeof since === "number" && Number.isSafeInteger(since) && since >= 0 ? since : null;
+  const p_since =
+    typeof since === "number" && Number.isSafeInteger(since) && since >= 0 ? since : null;
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("room_memory_view", { p_room_id: roomId, p_since });
   if (error) {

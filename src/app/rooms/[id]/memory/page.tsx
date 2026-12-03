@@ -38,7 +38,8 @@ async function Memory({
   const room = await getMyRoomTitle(user.id, id);
   if (!room) notFound();
   const rawSince = (await searchParams).since;
-  const since = typeof rawSince === "string" && /^\d+$/.test(rawSince) ? Number(rawSince) : undefined;
+  const since =
+    typeof rawSince === "string" && /^\d+$/.test(rawSince) ? Number(rawSince) : undefined;
   const result = await getRoomMemory(id, since);
 
   return (

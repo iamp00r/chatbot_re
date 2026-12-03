@@ -259,7 +259,11 @@ export async function getMyRoomTitle(
     .maybeSingle();
   if (error) throw new Error(`채팅방을 읽지 못했습니다: ${error.message}`);
   if (!data) return null;
-  const row = data as unknown as { id: string; title: string | null; stories: { title: string } | null };
+  const row = data as unknown as {
+    id: string;
+    title: string | null;
+    stories: { title: string } | null;
+  };
   return { id: row.id, title: displayRoomTitle(row.title, row.stories?.title ?? null) };
 }
 

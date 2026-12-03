@@ -73,7 +73,11 @@ export async function saveMemoryItem(
 ): Promise<SaveMemoryResult> {
   await requireProfile();
   const t = tableSchema.safeParse(table);
-  if (!idSchema.safeParse(roomId).success || !t.success || (id !== null && !idSchema.safeParse(id).success)) {
+  if (
+    !idSchema.safeParse(roomId).success ||
+    !t.success ||
+    (id !== null && !idSchema.safeParse(id).success)
+  ) {
     return { ok: false, error: "잘못된 요청이에요." };
   }
   const parsed = DATA_SCHEMA[t.data].safeParse(data);
@@ -146,8 +150,7 @@ export async function resolveMemoryProposal(
 }
 
 export type MemoryNewsResult =
-  | { ok: true; latestOpId: number; news: MemoryNews; pending: boolean }
-  | { ok: false };
+  { ok: true; latestOpId: number; news: MemoryNews; pending: boolean } | { ok: false };
 
 /**
  * 새 기억 알림(M2-10): since 뒤의 자동 추출 기록을 센다. pending = 추출 작업이 대기·진행 중.
@@ -178,9 +181,18 @@ export async function getMemoryNews(roomId: string, since: number): Promise<Memo
       .limit(1),
   ]);
   if (ops.error || jobs.error) return { ok: false };
-  const rows = (ops.data ?? []) as { id: number; op: string; target_table: string; status: string }[];
+  const rows = (ops.data ?? []) as {
+    id: number;
+    op: string;
+    target_table: string;
+    status: string;
+  }[];
   const latest = rows.reduce((m, r) => Math.max(m, Number(r.id)), since);
-  const list: MemoryNewsOp[] = rows.map((r) => ({ op: r.op, table: r.target_table, status: r.status }));
+  const list: MemoryNewsOp[] = rows.map((r) => ({
+    op: r.op,
+    table: r.target_table,
+    status: r.status,
+  }));
   return {
     ok: true,
     latestOpId: latest,

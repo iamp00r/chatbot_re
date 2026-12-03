@@ -169,14 +169,16 @@ export function describeProposal(p: MemoryProposal, view: MemoryView): string | 
   if (p.table === "memories") {
     const m = view.memories.find((x) => x.id === p.targetId);
     if (!m) return null;
-    if (p.op === "invalidate") return `기억 지우기: "${m.content}"${a.reason ? ` — ${str(a.reason)}` : ""}`;
+    if (p.op === "invalidate")
+      return `기억 지우기: "${m.content}"${a.reason ? ` — ${str(a.reason)}` : ""}`;
     return `기억 바꾸기: "${m.content}" → "${str(a.content)}"`;
   }
   if (p.table === "mem_edges") {
     const e = view.edges.find((x) => x.id === p.targetId);
     if (!e) return null;
     const head = `${e.srcName} → ${e.dstName}`;
-    if (p.op === "invalidate") return `관계 지우기: ${head} ${e.relation}${a.reason ? ` — ${str(a.reason)}` : ""}`;
+    if (p.op === "invalidate")
+      return `관계 지우기: ${head} ${e.relation}${a.reason ? ` — ${str(a.reason)}` : ""}`;
     const aff = typeof a.affinity === "number" ? `(호감 ${formatAffinity(a.affinity)})` : "";
     const desc = str(a.description) ? ` · ${str(a.description)}` : "";
     return `관계 바꾸기: ${head} ${e.relation} → ${str(a.relation) || e.relation}${aff}${desc}`;
@@ -185,7 +187,8 @@ export function describeProposal(p: MemoryProposal, view: MemoryView): string | 
   if (!n) return null;
   const parts: string[] = [];
   if (str(a.summary)) parts.push(`설명 "${str(a.summary)}"`);
-  const attrs = a.attributes && typeof a.attributes === "object" ? Object.entries(a.attributes) : [];
+  const attrs =
+    a.attributes && typeof a.attributes === "object" ? Object.entries(a.attributes) : [];
   if (attrs.length) parts.push(attrs.map(([k, v]) => `${k}: ${String(v)}`).join(", "));
   const aliases = Array.isArray(a.addAliases) ? a.addAliases.map(String) : [];
   if (aliases.length) parts.push(`별칭 ${aliases.join(", ")}`);
