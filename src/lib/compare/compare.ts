@@ -13,9 +13,16 @@ import {
   type RunCheckSummary,
 } from "@/lib/chat/reply-checks";
 import { parseModelId, type ModelId } from "@/lib/llm/config";
+import {
+  CURRENT_MEMORY_FORMAT,
+  formatMemoryBlock,
+  MEMORY_FORMATS,
+  retrieveMemories,
+  type MemoryFormat,
+} from "@/lib/memory/retrieve";
 import { estimateCostUsd, MODEL_PRICES, type ModelPrice } from "@/lib/llm/prices";
 
-import type { CompareScenario } from "./scenarios";
+import { DEMO_SCENARIO, MEMORY_SCENARIO, type CompareScenario } from "./scenarios";
 
 /**
  * 모델 블라인드 비교(M1-13)의 순수 로직. DB·LLM 없이 테스트한다.
@@ -37,6 +44,7 @@ export const MAX_COMPARE_MODELS = COMPARE_LABELS.length;
  * - `@` 뒤가 없으면 지금 채팅이 쓰는 프롬프트(CURRENT_PROMPT_VERSION). 프롬프트 버전끼리 비교할 수 있다(M1-14)
  * - `~` 뒤는 다시 생성 탐색 축(M1-17): `~pace=stay|advance`, `~dialogue=description|dialogue`, `~temp=0.7~1.3`.
  *   넛지로 바꾸는 축이 실제로 답을 바꾸는지 기본값과 나란히 블라인드로 본다(예: `google:gemini-3.5-flash~pace=advance`)
+ * - `~mem=yaml|prose|none`(M2 묶음 B): 기억 블록 모양. 후보 중 하나라도 `~mem=`이 있으면 기억 시나리오로 비교한다
  */
 export type CompareCandidate = string;
 
@@ -60,7 +68,15 @@ export const DEFAULT_COMPARE_MODELS: CompareCandidate[] = [
 ];
 
 /** 후보의 탐색 축 값(M1-17). 넛지 축은 단계(-1·1), 랜덤 정도는 그 값 */
-export type CandidateStyle = { pace?: -1 | 1; dialogue?: -1 | 1; temperature?: number };
+export type CandidateStyle = {
+  pace?: -1 | 1;
+  dialogue?: -1 | 1;
+  temperature?: number;
+  /** 기억 블록 모양(M2 묶음 B). none = 기억·줄거리 없이 */
+  memory?: MemoryFormat | "none";
+};
+
+const MEMORY_STYLE_VALUES = [...MEMORY_FORMATS, "none"] as const;
 
 const STYLE_VALUES = {
   pace: { stay: -1, advance: 1 },
@@ -92,9 +108,17 @@ function parseStyle(candidate: string, parts: string[]): { style: CandidateStyle
       }
       style.temperature = n;
       out.push(`temp=${n}`);
+    } else if (key === "mem") {
+      if (!(MEMORY_STYLE_VALUES as readonly string[]).includes(v) || "memory" in style) {
+        throw new CompareConfigError(
+          `후보 "${candidate}"의 mem은 ${MEMORY_STYLE_VALUES.join(", ")} 중 하나를 한 번만 적습니다.`,
+        );
+      }
+      style.memory = v as CandidateStyle["memory"];
+      out.push(`mem=${v}`);
     } else {
       throw new CompareConfigError(
-        `후보 "${candidate}"의 축은 pace, dialogue, temp 중 하나여야 합니다.`,
+        `후보 "${candidate}"의 축은 pace, dialogue, temp, mem 중 하나여야 합니다.`,
       );
     }
   }
@@ -278,7 +302,47 @@ export function buildComparePrompt(
     historyBudget,
     promptVersion,
     ...(nudged ? { preferences: { pace: style.pace, dialogue: style.dialogue } } : {}),
+    ...compareMemory(scenario, history, style?.memory),
   });
+}
+
+/**
+ * 기억 시나리오면 채팅과 같은 검색(retrieveMemories)으로 고르고 후보의 모양으로 넣는다(M2 묶음 B).
+ * 기억이 없는 시나리오나 `~mem=none`이면 아무것도 넣지 않는다.
+ */
+function compareMemory(
+  scenario: CompareScenario,
+  history: PromptMessage[],
+  format: CandidateStyle["memory"],
+): { memory?: { summary: string; block: string | null } } {
+  const source = scenario.memory;
+  if (!source || format === "none") return {};
+  const lastUser = [...history].reverse().find((m) => m.role === "user");
+  const retrieval = retrieveMemories({
+    source,
+    recentTexts: history.map((m) => m.content),
+    userInput: lastUser?.content ?? "",
+    // 시나리오 기억의 근거 seq(최대 77) 뒤에서 이어지는 대화
+    currentSeq: 80 + history.length,
+  });
+  return {
+    memory: {
+      summary: source.summary,
+      block: formatMemoryBlock(
+        retrieval,
+        source,
+        scenario.character.name,
+        format ?? CURRENT_MEMORY_FORMAT,
+      ),
+    },
+  };
+}
+
+/** 후보 중 하나라도 `~mem=`이 있으면 기억 시나리오, 아니면 기본 시나리오(M1-13) */
+export function scenarioForCandidates(candidates: string[]): CompareScenario {
+  return candidates.some((c) => parseCandidate(c).style.memory !== undefined)
+    ? MEMORY_SCENARIO
+    : DEMO_SCENARIO;
 }
 
 // ─────────────────────────── 결과 집계 ───────────────────────────

@@ -24,6 +24,10 @@
 // - GET·DELETE /rest/v1/feedback_events : 본인 반응 기록(M1-16). 기록은 begin_turn·edit_message·delete_message·rewind_room 흉내가 남긴다
 // - PATCH  /rest/v1/profiles      : 본인 행의 learn_preferences(M1-16 "내 취향" 켜기/끄기)
 // - GET    /rest/v1/generation_logs : 본인 로그(owner_id)·본인 방 로그만, `eq`·`gte` 필터, order=created_at.desc, limit
+// - POST   /rest/v1/rpc/room_memory_for_prompt · memory_items : 기억 검색 재료·이번 답에 쓰인 기억(M2 묶음 B).
+//          E2E에는 추출(DB)이 없어 /__e2e/memory_fixture로 넣은 방만 기억이 있다
+// - POST   /rest/v1/rpc/set_room_summary · unlock_room_summary : 줄거리 고치기(잠금)·잠금 풀기(M2-4)
+// - POST   /__e2e/memory_fixture : E2E 전용. 방에 고정 기억(관계 1·기억 2·줄거리)을 넣는다
 // - POST   /__e2e/generation_logs : E2E 전용. 가짜 모델 호출의 로그(src/lib/llm/fake-log.ts). 실제 DB에서는 서버 Drizzle이 쓴다
 // - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품만(함수 흉내)
 // - /rest/v1/model_comparisons · comparison_turns · comparison_replies : 모델 비교(M1-13). 내 것만,
@@ -642,6 +646,133 @@ async function handleBeginTurn(req, res, claims) {
 
 /** edit_message 함수 흉내(M1-8): 활성 메시지만, 빈 글·글자 수, 같은 내용이면 그대로 */
 /** toggle_like 흉내(M1-18): 모델이 만든 캐릭터 답(인트로 제외)에 좋아요를 누르거나 취소 */
+/** E2E 고정 기억(M2 묶음 B): 캐릭터 → 나 관계 1개, 기억 2개(하나는 고양이 언급), 줄거리 */
+function memoryFixture(room) {
+  const charId = room.participants[0];
+  const charNode = `node-char-${room.id}`;
+  const userNode = `user-${room.id}`;
+  const catNode = `node-cat-${room.id}`;
+  return {
+    summary: "손님은 비 오는 날마다 찻집에 들렀다.",
+    speakerNodeId: charNode,
+    userNodeId: userNode,
+    nodes: [
+      {
+        id: charNode,
+        kind: "character",
+        name: characters.get(charId)?.name ?? "?",
+        aliases: [],
+        summary: "",
+        attributes: {},
+      },
+      { id: userNode, kind: "user", name: "손님", aliases: [], summary: "", attributes: {} },
+      {
+        id: catNode,
+        kind: "npc",
+        name: "모카",
+        aliases: ["고양이"],
+        summary: "찻집 고양이",
+        attributes: {},
+      },
+    ],
+    edges: [
+      {
+        id: randomUUID(),
+        src: charNode,
+        dst: userNode,
+        relation: "단골 손님",
+        description: "",
+        affinity: 30,
+      },
+    ],
+    memories: [
+      {
+        id: randomUUID(),
+        content: "손님은 유자차를 좋아한다",
+        kind: "preference",
+        importance: 4,
+        pinned: false,
+        storyTime: null,
+        sourceSeqs: [3],
+        subjects: [userNode],
+      },
+      {
+        id: randomUUID(),
+        content: "찻집 고양이 이름은 모카다",
+        kind: "fact",
+        importance: 3,
+        pinned: false,
+        storyTime: null,
+        sourceSeqs: [4],
+        subjects: [catNode],
+      },
+    ],
+  };
+}
+
+function ownRoom(body, claims) {
+  const room = rooms.get(body?.p_room_id);
+  return room && room.owner_id === claims.sub ? room : null;
+}
+
+/** room_memory_for_prompt 흉내: 고정 기억을 넣은 방만 재료가 있다. 그 밖의 내 방은 빈 재료, 남의 방은 null */
+function handleMemoryForPrompt(body, res, claims) {
+  const room = ownRoom(body, claims);
+  if (!room) return send(res, 200, null);
+  const f = room.memory_fixture;
+  return send(res, 200, {
+    summary: room.summary ?? f?.summary ?? "",
+    speakerNodeId: f?.speakerNodeId ?? null,
+    userNodeId: f?.userNodeId ?? null,
+    nodes: f?.nodes ?? [],
+    edges: f?.edges ?? [],
+    memories: f?.memories ?? [],
+  });
+}
+
+/** memory_items 흉내: 넣은 순서대로 */
+function handleMemoryItems(body, res, claims) {
+  const room = ownRoom(body, claims);
+  const f = room?.memory_fixture;
+  if (!f) return send(res, 200, { memories: [], edges: [] });
+  const nameOf = (id) => f.nodes.find((n) => n.id === id)?.name ?? "?";
+  return send(res, 200, {
+    memories: (body.p_memory_ids ?? [])
+      .map((id) => f.memories.find((m) => m.id === id))
+      .filter(Boolean)
+      .map((m) => ({ ...m, status: "active", locked: false })),
+    edges: (body.p_edge_ids ?? [])
+      .map((id) => f.edges.find((e) => e.id === id))
+      .filter(Boolean)
+      .map((e) => ({
+        ...e,
+        srcName: nameOf(e.src),
+        dstName: nameOf(e.dst),
+        status: "active",
+        locked: false,
+      })),
+  });
+}
+
+/** set_room_summary · unlock_room_summary 흉내(M2-4) */
+function handleSummaryEdit(pathname, body, res, claims) {
+  const room = ownRoom(body, claims);
+  if (!room) return send(res, 400, { code: "P0002", message: "채팅방을 찾을 수 없습니다" });
+  if (pathname.endsWith("set_room_summary")) {
+    const text = String(body.p_text ?? "").trim();
+    if ([...text].length > 800)
+      return send(res, 400, { code: "22001", message: "줄거리는 800자까지입니다" });
+    room.summary = text;
+    room.summary_locked = true;
+    room.summary_proposal = null;
+  } else {
+    room.summary = room.summary_proposal ?? room.summary ?? "";
+    room.summary_proposal = null;
+    room.summary_locked = false;
+  }
+  return send(res, 200, null);
+}
+
 /** room_memory_view 흉내: 기본 노드(등장 캐릭터 + 나)만. 남의 방이면 null(RLS) */
 function handleRoomMemoryView(body, res, claims) {
   const room = rooms.get(body?.p_room_id);
@@ -672,10 +803,15 @@ function handleRoomMemoryView(body, res, claims) {
       ...room.participants.map((cid) => node(cid, "character", characters.get(cid)?.name ?? "?")),
       node(`user-${room.id}`, "user", userName),
     ],
+    summary: room.summary ?? "",
+    summaryLocked: room.summary_locked ?? false,
+    summaryProposal: room.summary_proposal ?? null,
+    summaryUptoSeq: 0,
     edges: [],
     memories: [],
     proposals: 0,
     lastJob: null,
+    lastSummaryJob: null,
   });
 }
 
@@ -1135,9 +1271,18 @@ const server = createServer(async (req, res) => {
       total_ms: e.totalMs,
       finish_reason: e.finishReason,
       error: e.error,
+      injected_memory_ids: e.injectedMemoryIds ?? [],
+      injected_edge_ids: e.injectedEdgeIds ?? [],
       created_at: new Date().toISOString(),
     });
     return send(res, 201, { id });
+  }
+  if (url.pathname === "/__e2e/memory_fixture" && req.method === "POST") {
+    const { room_id: roomId } = await readBody(req);
+    const room = rooms.get(roomId);
+    if (!room) return send(res, 404, { message: "no room" });
+    room.memory_fixture = memoryFixture(room);
+    return send(res, 201, { ok: true });
   }
 
   if (url.pathname === "/auth/v1/user" && req.method === "GET") {
@@ -1251,6 +1396,10 @@ const server = createServer(async (req, res) => {
       "/rest/v1/rpc/toggle_like",
       "/rest/v1/rpc/list_my_rooms",
       "/rest/v1/rpc/room_memory_view",
+      "/rest/v1/rpc/room_memory_for_prompt",
+      "/rest/v1/rpc/memory_items",
+      "/rest/v1/rpc/set_room_summary",
+      "/rest/v1/rpc/unlock_room_summary",
       "/rest/v1/generation_logs",
     ].includes(url.pathname)
   ) {
@@ -1269,6 +1418,16 @@ const server = createServer(async (req, res) => {
       await handleToggleLike(req, res, claims);
     } else if (url.pathname === "/rest/v1/rpc/room_memory_view" && req.method === "POST") {
       handleRoomMemoryView(await readBody(req), res, claims);
+    } else if (url.pathname === "/rest/v1/rpc/room_memory_for_prompt" && req.method === "POST") {
+      handleMemoryForPrompt(await readBody(req), res, claims);
+    } else if (url.pathname === "/rest/v1/rpc/memory_items" && req.method === "POST") {
+      handleMemoryItems(await readBody(req), res, claims);
+    } else if (
+      (url.pathname === "/rest/v1/rpc/set_room_summary" ||
+        url.pathname === "/rest/v1/rpc/unlock_room_summary") &&
+      req.method === "POST"
+    ) {
+      handleSummaryEdit(url.pathname, await readBody(req), res, claims);
     } else if (url.pathname === "/rest/v1/rpc/list_my_rooms" && req.method === "POST") {
       await handleListMyRooms(req, res, claims);
     } else if (url.pathname.startsWith("/rest/v1/rpc/") && !url.pathname.endsWith("start_room")) {

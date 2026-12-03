@@ -47,6 +47,11 @@ export type MemoryView = {
   lastSeq: number | null;
   /** 확정된 마지막 메시지(마지막 사용자 메시지). 추출은 여기까지만 */
   confirmedSeq: number | null;
+  /** 줄거리 요약(M2-4). 잠기면(사용자가 고침) AI 요약은 summaryProposal에만 */
+  summary: string;
+  summaryLocked: boolean;
+  summaryProposal: string | null;
+  summaryUptoSeq: number;
   nodes: MemoryViewNode[];
   edges: MemoryViewEdge[];
   memories: MemoryViewMemory[];
@@ -59,6 +64,7 @@ export type MemoryView = {
     error: string | null;
     createdAt: string;
   } | null;
+  lastSummaryJob?: MemoryView["lastJob"];
 };
 
 export const NODE_KIND_LABEL: Record<string, string> = {
@@ -102,6 +108,12 @@ export function formatAffinity(n: number | null): string | null {
 /** 다음 추출까지 남은 확정 메시지 수(6메시지마다). 마지막 답은 다음 말을 보내야 확정 */
 export function messagesUntilNextExtract(view: MemoryView, every = 6): number {
   const pending = Math.max(0, (view.confirmedSeq ?? 0) - view.extractedUptoSeq);
+  return Math.max(0, every - pending);
+}
+
+/** 다음 줄거리 요약까지 남은 확정 메시지 수(20메시지마다, M2-4) */
+export function messagesUntilNextSummary(view: MemoryView, every = 20): number {
+  const pending = Math.max(0, (view.confirmedSeq ?? 0) - (view.summaryUptoSeq ?? 0));
   return Math.max(0, every - pending);
 }
 

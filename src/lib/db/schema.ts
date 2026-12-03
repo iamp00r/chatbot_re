@@ -196,6 +196,7 @@ export const rooms = pgTable("rooms", {
   summary: text("summary").default(""),
   summaryLocked: boolean("summary_locked").default(false),
   summaryUptoSeq: seq("summary_upto_seq").default(0),
+  summaryProposal: text("summary_proposal"),
   extractedUptoSeq: seq("extracted_upto_seq").default(0),
   nextSeq: seq("next_seq").notNull().default(1),
   introLastSeq: seq("intro_last_seq").notNull().default(0), // 인트로 마지막 seq(M1-7, 재생성 대상에서 뺀다)
