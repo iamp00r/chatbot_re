@@ -21,6 +21,8 @@ export type GenerationLogEntry = {
   messageId?: string | null;
   injectedMemoryIds?: string[];
   injectedEdgeIds?: string[];
+  /** 검색 단서가 맞아 점수가 오른 기억 {기억 id: [단서…]} (M2-17) */
+  injectedMemoryCues?: Record<string, string[]> | null;
   inputTokens: number | null;
   outputTokens: number | null;
   cachedTokens: number | null;
@@ -47,6 +49,7 @@ export const dbLogWriter: LogWriter = async (entry) => {
       messageId: entry.messageId ?? null,
       injectedMemoryIds: entry.injectedMemoryIds ?? [],
       injectedEdgeIds: entry.injectedEdgeIds ?? [],
+      injectedMemoryCues: entry.injectedMemoryCues ?? null,
       inputTokens: entry.inputTokens,
       outputTokens: entry.outputTokens,
       cachedTokens: entry.cachedTokens,

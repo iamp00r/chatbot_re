@@ -123,7 +123,15 @@ export const NODE_KINDS = [
   "group",
   "concept",
 ] as const;
-export const MEMORY_KINDS = ["fact", "event", "promise", "secret", "preference", "status"] as const;
+export const MEMORY_KINDS = [
+  "fact",
+  "event",
+  "promise",
+  "secret",
+  "preference",
+  "status",
+  "thread",
+] as const;
 export const ORIGINS = ["canon", "auto", "user"] as const;
 
 export const canonNodes = pgTable("canon_nodes", {
@@ -166,6 +174,7 @@ export const canonMemories = pgTable("canon_memories", {
   importance: integer("importance").default(3),
   subjectNodeIds: uuid("subject_node_ids").array().default([]),
   knowerNodeIds: uuid("knower_node_ids").array(), // null = 모두 앎
+  cues: text("cues").array().notNull().default([]), // 검색 단서(M2-17)
 });
 
 // ───────────── 페르소나 ─────────────
@@ -247,6 +256,8 @@ export const messages = pgTable("messages", {
   targetChars: integer("target_chars"),
   /** 이 답에 준 탐색 축 값(M1-17): {axis, pace, dialogue, temperature} */
   style: jsonb("style"),
+  /** 상태창(M2-19): {time, place, mood, thought} */
+  replyState: jsonb("reply_state"),
   createdAt: createdAt(),
 });
 
@@ -333,6 +344,8 @@ export const memories = pgTable("memories", {
     .notNull()
     .default("scoped"),
   storyTime: text("story_time"),
+  /** 검색 단서(M2-17) */
+  cues: text("cues").array().notNull().default([]),
   origin: text("origin", { enum: ORIGINS }).notNull(),
   locked: boolean("locked").notNull().default(false),
   pinned: boolean("pinned").notNull().default(false),
@@ -420,6 +433,8 @@ export const generationLogs = pgTable("generation_logs", {
   prompt: jsonb("prompt").notNull(),
   injectedMemoryIds: uuid("injected_memory_ids").array().default([]),
   injectedEdgeIds: uuid("injected_edge_ids").array().default([]),
+  /** 단서가 맞아 점수가 오른 기억 {기억 id: [단서…]} (M2-17) */
+  injectedMemoryCues: jsonb("injected_memory_cues"),
   inputTokens: integer("input_tokens"),
   outputTokens: integer("output_tokens"),
   cachedTokens: integer("cached_tokens"),

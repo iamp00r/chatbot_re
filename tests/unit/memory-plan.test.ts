@@ -87,6 +87,7 @@ describe("planExtraction", () => {
             knowers: ["N3"],
             replacesMemoryId: null,
             storyTime: null,
+            cues: [],
             sourceSeqs: [3, 9],
           },
         ],
@@ -104,6 +105,7 @@ describe("planExtraction", () => {
         subjects: [{ id: "doyun" }],
         knowers: [{ id: "doyun" }],
         storyTime: null,
+        cues: [],
         supersedes: null,
         sourceSeqs: [9],
       },
@@ -135,6 +137,7 @@ describe("planExtraction", () => {
             knowers: ["new1", "new2"],
             replacesMemoryId: null,
             storyTime: null,
+            cues: [],
             sourceSeqs: [8],
           },
         ],
@@ -251,6 +254,7 @@ describe("planExtraction", () => {
             knowers: null,
             replacesMemoryId: null,
             storyTime: null,
+            cues: [],
             sourceSeqs: [8],
           },
         ],
@@ -276,16 +280,16 @@ describe("planExtraction", () => {
       ],
       memories: [{ id: "m1", content: "리아는 꽃집 딸이다", locked: true }],
       nodes: [
-        node("ria", "리아", "character", { locked: true }),
+        node("ria", "리아", "character"),
         node("me", "하준", "user"),
-        node("doyun", "도윤"),
+        node("doyun", "도윤", "npc", { locked: true }),
       ],
     });
     const plan = planExtraction(
       {
         ...empty,
         nodeUpdates: [
-          { id: "N1", summary: "빵집 딸", attributes: [], addAliases: [], sourceSeqs: [8] },
+          { id: "N3", summary: "빵집 주인", attributes: [], addAliases: [], sourceSeqs: [8] },
         ],
         relations: [
           {
@@ -307,6 +311,7 @@ describe("planExtraction", () => {
             knowers: null,
             replacesMemoryId: "M1",
             storyTime: null,
+            cues: [],
             sourceSeqs: [8],
           },
         ],
@@ -331,6 +336,7 @@ describe("planExtraction", () => {
             knowers: null,
             replacesMemoryId: "M1",
             storyTime: null,
+            cues: [],
             sourceSeqs: [9],
           },
         ],
@@ -352,6 +358,7 @@ describe("planExtraction", () => {
       knowers: null,
       replacesMemoryId: null,
       storyTime: null,
+      cues: [],
       sourceSeqs: [8],
     }));
     const plan = planExtraction({ ...empty, memories: many }, state());

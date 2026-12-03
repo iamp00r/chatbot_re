@@ -118,9 +118,9 @@ describe("프롬프트 버전 (M1-14)", () => {
     content,
   });
 
-  it("기본은 지금 버전(v2)", () => {
-    expect(CURRENT_PROMPT_VERSION).toBe("v2");
-    expect(buildChatPrompt(base())).toEqual(buildChatPrompt(base({ promptVersion: "v2" })));
+  it("기본은 지금 버전(v3)", () => {
+    expect(CURRENT_PROMPT_VERSION).toBe("v3");
+    expect(buildChatPrompt(base())).toEqual(buildChatPrompt(base({ promptVersion: "v3" })));
   });
 
   it("v0은 기준선 그대로: 형식 한 줄, OOC는 짧게, 넛지는 2~4문단", () => {

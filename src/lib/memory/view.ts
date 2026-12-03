@@ -102,6 +102,7 @@ export const MEMORY_KIND_LABEL: Record<string, string> = {
   secret: "비밀",
   preference: "취향",
   status: "상태",
+  thread: "미해결 일",
 };
 
 export const MEMORY_STATUS_LABEL: Record<string, string> = {

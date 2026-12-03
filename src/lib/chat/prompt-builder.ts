@@ -6,6 +6,7 @@ import { estimateTokens } from "@/lib/llm/tokens";
 import { levelOf, type Level } from "./explore";
 import { detectDialogueStyle, type DialogueStyle } from "./format-detect";
 import { DEFAULT_TARGET_CHARS } from "./preferences";
+import { formatStateBlock, type ReplyState } from "./reply-state";
 
 /**
  * 프롬프트 조립 (명세서 §8). 순수 함수라 DB·LLM 없이 테스트한다.
@@ -40,6 +41,8 @@ export type PromptMessage = {
   content: string;
   /** 사용자가 고친 메시지(M1-8 edited_at). 형식 감지에 쓴다 */
   edited?: boolean;
+  /** 캐릭터 답의 상태창(M2-19). v3부터 화자 자신의 답 앞에 블록으로 다시 넣는다 */
+  state?: ReplyState | null;
 };
 
 export type PromptInput = {
@@ -155,13 +158,20 @@ function fieldLines(fields: [string, string | null | undefined][]): string {
  * - v2(지금 채팅, M1-16 검수): v1에서 OOC 부탁만 바꿈 — 알겠다는 말이나 OOC 언급 없이 이야기 속에서 바로 반영
  *   (사용자 의견: "OOC는 암묵적 승인이 돼야 몰입이 잘 된다"). 질문은 v1과 같다.
  *   비교(/compare)에서는 v1도 4후보 모두 언급이 없었지만, 금지를 글로 적어 두는 쪽으로 채택(사용자 결정 2026-12-02)
+ * - v3(지금 채팅, M2-19 상태창): v2 + 답 맨 앞에 <상태> 블록(시각·장소·기분·속마음). 지난 답의 상태를
+ *   그 답 앞에 다시 넣어 이어 쓰게 한다. 검수 때 /compare에서 v2와 블라인드 비교
  * 새 버전은 한두 가지만 바꿔 추가하고, 비교로 나아진 것이 확인되면 CURRENT_PROMPT_VERSION을 올린다.
  * 첫 시도(규칙 6개 + "이 표현은 쓰지 마라" 목록)는 두 모델 다 나빠져 버렸다(개발 일지 M1-14).
  */
-export const PROMPT_VERSIONS = ["v0", "v1", "v2"] as const;
+export const PROMPT_VERSIONS = ["v0", "v1", "v2", "v3"] as const;
 export type PromptVersion = (typeof PROMPT_VERSIONS)[number];
 /** 실제 채팅이 쓰는 버전 */
-export const CURRENT_PROMPT_VERSION: PromptVersion = "v2";
+export const CURRENT_PROMPT_VERSION: PromptVersion = "v3";
+
+/** 상태창(M2-19)을 쓰는 버전인가 */
+export function usesReplyState(version: PromptVersion): boolean {
+  return version === "v3";
+}
 
 /**
  * 답 길이 목표 기본값(글자, 공백 포함). 사용자 결정(2026-12-02): 500자는 짧다, 800자 안팎부터.
@@ -204,11 +214,25 @@ function platformRules(
   if (version !== "v0") {
     rules[4] = formatRule(style, narration);
     rules[5] =
-      version === "v2"
+      version === "v2" || version === "v3"
         ? "- 사용자가 < >로 감싼 말은 이야기 밖에서 하는 말(OOC)이다. 길이·전개·문체에 대한 부탁이면 알겠다는 말이나 OOC에 대한 언급 없이, 이번 답부터 이야기 속에서 그대로 반영한다. 질문이면 캐릭터에서 잠시 나와 짧게 답한다."
         : "- 사용자가 < >로 감싼 말은 이야기 밖에서 하는 말(OOC)이다. 질문이면 캐릭터에서 잠시 나와 짧게 답하고, 길이·전개에 대한 부탁이면 그대로 따른다.";
   }
+  if (usesReplyState(version)) rules.push(stateRule(char));
   return rules.join("\n");
+}
+
+/** v3 상태창 규칙(M2-19). 블록 모양을 그대로 보여 준다 */
+function stateRule(char: string): string {
+  return [
+    `- 답의 맨 앞에 지금 장면의 상태를 아래 모양으로 먼저 쓰고, 한 줄 띄운 뒤 본문을 쓴다. 항목마다 한 줄로 짧게 쓴다. 속마음은 ${char}가 겉으로 말하지 않는 생각이다. 앞선 답에 상태가 있으면 이야기 흐름에 맞게 이어서 바꾼다.`,
+    "<상태>",
+    "시각: (이야기 속 지금 시각이나 때)",
+    "장소: (지금 있는 곳)",
+    `기분: (${char}의 지금 기분)`,
+    `속마음: (${char}의 속생각 한 문장)`,
+    "</상태>",
+  ].join("\n");
 }
 
 function storyBlock(input: PromptInput, names: { user: string; char: string }): string | null {
@@ -285,6 +309,7 @@ function nudge(
   extra = "",
 ): string {
   const { user, char } = names;
+  if (usesReplyState(version)) extra = ` 맨 앞에 <상태> 블록을 먼저 쓴다.${extra}`;
   const head = `(지시: 이제 ${char}의 차례다. ${char}의 말투와 성격을 지키고, ${user}의 대사·행동은 쓰지 않는다.`;
   if (version === "v0") return `${head} 2~4문단 안으로.)`;
   const dialogue = style === "quotes" ? "대사는 큰따옴표로" : "대사는 따옴표 없이";
@@ -304,13 +329,18 @@ function toTurn(
   speakerId: string,
   nameOf: (id: string | null) => string,
   names: { user: string; char: string },
+  withState: boolean,
 ): Turn | null {
   const text = fillNames(m.content.trim(), names);
   if (!text) return null;
   switch (m.role) {
     case "character":
       return m.characterId === speakerId
-        ? { role: "assistant", text }
+        ? {
+            role: "assistant",
+            // v3: 화자 자신의 지난 답은 그때의 상태 블록과 함께(모양을 이어 쓰고 상태가 이어지게)
+            text: withState && m.state ? `${formatStateBlock(m.state)}\n\n${text}` : text,
+          }
         : { role: "user", text: `${nameOf(m.characterId)}: ${text}` };
     case "user":
       return { role: "user", text };
@@ -374,7 +404,7 @@ export function buildChatPrompt(input: PromptInput): BuiltPrompt {
   // 같은 쪽이 이어 말한 것은 한 턴으로 합친다(공급사에 따라 같은 역할이 연달아 오면 거부한다)
   const turns: Turn[] = [];
   for (const m of picked) {
-    const t = toTurn(m, input.speaker.id, nameOf, names);
+    const t = toTurn(m, input.speaker.id, nameOf, names, usesReplyState(version));
     if (!t) continue;
     const last = turns.at(-1);
     if (last && last.role === t.role) last.text += `\n\n${t.text}`;

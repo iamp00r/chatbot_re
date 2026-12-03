@@ -20,6 +20,7 @@ export const EXTRACT_MEMORY_KINDS = [
   "secret",
   "preference",
   "status",
+  "thread",
 ] as const;
 
 const seqs = z.array(z.number()).describe("근거가 된 메시지 seq 목록");
@@ -41,15 +42,15 @@ export const extractResultSchema = z.object({
     .array(
       z.object({
         id: z.string().describe("기존 노드 참조(N…)"),
-        summary: z.string().nullable().describe("바뀐 요약. 그대로면 null"),
+        summary: z.string().nullable().describe("설명이 비어 있는 노드에만. 이미 있으면 null"),
         attributes: z
           .array(z.object({ key: z.string(), value: z.string() }))
-          .describe('바뀐 속성만. 예: {"key":"현재 상태","value":"오른팔 부상"}'),
+          .describe('아직 없는 속성만(잘 안 바뀌는 것). 예: {"key":"외형","value":"짧은 수염"}'),
         addAliases: z.array(z.string()),
         sourceSeqs: seqs,
       }),
     )
-    .describe("기존 노드의 요약·속성·별칭이 바뀌었을 때만"),
+    .describe("기존 노드에 별칭이 새로 생겼거나, 비어 있는 설명·속성을 처음 채울 때만"),
   relations: z
     .array(
       z.object({
@@ -85,10 +86,15 @@ export const extractResultSchema = z.object({
           .nullable()
           .describe("더 자세하거나 바뀐 내용이면 이전 기억(M…)"),
         storyTime: z.string().nullable().describe('이야기 속 시점. 예: "축제 이틀 전"'),
+        cues: z
+          .array(z.string())
+          .describe(
+            '이 기억이 다시 필요해질 대화 상황을 나타내는 짧은 낱말 2~4개(이름 말고). 예: ["고백", "거절", "짝사랑"]',
+          ),
         sourceSeqs: seqs,
       }),
     )
-    .describe("나중에 다시 필요한 사실·사건·약속·비밀·취향·상태"),
+    .describe("나중에 다시 필요한 사실·사건·약속·비밀·취향·상태·미해결 일"),
   invalidations: z
     .array(
       z.object({
@@ -101,4 +107,4 @@ export const extractResultSchema = z.object({
 
 export type ExtractResult = z.infer<typeof extractResultSchema>;
 
-export const EXTRACT_SCHEMA_NAME = "extract_ops_v1";
+export const EXTRACT_SCHEMA_NAME = "extract_ops_v2";

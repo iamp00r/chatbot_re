@@ -25,7 +25,7 @@ export type MemoryTable = z.infer<typeof tableSchema>;
 const memoryData = z
   .object({
     content: z.string().trim().min(1, "기억 내용을 써 주세요").max(300, "기억은 300자까지예요"),
-    kind: z.enum(["fact", "event", "promise", "secret", "preference", "status"]),
+    kind: z.enum(["fact", "event", "promise", "secret", "preference", "status", "thread"]),
     importance: z.number().int().min(1).max(5),
     knowledge: z.enum(["everyone", "scoped"]),
     subjects: z.array(idSchema).min(1, "누구·무엇에 대한 기억인지 골라 주세요").max(10),

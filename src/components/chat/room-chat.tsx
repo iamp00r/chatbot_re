@@ -7,6 +7,7 @@ import { toggleRoomLike } from "@/app/rooms/actions";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { useReplyStateVisible } from "@/hooks/use-reply-state-visible";
 import { isSettled, useRoomStream, variantsOf, type ChatMessage } from "@/hooks/use-room-stream";
 
 import { MemoryNewsToast, useMemoryNews } from "./memory-news";
@@ -51,6 +52,8 @@ export function RoomChat({
   const { messages, status, error, send, regenerate, selectVariant, edit, remove, rewind, stop } =
     useRoomStream(roomId, initialMessages, speakerId);
   const [draft, setDraft] = useState("");
+  // 상태창(M2-19) 보이기 — 채팅 머리 ⋮ 메뉴에서 바꾼다
+  const [showState] = useReplyStateVisible();
   // 좋아요(M1-18): 누르면 바로 표시를 바꾸고, 서버가 거절하면 되돌린다
   const [liked, setLiked] = useState(() => new Set(likedMessageIds));
   async function toggleLike(messageId: string): Promise<string | null> {
@@ -129,6 +132,7 @@ export function RoomChat({
               canInspect={m.role === "character" && m.seq > introLastSeq}
               liked={liked.has(m.id)}
               onLike={() => toggleLike(m.id)}
+              showState={showState}
               variantTools={
                 isLastReply && (
                   <VariantControls

@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseMemorySource, type MemorySource } from "@/lib/memory/retrieve";
 
 import type { PromptCharacter, PromptInput, PromptMessage } from "./prompt-builder";
+import { toReplyState, type ReplyState } from "./reply-state";
 import { startOfKstDay, type UsageRow } from "./limits";
 import {
   computePreferences,
@@ -109,7 +110,7 @@ export async function loadTurnContext(
       : Promise.resolve({ data: null, error: null }),
     supabase
       .from("messages")
-      .select("seq, role, character_id, content, edited_at")
+      .select("seq, role, character_id, content, edited_at, reply_state")
       .eq("room_id", room.id)
       .eq("is_selected", true)
       .is("deleted_at", null)
@@ -175,6 +176,7 @@ export async function loadTurnContext(
       character_id: string | null;
       content: string;
       edited_at: string | null;
+      reply_state: unknown;
     }[]
   )
     .map((m) => ({
@@ -184,6 +186,8 @@ export async function loadTurnContext(
       content: m.content,
       // 사용자가 고친 답은 형식 감지(M1-14)의 신호
       edited: m.edited_at !== null,
+      // 상태창(M2-19): 프롬프트 v3이 화자의 지난 답 앞에 다시 넣는다
+      state: toReplyState(m.reply_state),
     }))
     .reverse();
 
@@ -244,6 +248,8 @@ export async function saveReply(
     targetChars?: number;
     /** 이 답에 준 탐색 축 값(M1-17). 선호를 끄면 null */
     style?: Record<string, unknown> | null;
+    /** 상태창(M2-19). 답 글에서 뗀 것 */
+    state?: ReplyState | null;
   },
 ): Promise<void> {
   const variant = reply.variant ?? 0;
@@ -259,6 +265,7 @@ export async function saveReply(
     present_character_ids: reply.presentCharacterIds,
     target_chars: reply.targetChars ?? null,
     style: reply.style ?? null,
+    reply_state: reply.state ?? null,
   });
   if (error) throw new Error(`답장을 저장하지 못했습니다: ${error.message}`);
   if (variant > 0) await selectVariant(supabase, reply.roomId, reply.seq, variant);

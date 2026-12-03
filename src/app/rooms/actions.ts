@@ -13,6 +13,7 @@ import {
   type EditedMessage,
 } from "@/lib/chat/turn";
 import { chatModelLabel, isChatModelId } from "@/lib/chat/models";
+import { toReplyState, type ReplyState } from "@/lib/chat/reply-state";
 import {
   parseUsedMemories,
   toPromptTrace,
@@ -65,7 +66,7 @@ export async function startRoom(
   redirect(`/rooms/${data}`);
 }
 
-export type SavedReply = { content: string; aborted: boolean | null };
+export type SavedReply = { content: string; state: ReplyState | null; aborted: boolean | null };
 
 /**
  * 중단한 답장이 실제로 어떻게 저장됐는지 (M1-7, M1-5 검수에서 미룬 문제).
@@ -81,7 +82,7 @@ export async function getSavedReply(roomId: string, messageId: string): Promise<
   const [msg, log] = await Promise.all([
     supabase
       .from("messages")
-      .select("content")
+      .select("content, reply_state")
       .eq("id", messageId)
       .eq("room_id", roomId)
       .maybeSingle(),
@@ -91,6 +92,7 @@ export async function getSavedReply(roomId: string, messageId: string): Promise<
   const reason = log.error ? null : ((log.data?.[0]?.finish_reason as string | null) ?? null);
   return {
     content: msg.data.content as string,
+    state: toReplyState(msg.data.reply_state),
     aborted: reason === null ? null : reason === "aborted",
   };
 }
@@ -334,7 +336,7 @@ export type PromptTraceResult =
   { ok: true; trace: PromptTrace; used: UsedMemories | null } | { ok: false; error: string };
 
 const TRACE_COLUMNS =
-  "model, prompt, input_tokens, output_tokens, cached_tokens, ttft_ms, total_ms, finish_reason, error, created_at, injected_memory_ids, injected_edge_ids";
+  "model, prompt, input_tokens, output_tokens, cached_tokens, ttft_ms, total_ms, finish_reason, error, created_at, injected_memory_ids, injected_edge_ids, injected_memory_cues";
 
 /**
  * 프롬프트 검사기 (M1-10, F-AD-2): 이 답을 만들 때 모델에 실제로 보낸 프롬프트 전체와 토큰·지연.

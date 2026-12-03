@@ -184,6 +184,7 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
           knowers: [],
           replacesMemoryId: null,
           storyTime: "축제 이틀 전",
+          cues: [],
           sourceSeqs: [5, 99],
         },
         {
@@ -194,6 +195,7 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
           knowers: null,
           replacesMemoryId: null,
           storyTime: null,
+          cues: [],
           sourceSeqs: [5],
         },
       ],

@@ -10,7 +10,8 @@ import { similarity } from "./trigram";
  *
  *  ① 필수: 화자에 걸린 관계(화자→X, X→화자), 사용자↔다른 등장 캐릭터 관계, 고정(pinned) 기억
  *  ② 후보: 화자가 아는 나머지 활성 기억
- *  ③ 점수 = 0.40·중요도/5 + 0.35·언급 + 0.15·최근성 + 0.10·글 유사도
+ *  ③ 점수 = 0.40·중요도/5 + 0.35·언급 + 0.15·최근성 + 0.10·글 유사도 (+ 열린 미해결 일 0.10, 묶음 C2)
+ *     언급 = 주제 노드 이름이 최근 대화에 나옴(1) 또는 검색 단서가 최근 3개 메시지에 나옴(1개 0.75, 2개 이상 1, M2-17)
  *  ④ 점수순으로 예산 안에서 담는다(들어가지 않는 것은 건너뛰고 더 짧은 것을 계속 본다)
  *  ⑤ 최근 대화에 이름이 나온 인물·장소의 요약·속성을 예산 안에서 더한다
  * 필수 항목도 예산을 넘으면 넣지 않는다(인수 조건: 기억 블록이 예산을 넘지 않음).
@@ -27,6 +28,12 @@ export const SCORE_WEIGHTS = {
 } as const;
 /** 최근성 반감 척도(seq). exp(-(현재 seq − 근거 seq) / 200) */
 export const RECENCY_SCALE = 200;
+/** 검색 단서를 볼 최근 메시지 수(M2-17). 이름보다 좁게 — 지금 화제에서 나온 낱말만 */
+export const CUE_WINDOW = 3;
+/** 단서가 1개 맞으면 언급 0.75, 2개 이상이면 1 */
+export const CUE_SCORE = [0, 0.75, 1] as const;
+/** 미해결 일(thread)에 더하는 점수(묶음 C2) — 풀리지 않은 일은 이야기가 다시 돌아갈 곳이라 조금 앞에 둔다 */
+export const THREAD_BONUS = 0.1;
 
 export type SourceNode = {
   id: string;
@@ -53,6 +60,8 @@ export type SourceMemory = {
   storyTime: string | null;
   sourceSeqs: number[];
   subjects: string[];
+  /** 검색 단서(M2-17). 원작·사용자 기억이나 C2 전 기억은 비어 있다 */
+  cues: string[];
 };
 /** `room_memory_for_prompt`의 결과 */
 export type MemorySource = {
@@ -75,7 +84,12 @@ export type RetrieveInput = {
   budget?: number;
 };
 
-export type ScoredMemory = SourceMemory & { score: number; required: boolean };
+export type ScoredMemory = SourceMemory & {
+  score: number;
+  required: boolean;
+  /** 언급 점수를 단서가 올렸을 때 맞은 단서(이름 언급만으로 같거나 높으면 빈 배열) */
+  cueHits: string[];
+};
 
 export type Retrieval = {
   edges: SourceEdge[];
@@ -101,10 +115,19 @@ const KIND_LABEL: Record<string, string> = {
   secret: "비밀",
   preference: "취향",
   status: "상태",
+  thread: "미해결 일",
 };
 
 function compact(text: string): string {
   return text.replace(/\s+/g, "").toLowerCase();
+}
+
+/** 글에 나온 단서(공백 무시, 2글자 이상). 한 글자 단서는 오탐이 많아 보지 않는다 */
+export function cueHits(cues: string[], haystack: string): string[] {
+  return cues.filter((c) => {
+    const key = compact(c);
+    return key.length >= 2 && haystack.includes(key);
+  });
 }
 
 /** 이름·별칭이 글에 나오는가. 한 글자 이름은 오탐이 많아 보지 않는다 */
@@ -164,6 +187,7 @@ export function retrieveMemories(input: RetrieveInput): Retrieval {
   const byId = new Map(source.nodes.map((n) => [n.id, n]));
   const names: Names = { nameOf: (id) => byId.get(id)?.name ?? "?", userNodeId: user };
   const haystack = compact(input.recentTexts.slice(-MENTION_WINDOW).join("\n"));
+  const cueHaystack = compact(input.recentTexts.slice(-CUE_WINDOW).join("\n"));
 
   // 늘 장면에 있는 화자·사용자를 뺀, 최근 대화에 이름이 나온 노드
   const mentionedIds = new Set(
@@ -214,11 +238,14 @@ export function retrieveMemories(input: RetrieveInput): Retrieval {
     const subjects = m.subjects.map((id) => byId.get(id)).filter((n): n is SourceNode => !!n);
     const others = subjects.filter((n) => n.id !== speaker && n.id !== user);
     // 화자·사용자는 늘 장면에 있어 이름이 늘 나온다 → 그들만의 기억은 0.5, 다른 주제가 언급되면 1
-    const mention = others.some((n) => mentionedIds.has(n.id))
+    const nameMention = others.some((n) => mentionedIds.has(n.id))
       ? 1
       : others.length === 0 && subjects.length > 0
         ? 0.5
         : 0;
+    const hits = cueHits(m.cues, cueHaystack);
+    const cueMention = CUE_SCORE[Math.min(hits.length, 2)];
+    const mention = Math.max(nameMention, cueMention);
     const last = m.sourceSeqs.length ? Math.max(...m.sourceSeqs) : null;
     const recency =
       last === null ? 0 : Math.exp(-Math.max(0, input.currentSeq - last) / RECENCY_SCALE);
@@ -227,8 +254,14 @@ export function retrieveMemories(input: RetrieveInput): Retrieval {
       SCORE_WEIGHTS.importance * (m.importance / 5) +
       SCORE_WEIGHTS.mention * mention +
       SCORE_WEIGHTS.recency * recency +
-      SCORE_WEIGHTS.textSim * textSim;
-    return { ...m, score: Math.round(score * 1000) / 1000, required: m.pinned };
+      SCORE_WEIGHTS.textSim * textSim +
+      (m.kind === "thread" ? THREAD_BONUS : 0);
+    return {
+      ...m,
+      score: Math.round(score * 1000) / 1000,
+      required: m.pinned,
+      cueHits: cueMention > nameMention ? hits : [],
+    };
   });
   scored.sort((a, b) => Number(b.required) - Number(a.required) || b.score - a.score);
   const memories: ScoredMemory[] = [];
@@ -296,7 +329,11 @@ export function formatMemoryBlock(
         r.memories
           .map((m) => {
             const text = m.content.trim().replace(/[.。]?$/, "");
-            return `${text}${m.storyTime?.trim() ? `(${m.storyTime.trim()})` : ""}.`;
+            const notes = [
+              m.storyTime?.trim(),
+              m.kind === "thread" ? "아직 풀리지 않은 일" : null,
+            ].filter(Boolean);
+            return `${text}${notes.length ? `(${notes.join(", ")})` : ""}.`;
           })
           .join(" "),
       );
@@ -351,6 +388,13 @@ export function parseMemorySource(raw: unknown): MemorySource {
       storyTime: str(m.storyTime),
       sourceSeqs: Array.isArray(m.sourceSeqs) ? m.sourceSeqs.map(Number) : [],
       subjects: Array.isArray(m.subjects) ? m.subjects.map(String) : [],
+      cues: Array.isArray(m.cues) ? m.cues.map(String) : [],
     })),
   };
+}
+
+/** 단서로 뽑힌 기억 {기억 id: [단서…]} — generation_logs.injected_memory_cues(M2-17). 없으면 undefined */
+export function cueHitsOf(r: Retrieval): Record<string, string[]> | undefined {
+  const hits = r.memories.filter((m) => m.cueHits.length > 0);
+  return hits.length ? Object.fromEntries(hits.map((m) => [m.id, m.cueHits])) : undefined;
 }

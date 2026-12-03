@@ -24,6 +24,7 @@ function memory(id: string, over: Partial<SourceMemory> = {}): SourceMemory {
     storyTime: null,
     sourceSeqs: [10],
     subjects: [USER],
+    cues: [],
     ...over,
   };
 }

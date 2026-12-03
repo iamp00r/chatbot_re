@@ -48,6 +48,8 @@ export type CallContext = {
   messageId?: string | null;
   injectedMemoryIds?: string[];
   injectedEdgeIds?: string[];
+  /** 검색 단서가 맞아 점수가 오른 기억 {기억 id: [단서…]} (M2-17) */
+  injectedMemoryCues?: Record<string, string[]>;
   /**
    * 환경 변수 대신 이 모델을 부른다(모델 비교 M1-13처럼 여러 모델을 나란히 부를 때).
    * 형식은 `"공급사:모델명"`. E2E 가짜 모델이 켜져 있으면 그쪽이 우선이다.
@@ -168,6 +170,7 @@ function baseEntry(ctx: CallContext, modelId: string, prompt: unknown) {
     messageId: ctx.messageId ?? null,
     injectedMemoryIds: ctx.injectedMemoryIds ?? [],
     injectedEdgeIds: ctx.injectedEdgeIds ?? [],
+    injectedMemoryCues: ctx.injectedMemoryCues ?? null,
   } satisfies Partial<GenerationLogEntry>;
 }
 
@@ -242,7 +245,7 @@ export async function generate(ctx: CallContext, input: PromptInput): Promise<Ge
 
 export type StructuredInput<T> = PromptInput & {
   schema: z.ZodType<T>;
-  /** 로그에서 어떤 스키마였는지 알아보기 위한 이름 (예: "extract_ops_v1") */
+  /** 로그에서 어떤 스키마였는지 알아보기 위한 이름 (예: "extract_ops_v2") */
   schemaName: string;
 };
 

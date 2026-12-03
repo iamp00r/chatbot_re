@@ -105,7 +105,7 @@ function TraceBody({ trace, used }: { trace: PromptTrace; used: UsedMemories | n
 
   return (
     <div className="flex min-h-0 flex-col gap-3">
-      <UsedMemoryList used={used} />
+      <UsedMemoryList used={used} cueHits={trace.injectedMemoryCues} />
       <dl
         aria-label="토큰과 지연"
         className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-md border p-3 text-sm sm:grid-cols-4"
@@ -157,11 +157,19 @@ const MEMORY_KIND: Record<string, string> = {
   secret: "비밀",
   preference: "취향",
   status: "상태",
+  thread: "미해결 일",
 };
 const STATUS_LABEL: Record<string, string> = { superseded: "바뀜", invalidated: "무효" };
 
 /** 이번 답에 쓰인 기억(M2-11). 접어 두지 않는다 — 몇 개 안 되고, 이 대화 상자를 여는 주된 이유 중 하나 */
-function UsedMemoryList({ used }: { used: UsedMemories | null }) {
+function UsedMemoryList({
+  used,
+  cueHits,
+}: {
+  used: UsedMemories | null;
+  /** 검색 단서로 뽑힌 기억(M2-17) — 이름이 안 나와도 단서 낱말로 점수가 오른 것 */
+  cueHits: Record<string, string[]>;
+}) {
   if (used === null) {
     return <p className="text-sm text-muted-foreground">쓰인 기억을 읽지 못했어요.</p>;
   }
@@ -199,6 +207,14 @@ function UsedMemoryList({ used }: { used: UsedMemories | null }) {
                 {MEMORY_KIND[m.kind] ?? m.kind}·{m.importance}
               </span>
               <span>{m.content}</span>
+              {cueHits[m.id]?.length ? (
+                <span
+                  data-testid="cue-hit"
+                  className="rounded bg-primary/10 px-1 text-[10px] text-primary"
+                >
+                  단서 {cueHits[m.id].map((c) => `‘${c}’`).join(" ")}로 뽑힘
+                </span>
+              ) : null}
               <StatusBadge status={m.status} />
             </li>
           ))}

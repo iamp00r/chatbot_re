@@ -8,6 +8,7 @@ import { seededRandom, styleForStorage } from "@/lib/chat/explore";
 import { roomChatModel } from "@/lib/chat/models";
 import { NO_PREFERENCES, replyStyleFor } from "@/lib/chat/preferences";
 import { buildChatPrompt, CHAT_REASONING, MAX_OUTPUT_TOKENS } from "@/lib/chat/prompt-builder";
+import { splitReplyState } from "@/lib/chat/reply-state";
 import {
   beginRegenerate,
   beginTurn,
@@ -23,6 +24,7 @@ import { LlmConfigError } from "@/lib/llm/config";
 import { isFakeLlmEnabled } from "@/lib/llm/fake-flag";
 import { stream } from "@/lib/llm/gateway";
 import {
+  cueHitsOf,
   EMPTY_RETRIEVAL,
   formatMemoryBlock,
   retrieveMemories,
@@ -250,6 +252,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
         roomId: room.id,
         injectedMemoryIds: retrieval.memories.map((m) => m.id),
         injectedEdgeIds: retrieval.edges.map((e) => e.id),
+        injectedMemoryCues: cueHitsOf(retrieval),
         // 방이 고른 모델(M1-15). 허용 목록 밖이거나 비어 있으면 undefined → 기본 모델(LLM_CHAT_MODEL).
         // 매 턴 방에서 새로 읽으므로 대화 도중 바꾸면 다음 답(다시 생성 포함)부터 새 모델이 쓴다
         useModel,
@@ -264,8 +267,9 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
       },
       {
         onSettled: async ({ text, finishReason }) => {
-          const content = text.trim();
-          // 오류로 끝났거나 한 글자도 못 받았으면 답장을 남기지 않는다(예약한 seq는 비어 있게 된다)
+          // 상태창(M2-19): 맨 앞의 <상태> 블록을 떼어 따로 저장한다. 못 읽으면 글 전체가 본문
+          const { state, body: content } = splitReplyState(text);
+          // 오류로 끝났거나 본문을 한 글자도 못 받았으면 답장을 남기지 않는다(예약한 seq는 비어 있게 된다)
           if (finishReason === "error" || content === "") return null;
           await saveReply(supabase, {
             id: replyId,
@@ -277,6 +281,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
             presentCharacterIds,
             targetChars,
             style: prefs.enabled ? styleForStorage(style) : null,
+            state,
           });
           replySaved = true;
           return replyId;
