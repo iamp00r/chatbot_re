@@ -230,10 +230,12 @@ do $$
 declare
   v jsonb := public.room_memory_view((select id from t_room));
 begin
-  if jsonb_array_length(v->'nodes') <> 3 or v->'nodes'->0->>'kind' <> 'character' then
+  -- 묶음 C1부터 지운(무효)·대체된 항목도 오고 status로 구분한다(활성 먼저)
+  if (select count(*) from jsonb_array_elements(v->'nodes') x where x->>'status' = 'active') <> 3
+     or v->'nodes'->0->>'kind' <> 'character' then
     raise exception '활성 노드 3개(캐릭터 먼저): %', v->'nodes';
   end if;
-  if jsonb_array_length(v->'edges') <> 2 then
+  if (select count(*) from jsonb_array_elements(v->'edges') x where x->>'status' = 'active') <> 2 then
     raise exception '활성 관계 2개: %', v->'edges';
   end if;
   if (v->>'extractedUptoSeq')::bigint <> 11 or v->'lastJob'->>'status' <> 'canceled' then
