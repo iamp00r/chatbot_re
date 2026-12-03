@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { isSettled, useRoomStream, variantsOf, type ChatMessage } from "@/hooks/use-room-stream";
 
+import { MemoryNewsToast, useMemoryNews } from "./memory-news";
 import { MessageItem, TOOL_BUTTON, ToolLabel } from "./message-item";
 
 /**
@@ -32,6 +33,8 @@ type Props = {
   introLastSeq: number;
   /** 좋아요한 답의 id(M1-18) */
   likedMessageIds?: string[];
+  /** 이 방 기억 기록의 마지막 번호 — 새 기억 알림(M2-10)의 기준 */
+  memorySince?: number;
 };
 
 export function RoomChat({
@@ -42,6 +45,7 @@ export function RoomChat({
   myAvatarUrl,
   introLastSeq,
   likedMessageIds = [],
+  memorySince = 0,
 }: Props) {
   const speakerId = characters[0]?.id ?? null;
   const { messages, status, error, send, regenerate, selectVariant, edit, remove, rewind, stop } =
@@ -69,6 +73,15 @@ export function RoomChat({
   }
   const endRef = useRef<HTMLDivElement>(null);
   const busy = status !== "idle";
+
+  // 새 기억 알림(M2-10): 답이 끝나면(바쁨 → 한가) 서버의 기억 정리를 잠깐 지켜본다
+  const news = useMemoryNews(roomId, memorySince);
+  const wasBusy = useRef(false);
+  const { check: checkNews } = news;
+  useEffect(() => {
+    if (wasBusy.current && !busy) checkNews();
+    wasBusy.current = busy;
+  }, [busy, checkNews]);
   const length = [...draft].length;
   const tooLong = length > MAX_MESSAGE_CHARS;
   const canSend = !busy && draft.trim() !== "" && !tooLong;
@@ -181,6 +194,7 @@ export function RoomChat({
           {length.toLocaleString()} / {MAX_MESSAGE_CHARS.toLocaleString()}
         </p>
       </form>
+      <MemoryNewsToast roomId={roomId} toast={news.toast} onDismiss={news.dismiss} />
       {/* 페이지 맨 끝(고정 입력칸 아래). 여기로 스크롤하면 마지막 메시지가 입력칸 바로 위에 온다 */}
       <div ref={endRef} />
     </>

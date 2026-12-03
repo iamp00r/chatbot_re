@@ -244,3 +244,34 @@ export async function listMyRooms(limit = 100): Promise<RoomListItem[]> {
     lastContent: r.last_content,
   }));
 }
+
+/** 기억 표 머리용: 내 방의 보이는 이름만(메시지는 읽지 않는다). 남의 방이면 null */
+export async function getMyRoomTitle(
+  userId: string,
+  roomId: string,
+): Promise<{ id: string; title: string } | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("rooms")
+    .select("id, title, stories(title)")
+    .eq("id", roomId)
+    .eq("owner_id", userId)
+    .maybeSingle();
+  if (error) throw new Error(`채팅방을 읽지 못했습니다: ${error.message}`);
+  if (!data) return null;
+  const row = data as unknown as { id: string; title: string | null; stories: { title: string } | null };
+  return { id: row.id, title: displayRoomTitle(row.title, row.stories?.title ?? null) };
+}
+
+/** 이 방 기억 기록(memory_ops)의 마지막 번호 — 새 기억 알림(M2-10)의 기준. 없으면 0 */
+export async function latestMemoryOpId(roomId: string): Promise<number> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("memory_ops")
+    .select("id")
+    .eq("room_id", roomId)
+    .order("id", { ascending: false })
+    .limit(1);
+  if (error) return 0;
+  return Number(data?.[0]?.id ?? 0);
+}

@@ -8,7 +8,7 @@ import { requireProfile } from "@/lib/auth/dal";
 import { AiNotice } from "@/components/chat/ai-notice";
 import { RoomChat } from "@/components/chat/room-chat";
 import { RoomMenu } from "@/components/rooms/room-menu";
-import { getMyRoom } from "@/lib/rooms/queries";
+import { getMyRoom, latestMemoryOpId } from "@/lib/rooms/queries";
 
 export const metadata: Metadata = { title: "채팅 · Loom" };
 
@@ -30,7 +30,7 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
   const { user, profile } = await requireProfile();
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
-  const room = await getMyRoom(user.id, id);
+  const [room, memorySince] = await Promise.all([getMyRoom(user.id, id), latestMemoryOpId(id)]);
   if (!room) notFound();
 
   const myName = room.personaName ?? profile.nickname;
@@ -75,6 +75,7 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
         myAvatarUrl={room.personaAvatarUrl}
         introLastSeq={room.introLastSeq}
         likedMessageIds={room.likedMessageIds}
+        memorySince={memorySince}
       />
     </>
   );

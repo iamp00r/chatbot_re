@@ -415,14 +415,16 @@ export async function toggleRoomLike(roomId: string, messageId: string): Promise
 export type RoomMemoryResult = { ok: true; view: MemoryView } | { ok: false; error: string };
 
 /**
- * 기억 보기(간단, M2 묶음 A): 이 방에 쌓인 인물·관계(호감도)·기억과 추출 상태. 읽기 전용.
+ * 기억 표(M2 묶음 C1, 묶음 A "기억 보기"에서 시작): 이 방의 인물·관계(호감도)·기억(지운·대체된 것 포함)·AI 제안·추출 상태.
+ * since를 주면 그 기록 번호 뒤에 자동 추출이 만든·바꾼 항목 id(highlightIds)도 함께(새 기억 알림 → 강조, M2-10).
  * DB 함수 room_memory_view(security invoker)라 RLS가 내 방만 보여 준다(남의 방이면 null → 찾을 수 없음).
  */
-export async function getRoomMemory(roomId: string): Promise<RoomMemoryResult> {
+export async function getRoomMemory(roomId: string, since?: number): Promise<RoomMemoryResult> {
   await requireProfile();
   if (!idSchema.safeParse(roomId).success) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  const p_since = typeof since === "number" && Number.isSafeInteger(since) && since >= 0 ? since : null;
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("room_memory_view", { p_room_id: roomId });
+  const { data, error } = await supabase.rpc("room_memory_view", { p_room_id: roomId, p_since });
   if (error) {
     console.error("[rooms] 기억 읽기 실패", error);
     return { ok: false, error: "기억을 읽지 못했어요. 잠시 뒤 다시 시도하세요." };
