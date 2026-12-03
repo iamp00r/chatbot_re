@@ -33,8 +33,13 @@ import {
  * 재시도: 실패하면 queued로 되돌려 3회까지(같은 실행 안에서 바로, 또는 다음 답 저장 때). 3회째 실패면 failed.
  */
 
-/** 추출 위치 뒤 활성 메시지가 이만큼 쌓이면 추출한다(명세 EXTRACT_EVERY, 사용자·캐릭터 3번씩) */
+/** 추출 위치 뒤 활성 메시지가 이만큼 쌓이면 추출한다(사용자·캐릭터 3번씩). 환경 변수 EXTRACT_EVERY로 바꿀 수 있다 */
 export const EXTRACT_EVERY = 6;
+
+export function extractEvery(env: Record<string, string | undefined> = process.env): number {
+  const n = Number(env.EXTRACT_EVERY);
+  return Number.isInteger(n) && n >= 2 && n <= EXTRACT_MAX_MESSAGES ? n : EXTRACT_EVERY;
+}
 /** 한 번에 추출할 최대 메시지 수(명세 §6.2 입력 1) */
 export const EXTRACT_MAX_MESSAGES = 12;
 export const MAX_ATTEMPTS = 3;
@@ -89,7 +94,7 @@ export async function enqueueExtractIfDue(db: Db, roomId: string): Promise<boole
   const room = await loadRoomBasics(db, roomId);
   if (!room) return false;
   const seqs = await pendingSeqs(db, roomId, room.extractedUptoSeq);
-  if (seqs.length < EXTRACT_EVERY) return false;
+  if (seqs.length < extractEvery()) return false;
   const fromSeq = room.extractedUptoSeq + 1;
   const toSeq = seqs[Math.min(seqs.length, EXTRACT_MAX_MESSAGES) - 1];
 
