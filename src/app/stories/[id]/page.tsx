@@ -63,9 +63,14 @@ async function StoryView({ params }: { params: Promise<{ id: string }> }) {
         <div className="flex items-start justify-between gap-4">
           <h1 className="text-2xl font-semibold tracking-tight">{story.title}</h1>
           {story.isOwner && (
-            <Button asChild variant="secondary" size="sm">
-              <Link href={`/stories/${story.id}/edit`}>수정</Link>
-            </Button>
+            <div className="flex shrink-0 gap-2">
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/stories/${story.id}/canon`}>원작 기억</Link>
+              </Button>
+              <Button asChild variant="secondary" size="sm">
+                <Link href={`/stories/${story.id}/edit`}>수정</Link>
+              </Button>
+            </div>
           )}
         </div>
         <p className="text-sm text-muted-foreground">

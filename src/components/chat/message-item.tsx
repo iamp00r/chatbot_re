@@ -2,13 +2,17 @@
 
 import {
   EllipsisVerticalIcon,
+  GitBranchIcon,
   PencilIcon,
   ScrollTextIcon,
   ThumbsUpIcon,
   Trash2Icon,
   Undo2Icon,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
+
+import { forkRoomAt } from "@/app/rooms/memory-actions";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -94,6 +98,8 @@ export function MessageItem({
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [inspecting, setInspecting] = useState(false);
+  const [forking, setForking] = useState(false);
+  const router = useRouter();
   const inspectable = canInspect && canAct;
   const likeable = inspectable && !!onLike;
 
@@ -134,6 +140,26 @@ export function MessageItem({
     setActionError(null);
     const failed = await onRewind();
     if (failed) setActionError(failed);
+  }
+
+  /** 여기서 갈라 시작(M2-15): 이 메시지까지의 대화·기억을 새 방으로 복사하고 그 방으로 간다. 이 방은 그대로 */
+  async function fork() {
+    if (
+      !window.confirm(
+        "이 메시지까지의 대화와 기억을 복사해 새 채팅방을 만들까요? 지금 방은 그대로 남아요.",
+      )
+    ) {
+      return;
+    }
+    setForking(true);
+    setActionError(null);
+    const result = await forkRoomAt(roomId, message.seq);
+    if (!result.ok) {
+      setForking(false);
+      setActionError(result.error);
+      return;
+    }
+    router.push(`/rooms/${result.roomId}`);
   }
 
   // 마지막 메시지: 말풍선 아래 도구 줄(늘 보임)
@@ -199,6 +225,18 @@ export function MessageItem({
             <Trash2Icon />
             <ToolLabel>{deleting ? "지우는 중…" : "삭제"}</ToolLabel>
           </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={TOOL_BUTTON}
+            title="여기서 갈라 시작 — 이 지점까지를 새 방으로 복사"
+            disabled={forking}
+            onClick={() => void fork()}
+          >
+            <GitBranchIcon />
+            <ToolLabel>{forking ? "복사하는 중…" : "갈라 시작"}</ToolLabel>
+          </Button>
         </>
       )}
     </div>
@@ -210,6 +248,7 @@ export function MessageItem({
       onEdit={startEdit}
       onRewind={() => void rewind()}
       onDelete={() => void remove()}
+      onFork={() => void fork()}
       onInspect={inspectable ? () => setInspecting(true) : undefined}
       liked={liked}
       onLike={likeable ? () => void like() : undefined}
@@ -309,6 +348,7 @@ function MessageMenu({
   onEdit,
   onRewind,
   onDelete,
+  onFork,
   onInspect,
   liked = false,
   onLike,
@@ -317,6 +357,8 @@ function MessageMenu({
   onEdit: () => void;
   onRewind: () => void;
   onDelete: () => void;
+  /** 여기서 갈라 시작(M2-15) */
+  onFork: () => void;
   /** 캐릭터 답이면 "프롬프트 보기"(M1-10) */
   onInspect?: () => void;
   /** 캐릭터 답이면 "좋아요"(M1-18) */
@@ -355,6 +397,10 @@ function MessageMenu({
           <DropdownMenuItem onSelect={onDelete}>
             <Trash2Icon />
             삭제
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onFork}>
+            <GitBranchIcon />
+            여기서 갈라 시작
           </DropdownMenuItem>
           {onInspect && (
             <DropdownMenuItem onSelect={onInspect}>

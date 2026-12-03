@@ -331,7 +331,6 @@ export type ApplySummary = {
   edges: number;
   memories: number;
   invalidated: number;
-  proposed: number;
 };
 
 const json = (v: unknown) => sql`${JSON.stringify(v)}::jsonb`;
@@ -353,21 +352,13 @@ export async function applyPlan(
     edges: 0,
     memories: 0,
     invalidated: 0,
-    proposed: 0,
   };
   const temps = new Map<string, string>();
   const idOf = (k: NodeKey): string | null => ("id" in k ? k.id : (temps.get(k.temp) ?? null));
-  const op = (
-    name: string,
-    table: string,
-    targetId: string,
-    before: unknown,
-    after: unknown,
-    status: "applied" | "proposed" = "applied",
-  ) =>
-    tx.execute(sql`insert into memory_ops (room_id, job_id, actor, op, target_table, target_id, before, after, status)
+  const op = (name: string, table: string, targetId: string, before: unknown, after: unknown) =>
+    tx.execute(sql`insert into memory_ops (room_id, job_id, actor, op, target_table, target_id, before, after)
                    values (${roomId}, ${jobId}, 'auto', ${name}, ${table}, ${targetId},
-                           ${before === null ? null : json(before)}, ${json(after)}, ${status})`);
+                           ${before === null ? null : json(before)}, ${json(after)})`);
 
   for (const a of actions) {
     switch (a.type) {
@@ -509,11 +500,6 @@ export async function applyPlan(
           { status: "invalidated", reason: a.reason },
         );
         summary.invalidated++;
-        break;
-      }
-      case "propose": {
-        await op(a.op, a.table, a.targetId, null, a.after, "proposed");
-        summary.proposed++;
         break;
       }
     }
