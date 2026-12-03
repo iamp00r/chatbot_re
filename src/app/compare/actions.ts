@@ -14,11 +14,12 @@ import {
   parseCandidate,
   parseCompareModels,
   REASONING_OUTPUT_HEADROOM,
+  scenarioForCandidates,
   SCORE_FIELDS,
   shuffle,
 } from "@/lib/compare/compare";
 import { getMyComparison } from "@/lib/compare/queries";
-import { DEMO_SCENARIO, getScenario } from "@/lib/compare/scenarios";
+import { getScenario } from "@/lib/compare/scenarios";
 import { errorToText, stream } from "@/lib/llm/gateway";
 import { createClient } from "@/lib/supabase/server";
 
@@ -45,7 +46,7 @@ export async function createComparison(): Promise<ActionResult> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("model_comparisons")
-    .insert({ scenario_id: DEMO_SCENARIO.id, models })
+    .insert({ scenario_id: scenarioForCandidates(models).id, models })
     .select("id")
     .single();
   if (error || !data) {

@@ -13,6 +13,7 @@ import {
   beginTurn,
   getOwnedRoom,
   getTodayUsage,
+  loadMemorySource,
   loadPreferences,
   loadTurnContext,
   saveReply,
@@ -21,6 +22,12 @@ import {
 import { LlmConfigError } from "@/lib/llm/config";
 import { isFakeLlmEnabled } from "@/lib/llm/fake-flag";
 import { stream } from "@/lib/llm/gateway";
+import {
+  EMPTY_RETRIEVAL,
+  formatMemoryBlock,
+  retrieveMemories,
+  type MemorySource,
+} from "@/lib/memory/retrieve";
 import { extractMemoriesAfterTurn } from "@/lib/memory/run";
 import { createClient } from "@/lib/supabase/server";
 
@@ -42,7 +49,9 @@ import { createClient } from "@/lib/supabase/server";
  *   다시 생성한 후보는 길이·전개 속도·묘사/대사 비율을 각각 무작위로 준다(탐색, M1-17).
  *   준 값은 답의 `target_chars`·`style`에 남고, 고른 답 기록(begin_turn)이 후보별 값을 모아 선호를 옮긴다.
  * 기억 추출(M2 묶음 A): 답을 저장했으면 응답 뒤(`after`)에 추출 작업을 확인·실행한다(6메시지마다, `src/lib/memory/`).
- * 이어 말하기(continue, M3), 기억 검색(M2 묶음 B), 모더레이션은 뒤 단계.
+ * 기억 사용(M2 묶음 B): 줄거리 요약 + 화자가 아는 기억을 점수순으로 예산 안에서 골라 프롬프트에 넣고,
+ *   넣은 기억·관계 id를 generation_logs에 남긴다(프롬프트 대화 상자의 "이번 답에 쓰인 기억", M2-11).
+ * 이어 말하기(continue, M3), 모더레이션은 뒤 단계.
  */
 
 export const maxDuration = 60;
@@ -72,6 +81,12 @@ function fail(status: number, code: string, message: string) {
     { error: { code, message } },
     { status, headers: { "Cache-Control": "no-store" } },
   );
+}
+
+/** MEMORY_TOKEN_BUDGET (기본 1200, 명세 §8) */
+function memoryBudget(): number | undefined {
+  const n = Number(process.env.MEMORY_TOKEN_BUDGET);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
 /** HISTORY_TOKEN_BUDGET (기본 3000) */
@@ -162,6 +177,12 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
   const speaker = cast.find((c) => c.id === target.characterId) ?? turn.speaker;
   const others = cast.filter((c) => c.id !== speaker.id);
 
+  // 4. 기억 검색 재료(M2-5)는 선호와 함께 읽는다. 못 읽으면 기억 없이 답한다
+  const memorySourcePromise: Promise<MemorySource | null> = loadMemorySource(
+    supabase,
+    room.id,
+    speaker.id,
+  ).catch(() => null);
   let prefs: Awaited<ReturnType<typeof loadPreferences>>;
   try {
     prefs = await (earlyPrefs ?? loadPreferences(supabase, user.id, room.id));
@@ -182,7 +203,23 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
   });
   const targetChars = style.targetChars;
 
-  // 5. 프롬프트 조립 (4. 기억 검색은 M2)
+  // 4. 기억 검색: 화자가 아는 기억을 점수순으로 예산 안에서(LLM 호출 없음)
+  const memorySource = await memorySourcePromise;
+  const lastUser = [...history].reverse().find((m) => m.role === "user");
+  const retrieval = memorySource
+    ? retrieveMemories({
+        source: memorySource,
+        recentTexts: history.map((m) => m.content),
+        userInput: lastUser?.content ?? "",
+        currentSeq: target.seq,
+        budget: memoryBudget(),
+      })
+    : EMPTY_RETRIEVAL;
+  const memoryBlock = memorySource
+    ? formatMemoryBlock(retrieval, memorySource, speaker.name)
+    : null;
+
+  // 5. 프롬프트 조립
   const prompt = buildChatPrompt({
     ...turn,
     speaker,
@@ -196,6 +233,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
       pace: style.pace,
       dialogue: style.dialogue,
     },
+    memory: { summary: memorySource?.summary, block: memoryBlock },
   });
   const speakerId = speaker.id;
   const replyId = crypto.randomUUID();
@@ -210,8 +248,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
         purpose: "chat",
         ownerId: user.id,
         roomId: room.id,
-        injectedMemoryIds: [],
-        injectedEdgeIds: [],
+        injectedMemoryIds: retrieval.memories.map((m) => m.id),
+        injectedEdgeIds: retrieval.edges.map((e) => e.id),
         // 방이 고른 모델(M1-15). 허용 목록 밖이거나 비어 있으면 undefined → 기본 모델(LLM_CHAT_MODEL).
         // 매 턴 방에서 새로 읽으므로 대화 도중 바꾸면 다음 답(다시 생성 포함)부터 새 모델이 쓴다
         useModel,

@@ -288,3 +288,39 @@ describe("summarizeChecks (M1-14)", () => {
     expect(b.checks.repliesWithQuotes).toBe(1);
   });
 });
+
+describe("기억 블록 모양 비교 (M2 묶음 B, ~mem=)", () => {
+  it("~mem= 후보를 읽고, 하나라도 있으면 기억 시나리오", async () => {
+    const { parseCandidate, scenarioForCandidates } = await import("@/lib/compare/compare");
+    const { MEMORY_SCENARIO } = await import("@/lib/compare/scenarios");
+    expect(parseCandidate("google:gemini-3.5-flash~mem=prose").style.memory).toBe("prose");
+    expect(() => parseCandidate("google:gemini-3.5-flash~mem=json")).toThrow(/mem은/);
+    expect(scenarioForCandidates(["google:a", "google:b"]).id).toBe(DEMO_SCENARIO.id);
+    expect(scenarioForCandidates(["google:a~mem=yaml", "google:a~mem=none"])).toBe(MEMORY_SCENARIO);
+    expect(getScenario(MEMORY_SCENARIO.id)).toBe(MEMORY_SCENARIO);
+  });
+
+  it("기억 시나리오: yaml·prose는 줄거리와 블록을, none은 아무것도 넣지 않는다", async () => {
+    const { MEMORY_SCENARIO } = await import("@/lib/compare/scenarios");
+    const h = buildLabelHistory(
+      MEMORY_SCENARIO,
+      [{ turn: 1, userContent: MEMORY_SCENARIO.lines[0] }],
+      [],
+      "A",
+    );
+    const yaml = buildComparePrompt(MEMORY_SCENARIO, h, { style: { memory: "yaml" } }).instructions;
+    const prose = buildComparePrompt(MEMORY_SCENARIO, h, {
+      style: { memory: "prose" },
+    }).instructions;
+    const none = buildComparePrompt(MEMORY_SCENARIO, h, { style: { memory: "none" } }).instructions;
+    expect(yaml).toContain("<줄거리>");
+    expect(yaml).toContain("facts:");
+    expect(yaml).toContain("활자");
+    expect(prose).toContain("<줄거리>");
+    expect(prose).not.toContain("facts:");
+    expect(none).not.toContain("<기억>");
+    // 모양을 안 적으면 지금 채팅의 모양(prose, 검수 비교 결과)
+    expect(buildComparePrompt(MEMORY_SCENARIO, h).instructions).toBe(prose);
+    expect(MEMORY_SCENARIO.lines).toHaveLength(8);
+  });
+});

@@ -38,7 +38,60 @@ export type PromptTrace = {
   error: string | null;
   /** 단가표에 없는 모델이면 null */
   estimatedCostUsd: number | null;
+  /** 이번 답에 넣은 기억·관계 id(M2-11). 내용은 `memory_items`로 따로 읽는다 */
+  injectedMemoryIds: string[];
+  injectedEdgeIds: string[];
 };
+
+/** 이번 답에 쓰인 기억·관계(M2-11). 지금 상태(무효화·대체됐는지)도 함께 */
+export type UsedMemory = {
+  id: string;
+  content: string;
+  kind: string;
+  importance: number;
+  storyTime: string | null;
+  status: string;
+  locked: boolean;
+};
+export type UsedEdge = {
+  id: string;
+  srcName: string;
+  dstName: string;
+  relation: string;
+  description: string | null;
+  affinity: number | null;
+  status: string;
+  locked: boolean;
+};
+export type UsedMemories = { memories: UsedMemory[]; edges: UsedEdge[] };
+
+/** `memory_items` 결과(jsonb) → UsedMemories. 모양이 틀리면 빈 목록 */
+export function parseUsedMemories(raw: unknown): UsedMemories {
+  const o = isRecord(raw) ? raw : {};
+  const arr = (v: unknown) => (Array.isArray(v) ? v.filter(isRecord) : []);
+  const str = (v: unknown) => (typeof v === "string" ? v : null);
+  return {
+    memories: arr(o.memories).map((m) => ({
+      id: String(m.id),
+      content: String(m.content ?? ""),
+      kind: String(m.kind ?? "fact"),
+      importance: Number(m.importance) || 3,
+      storyTime: str(m.storyTime),
+      status: String(m.status ?? "active"),
+      locked: m.locked === true,
+    })),
+    edges: arr(o.edges).map((e) => ({
+      id: String(e.id),
+      srcName: String(e.srcName ?? "?"),
+      dstName: String(e.dstName ?? "?"),
+      relation: String(e.relation ?? ""),
+      description: str(e.description),
+      affinity: typeof e.affinity === "number" ? e.affinity : null,
+      status: String(e.status ?? "active"),
+      locked: e.locked === true,
+    })),
+  };
+}
 
 /** supabase에서 읽은 generation_logs 행(쓰는 칸만) */
 export type GenerationLogRow = {
@@ -52,6 +105,8 @@ export type GenerationLogRow = {
   finish_reason: string | null;
   error: string | null;
   created_at: string;
+  injected_memory_ids?: string[] | null;
+  injected_edge_ids?: string[] | null;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -121,6 +176,8 @@ export function toPromptTrace(row: GenerationLogRow): PromptTrace {
             outputTokens: row.output_tokens,
             cachedTokens: row.cached_tokens,
           }),
+    injectedMemoryIds: row.injected_memory_ids ?? [],
+    injectedEdgeIds: row.injected_edge_ids ?? [],
   };
 }
 

@@ -2,6 +2,8 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { parseMemorySource, type MemorySource } from "@/lib/memory/retrieve";
+
 import type { PromptCharacter, PromptInput, PromptMessage } from "./prompt-builder";
 import { startOfKstDay, type UsageRow } from "./limits";
 import {
@@ -528,4 +530,24 @@ export async function toggleLike(
     throw new Error(`좋아요를 저장하지 못했습니다: ${error.message}`);
   }
   return { liked: Boolean((data as { liked?: boolean } | null)?.liked) };
+}
+
+/**
+ * 기억 검색 재료(M2-5): DB 함수 `room_memory_for_prompt`가 화자가 아는 활성 기억·관계·인물·줄거리를 한 번에 준다.
+ * 못 읽으면 null — 기억 없이 답한다(채팅을 막지 않는다).
+ */
+export async function loadMemorySource(
+  supabase: SupabaseClient,
+  roomId: string,
+  characterId: string,
+): Promise<MemorySource | null> {
+  const { data, error } = await supabase.rpc("room_memory_for_prompt", {
+    p_room_id: roomId,
+    p_character_id: characterId,
+  });
+  if (error) {
+    console.error("[generate] 기억 읽기 실패", error.message);
+    return null;
+  }
+  return data ? parseMemorySource(data) : null;
 }

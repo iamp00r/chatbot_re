@@ -12,12 +12,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { traceToText, type PromptTrace } from "@/lib/chat/trace";
+import { traceToText, type PromptTrace, type UsedMemories } from "@/lib/chat/trace";
 import { cn } from "@/lib/utils";
 
 /**
  * 프롬프트 검사기 (M1-10, F-AD-2). 캐릭터 답의 "프롬프트 보기"로 연다.
- * 그 답을 만들 때 모델에 실제로 보낸 내용(시스템 지시문 + 메시지 순서대로)과 토큰·지연·끝난 이유·예상 비용.
+ * 그 답을 만들 때 모델에 실제로 보낸 내용(시스템 지시문 + 메시지 순서대로)과 토큰·지연·끝난 이유·예상 비용,
+ * 맨 위에 이번 답에 쓰인 기억·관계 목록(M2-11, F-ME-9 — 넣은 순서 = 점수순, 지금 무효화됐으면 표시).
  * 열 때마다 서버 액션으로 `generation_logs`를 읽는다(RLS: 내 방 것만).
  * 부모는 열 때만 이 컴포넌트를 그린다 → 열 때마다 새로 읽는다.
  */
@@ -65,7 +66,7 @@ export function PromptInspector({
             불러오는 중…
           </p>
         ) : result.ok ? (
-          <TraceBody trace={result.trace} />
+          <TraceBody trace={result.trace} used={result.used} />
         ) : (
           <div className="flex flex-col items-start gap-2">
             <p role="alert" className="text-sm text-destructive">
@@ -89,7 +90,7 @@ export function PromptInspector({
   );
 }
 
-function TraceBody({ trace }: { trace: PromptTrace }) {
+function TraceBody({ trace, used }: { trace: PromptTrace; used: UsedMemories | null }) {
   const [copied, setCopied] = useState(false);
 
   async function copy() {
@@ -104,6 +105,7 @@ function TraceBody({ trace }: { trace: PromptTrace }) {
 
   return (
     <div className="flex min-h-0 flex-col gap-3">
+      <UsedMemoryList used={used} />
       <dl
         aria-label="토큰과 지연"
         className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-md border p-3 text-sm sm:grid-cols-4"
@@ -145,6 +147,72 @@ function TraceBody({ trace }: { trace: PromptTrace }) {
         ))}
       </ol>
     </div>
+  );
+}
+
+const MEMORY_KIND: Record<string, string> = {
+  fact: "사실",
+  event: "사건",
+  promise: "약속",
+  secret: "비밀",
+  preference: "취향",
+  status: "상태",
+};
+const STATUS_LABEL: Record<string, string> = { superseded: "바뀜", invalidated: "무효" };
+
+/** 이번 답에 쓰인 기억(M2-11). 접어 두지 않는다 — 몇 개 안 되고, 이 대화 상자를 여는 주된 이유 중 하나 */
+function UsedMemoryList({ used }: { used: UsedMemories | null }) {
+  if (used === null) {
+    return <p className="text-sm text-muted-foreground">쓰인 기억을 읽지 못했어요.</p>;
+  }
+  const total = used.memories.length + used.edges.length;
+  return (
+    <section aria-label="이번 답에 쓰인 기억" className="flex flex-col gap-2 rounded-md border p-3">
+      <h3 className="text-sm font-medium">
+        이번 답에 쓰인 기억{" "}
+        <span className="font-normal text-muted-foreground">
+          {total === 0
+            ? "· 없음"
+            : `· 기억 ${used.memories.length}개 · 관계 ${used.edges.length}개`}
+        </span>
+      </h3>
+      {total === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          아직 쌓인 기억이 없거나, 이 답은 기억 기능 전에 만들어졌어요. 줄거리 요약은 아래
+          프롬프트의 &lt;기억&gt; 부분에서 볼 수 있어요.
+        </p>
+      ) : (
+        <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto text-xs">
+          {used.edges.map((e) => (
+            <li key={e.id} className="flex flex-wrap items-baseline gap-x-1">
+              <span className="text-muted-foreground">관계</span>
+              <span>
+                {e.srcName} → {e.dstName}: {e.relation}
+                {e.affinity !== null && ` (호감 ${e.affinity > 0 ? "+" : ""}${e.affinity})`}
+              </span>
+              <StatusBadge status={e.status} />
+            </li>
+          ))}
+          {used.memories.map((m) => (
+            <li key={m.id} className="flex flex-wrap items-baseline gap-x-1">
+              <span className="text-muted-foreground">
+                {MEMORY_KIND[m.kind] ?? m.kind}·{m.importance}
+              </span>
+              <span>{m.content}</span>
+              <StatusBadge status={m.status} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const label = STATUS_LABEL[status];
+  if (!label) return null;
+  return (
+    <span className="rounded bg-muted px-1 text-[10px] text-muted-foreground">지금은 {label}</span>
   );
 }
 

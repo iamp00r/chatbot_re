@@ -13,7 +13,13 @@ import {
   type EditedMessage,
 } from "@/lib/chat/turn";
 import { chatModelLabel, isChatModelId } from "@/lib/chat/models";
-import { toPromptTrace, type GenerationLogRow, type PromptTrace } from "@/lib/chat/trace";
+import {
+  parseUsedMemories,
+  toPromptTrace,
+  type GenerationLogRow,
+  type PromptTrace,
+  type UsedMemories,
+} from "@/lib/chat/trace";
 import { displayRoomTitle, normalizeRoomTitle } from "@/lib/rooms/fields";
 import type { MemoryView } from "@/lib/memory/view";
 import { readVariants, type RoomVariant } from "@/lib/rooms/queries";
@@ -324,16 +330,19 @@ export async function deleteRoom(roomId: string): Promise<DeleteRoomResult> {
   return { ok: true };
 }
 
-export type PromptTraceResult = { ok: true; trace: PromptTrace } | { ok: false; error: string };
+export type PromptTraceResult =
+  { ok: true; trace: PromptTrace; used: UsedMemories | null } | { ok: false; error: string };
 
 const TRACE_COLUMNS =
-  "model, prompt, input_tokens, output_tokens, cached_tokens, ttft_ms, total_ms, finish_reason, error, created_at";
+  "model, prompt, input_tokens, output_tokens, cached_tokens, ttft_ms, total_ms, finish_reason, error, created_at, injected_memory_ids, injected_edge_ids";
 
 /**
  * 프롬프트 검사기 (M1-10, F-AD-2): 이 답을 만들 때 모델에 실제로 보낸 프롬프트 전체와 토큰·지연.
  * 명세 §9의 `GET /rooms/:id/messages/:msgId/trace`를 서버 액션으로 만들었다(M1-8 수정·삭제와 같이).
  * 사용자 JWT로 읽으므로 RLS가 내 방의 메시지·로그만 보여 준다(남의 방이면 "찾을 수 없음").
  * 한 답에 로그는 하나지만, 혹시 여럿이면 가장 최근 채팅 호출을 보여 준다.
+ * 이번 답에 쓰인 기억·관계(M2-11): 로그의 injected_*_ids를 DB 함수 `memory_items`로 지금 내용·상태와 함께 읽는다.
+ * 못 읽어도 프롬프트는 보여 준다(used: null).
  */
 export async function getPromptTrace(
   roomId: string,
@@ -368,7 +377,18 @@ export async function getPromptTrace(
       error: "이 메시지의 프롬프트 기록이 없어요. 방금 받은 답이면 잠시 뒤 다시 열어 보세요.",
     };
   }
-  return { ok: true, trace: toPromptTrace(row) };
+  const trace = toPromptTrace(row);
+  let used: UsedMemories | null = { memories: [], edges: [] };
+  if (trace.injectedMemoryIds.length || trace.injectedEdgeIds.length) {
+    const items = await supabase.rpc("memory_items", {
+      p_room_id: roomId,
+      p_memory_ids: trace.injectedMemoryIds,
+      p_edge_ids: trace.injectedEdgeIds,
+    });
+    if (items.error) console.error("[rooms] 쓰인 기억 읽기 실패", items.error);
+    used = items.error ? null : parseUsedMemories(items.data);
+  }
+  return { ok: true, trace, used };
 }
 
 export type ToggleLikeResult = { ok: true; liked: boolean } | { ok: false; error: string };
@@ -409,4 +429,43 @@ export async function getRoomMemory(roomId: string): Promise<RoomMemoryResult> {
   }
   if (!data) return { ok: false, error: "채팅방을 찾을 수 없어요." };
   return { ok: true, view: data as MemoryView };
+}
+
+export type SummaryActionResult = { ok: true } | { ok: false; error: string };
+
+const SUMMARY_MAX = 800;
+
+/**
+ * 줄거리 고치기(M2-4): 고치면 잠긴다 — 이후 자동 요약은 덮어쓰지 않고 "AI 제안"으로만 쌓인다(명세 §6.6).
+ * DB 함수 set_room_summary(security invoker, 내 방만).
+ */
+export async function saveRoomSummary(roomId: string, text: string): Promise<SummaryActionResult> {
+  await requireProfile();
+  if (!idSchema.safeParse(roomId).success) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  const value = String(text ?? "")
+    .replace(/\r\n?/g, "\n")
+    .trim();
+  if ([...value].length > SUMMARY_MAX) {
+    return { ok: false, error: `줄거리는 ${SUMMARY_MAX.toLocaleString()}자까지예요.` };
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("set_room_summary", { p_room_id: roomId, p_text: value });
+  if (error) {
+    console.error("[rooms] 줄거리 저장 실패", error);
+    return { ok: false, error: "줄거리를 저장하지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+  return { ok: true };
+}
+
+/** 줄거리 잠금 풀기: 쌓인 AI 제안이 있으면 그것으로 바꾸고, 다음 요약부터 AI가 다시 고친다 */
+export async function unlockRoomSummary(roomId: string): Promise<SummaryActionResult> {
+  await requireProfile();
+  if (!idSchema.safeParse(roomId).success) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("unlock_room_summary", { p_room_id: roomId });
+  if (error) {
+    console.error("[rooms] 줄거리 잠금 풀기 실패", error);
+    return { ok: false, error: "잠금을 풀지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+  return { ok: true };
 }

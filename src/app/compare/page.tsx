@@ -4,9 +4,9 @@ import { Suspense } from "react";
 
 import { NewComparisonButton } from "@/components/compare/new-comparison-button";
 import { requireProfile } from "@/lib/auth/dal";
-import { candidateName, parseCompareModels } from "@/lib/compare/compare";
+import { candidateName, parseCompareModels, scenarioForCandidates } from "@/lib/compare/compare";
 import { listMyComparisons } from "@/lib/compare/queries";
-import { DEMO_SCENARIO, getScenario } from "@/lib/compare/scenarios";
+import { getScenario } from "@/lib/compare/scenarios";
 
 export const metadata: Metadata = { title: "모델 비교 · Loom" };
 
@@ -42,12 +42,15 @@ async function Comparisons() {
     configError = error instanceof Error ? error.message : String(error);
   }
 
+  // 후보에 기억 모양(~mem=)이 있으면 기억 시나리오(M2 묶음 B)
+  const scenario = scenarioForCandidates(candidates);
+
   return (
     <div className="flex flex-col gap-6">
       <section className="flex flex-col gap-3 rounded-lg border p-4">
         <div className="flex flex-col gap-1">
-          <h2 className="font-medium">시나리오: {DEMO_SCENARIO.title}</h2>
-          <p className="text-sm text-muted-foreground">{DEMO_SCENARIO.summary}</p>
+          <h2 className="font-medium">시나리오: {scenario.title}</h2>
+          <p className="text-sm text-muted-foreground">{scenario.summary}</p>
         </div>
         {configError ? (
           <p className="text-sm text-destructive">후보 설정 오류: {configError}</p>
