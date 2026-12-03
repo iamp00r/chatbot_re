@@ -2,7 +2,7 @@
 
 | PR | 이슈 | 완료일 | 주요 파일 |
 |---|---|---|---|
-| (PR 번호) | #74 | (검수 후) | `supabase/migrations/20261203000002_memory_use.sql`, `src/lib/memory/retrieve.ts`, `src/lib/memory/summary.ts`, `src/app/api/rooms/[id]/generate/route.ts`, `src/components/chat/prompt-inspector.tsx`, `src/components/chat/memory-view.tsx` |
+| #75 | #74 | (검수 후) | `supabase/migrations/20261203000002_memory_use.sql`, `src/lib/memory/retrieve.ts`, `src/lib/memory/summary.ts`, `src/app/api/rooms/[id]/generate/route.ts`, `src/components/chat/prompt-inspector.tsx`, `src/components/chat/memory-view.tsx` |
 
 ## 개요
 
