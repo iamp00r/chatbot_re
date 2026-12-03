@@ -2,7 +2,7 @@
 
 | PR | 이슈 | 완료일 | 주요 파일 |
 |---|---|---|---|
-| (PR 번호는 연 뒤 채움) | #72 | (검수 후) | `supabase/migrations/20261202000004_memory_pipeline.sql`, `src/lib/memory/*`, `src/app/api/rooms/[id]/generate/route.ts`, `src/components/chat/memory-view.tsx` |
+| #73 | #72 | (검수 후) | `supabase/migrations/20261202000004_memory_pipeline.sql`, `src/lib/memory/*`, `src/app/api/rooms/[id]/generate/route.ts`, `src/components/chat/memory-view.tsx` |
 
 ## 개요
 
