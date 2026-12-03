@@ -13,6 +13,9 @@ import { nameKey, similarity } from "./trigram";
  * - 관계: 같은 방향 관계가 이미 있으면 새 행을 만들고 옛 행을 대체(superseded) — 되감기로 되살릴 수 있게.
  *   호감도는 한 번에 ±20까지(관계 이름 자체가 바뀐 대체는 예외), "나 → 캐릭터"는 숫자 없이(묶음 A 결정)
  * - 같은 내용의 기억은 만들지 않기(NOOP), 길이·범위 맞추기
+ * - 노드 설명·속성 = 신원 카드(묶음 C2 결정): 비어 있는 설명·없는 속성만 채운다(있는 값은 고치지 않는다 —
+ *   바뀐 점은 기억으로), 캐릭터·나 노드는 설명·속성을 쓰지 않는다(정체성은 캐릭터 설정·페르소나). 별칭은 더한다
+ * - 기억의 검색 단서(cues, M2-17): 짧게 자르고 4개까지
  */
 
 export const NODE_MATCH_SIMILARITY = 0.8;
@@ -36,6 +39,8 @@ const LIMITS = {
   content: 200,
   storyTime: 40,
   reason: 200,
+  cue: 20,
+  cues: 4,
 } as const;
 
 const PERSON_KINDS = new Set(["character", "user", "npc"]);
@@ -113,6 +118,8 @@ export type PlanAction =
       subjects: NodeKey[];
       knowers: NodeKey[];
       storyTime: string | null;
+      /** 검색 단서(M2-17) */
+      cues: string[];
       supersedes: string | null;
       sourceSeqs: number[];
     }
@@ -223,13 +230,30 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
       drop(`노드 갱신 ${raw.id}`, "없는 노드");
       continue;
     }
-    const summary = raw.summary == null ? null : clip(raw.summary, LIMITS.summary);
+    // 캐릭터·나는 설명·속성을 쓰지 않고(별칭만), 다른 노드는 빈 칸만 채운다(묶음 C2)
+    const identityFixed = node.kind === "character" || node.kind === "user";
+    let summary = raw.summary == null ? null : clip(raw.summary, LIMITS.summary);
     const attributes: Record<string, string> = {};
     for (const { key, value } of raw.attributes) {
       const k = clip(key, LIMITS.attrKey);
       const v = clip(value, LIMITS.attrValue);
       if (k && v && node.attributes[k] !== v) attributes[k] = v;
     }
+    const wanted = (summary && summary !== node.summary) || Object.keys(attributes).length > 0;
+    if (identityFixed) {
+      summary = null;
+      for (const k of Object.keys(attributes)) delete attributes[k];
+    } else {
+      if (node.summary.trim()) summary = null;
+      for (const k of Object.keys(attributes))
+        if ((node.attributes[k] ?? "").trim()) delete attributes[k];
+    }
+    const refused =
+      wanted && summary === null && !Object.keys(attributes).length
+        ? identityFixed
+          ? "캐릭터·나의 설명·속성은 AI가 쓰지 않음"
+          : "있는 설명·속성은 고치지 않음"
+        : null;
     const have = new Set([node.name, ...node.aliases].map(nameKey));
     const addAliases = [
       ...new Set(raw.addAliases.map((a) => clip(a, LIMITS.alias)).filter(Boolean)),
@@ -238,9 +262,10 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
       .slice(0, LIMITS.aliases);
     const summaryChanged = summary !== null && summary !== "" && summary !== node.summary;
     if (!summaryChanged && !Object.keys(attributes).length && !addAliases.length) {
-      drop(`노드 갱신 ${node.name}`, "바뀐 것 없음");
+      drop(`노드 갱신 ${node.name}`, refused ?? "바뀐 것 없음");
       continue;
     }
+    if (refused) drop(`노드 갱신 ${node.name}`, `${refused} — 별칭만 더함`);
     if (node.locked) {
       drop(`노드 갱신 ${node.name}`, LOCKED);
       continue;
@@ -397,6 +422,7 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
       subjects,
       knowers,
       storyTime: raw.storyTime ? clip(raw.storyTime, LIMITS.storyTime) || null : null,
+      cues: cleanCues(raw.cues ?? []),
       supersedes: replaced?.id ?? null,
       sourceSeqs,
     });
@@ -437,6 +463,21 @@ export function planExtraction(result: ExtractResult, state: PlanState): Extract
     for (const a of final.slice(MAX_ACTIONS)) drop(a.type, `한 번에 ${MAX_ACTIONS}개까지`);
   }
   return { actions: keepNodesNeeded(final.slice(0, MAX_ACTIONS)), dropped };
+}
+
+/** 단서: 공백 정리·자르기, 같은 것(공백·대소문자 무시) 빼고 4개까지 */
+export function cleanCues(raw: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const c of raw) {
+    const cue = clip(c, LIMITS.cue);
+    const key = nameKey(cue);
+    if (!cue || seen.has(key)) continue;
+    seen.add(key);
+    out.push(cue);
+    if (out.length >= LIMITS.cues) break;
+  }
+  return out;
 }
 
 function dedupeKeys(keys: NodeKey[]): NodeKey[] {

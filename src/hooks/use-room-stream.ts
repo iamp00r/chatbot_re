@@ -10,6 +10,7 @@ import {
   rewindRoomTo,
   type LastReplyVariants,
 } from "@/app/rooms/actions";
+import { splitReplyState, type ReplyState } from "@/lib/chat/reply-state";
 
 /**
  * 채팅방 스트리밍 훅 (명세서 §5.2). `useChat` 대신 직접 만든다 — 메시지가 seq/variant 구조이고,
@@ -28,14 +29,17 @@ import {
  *  답이 빨리 끝나면 중단이 서버 생성보다 늦게 도착할 수 있어(M1-5 검수), 잠시 뒤 저장된 글을 읽어 화면을 맞춘다.
  */
 
-export type Variant = { id: string; variant: number; content: string };
+export type Variant = { id: string; variant: number; content: string; state?: ReplyState | null };
 
 export type ChatMessage = {
   id: string;
   seq: number;
   role: "user" | "character" | "narrator" | "system";
   characterId: string | null;
+  /** 받는 중에는 모델이 보낸 글 그대로(맨 앞 <상태> 블록 포함), 끝나면 본문만 */
   content: string;
+  /** 상태창(M2-19). 끝난 답에만. 받는 중에는 content에서 떼어 보여 준다 */
+  state?: ReplyState | null;
   /** 같은 seq의 몇 번째 후보인지(0부터). 없으면 0 */
   variant?: number;
   /** 같은 seq의 후보 전체(variant 순). 마지막 캐릭터 답에만 채운다. 없으면 자기 하나 */
@@ -62,7 +66,7 @@ const SYNC_AFTER_STOP_MS = 1500;
 
 /** 메시지의 후보 목록(채워 둔 것이 없으면 자기 하나) */
 export function variantsOf(m: ChatMessage): Variant[] {
-  return m.variants ?? [{ id: m.id, variant: m.variant ?? 0, content: m.content }];
+  return m.variants ?? [{ id: m.id, variant: m.variant ?? 0, content: m.content, state: m.state }];
 }
 
 /** 저장이 끝난 답인지(받는 중·오류가 아님). 중단된 답도 저장돼 있다 */
@@ -198,9 +202,13 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
   const settleReply = useCallback(
     (stopped: boolean) =>
       patchReply((m) => {
-        const self = { id: m.id, variant: m.variant ?? 0, content: m.content };
+        // 상태창(M2-19): 받은 글에서 <상태> 블록을 떼어 서버가 저장한 모양과 같게
+        const { state, body } = splitReplyState(m.content);
+        const self = { id: m.id, variant: m.variant ?? 0, content: body, state };
         return {
           ...m,
+          content: body,
+          state,
           status: stopped ? "stopped" : undefined,
           variants: withVariant(m.variants ?? [], self),
         };
@@ -226,11 +234,13 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
                 return {
                   ...m,
                   content: saved.content,
+                  state: saved.state,
                   status: saved.aborted === false ? undefined : "stopped",
                   variants: withVariant(m.variants ?? [], {
                     id: m.id,
                     variant,
                     content: saved.content,
+                    state: saved.state,
                   }),
                 };
               }),
@@ -325,6 +335,7 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
               ...original,
               id: PENDING_REPLY,
               content: "",
+              state: null,
               variants: variantsOf(original),
               status: "waiting",
             }
@@ -379,6 +390,7 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
                   id: v.id,
                   variant: v.variant,
                   content: v.content,
+                  state: v.state ?? null,
                   variants: list,
                   status: undefined,
                 }
@@ -451,6 +463,7 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
                     id: selected.id,
                     variant: selected.variant,
                     content: selected.content,
+                    state: m.variants?.find((v) => v.id === selected.id)?.state ?? null,
                     status: undefined,
                     variants: m.variants?.filter((v) => v.id !== messageId),
                   }

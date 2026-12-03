@@ -12,6 +12,7 @@ import {
   type ReplyCheckContext,
   type RunCheckSummary,
 } from "@/lib/chat/reply-checks";
+import { splitReplyState } from "@/lib/chat/reply-state";
 import { parseModelId, type ModelId } from "@/lib/llm/config";
 import {
   CURRENT_MEMORY_FORMAT,
@@ -55,16 +56,16 @@ export type CompareReasoning = (typeof COMPARE_REASONING_LEVELS)[number];
 export const COMPARE_REASONING: CompareReasoning = CHAT_REASONING;
 
 /**
- * 기본 후보 4종 — 채팅 모델 2개(M1-15) × 프롬프트 v1(지금 채팅)/v2(후보), 추론은 채팅과 같이 끔.
- * M1-14 비교는 v0/v1이었다(v1 채택). M1-16 검수 뒤 v1/v2로 바꿈.
+ * 기본 후보 4종 — 채팅 모델 2개(M1-15) × 프롬프트 v2(상태창 없음)/v3(상태창, M2-19), 추론은 채팅과 같이 끔.
+ * M1-14 비교는 v0/v1이었다(v1 채택). M1-16 검수 뒤 v1/v2, M2 묶음 C2에서 v2/v3로 바꿈.
  * 지난 후보: 1차(모델 5종) gemini-3.5-flash-lite, gemini-3.5-flash, claude-haiku-5-5, claude-sonnet-5-5, gpt-6-luna,
  * 2차(추론 실효성) gemini-3.5-flash·claude-sonnet-5-5 × 추론 none/medium.
  */
 export const DEFAULT_COMPARE_MODELS: CompareCandidate[] = [
-  "google:gemini-3.5-flash@v1",
   "google:gemini-3.5-flash@v2",
-  "anthropic:claude-sonnet-5-5@v1",
+  "google:gemini-3.5-flash@v3",
   "anthropic:claude-sonnet-5-5@v2",
+  "anthropic:claude-sonnet-5-5@v3",
 ];
 
 /** 후보의 탐색 축 값(M1-17). 넛지 축은 단계(-1·1), 랜덤 정도는 그 값 */
@@ -276,8 +277,10 @@ export function buildLabelHistory(
   const byTurn = new Map(replies.filter((r) => r.label === label).map((r) => [r.turn, r.content]));
   for (const t of [...turns].sort((a, b) => a.turn - b.turn)) {
     history.push({ seq: ++seq, role: "user", characterId: null, content: t.userContent });
-    const reply = byTurn.get(t.turn)?.trim();
-    if (reply) history.push({ seq: ++seq, role: "character", characterId: charId, content: reply });
+    // 답은 모델이 보낸 글 그대로 저장돼 있다 → 채팅처럼 상태창(M2-19)을 떼어 그 답의 상태로
+    const { state, body } = splitReplyState(byTurn.get(t.turn) ?? "");
+    if (body)
+      history.push({ seq: ++seq, role: "character", characterId: charId, content: body, state });
   }
   return history;
 }
@@ -448,7 +451,8 @@ export function summarizeChecks(
     const mine = rows
       .filter((r) => r.label === label && !r.error)
       .sort((a, b) => a.turn - b.turn)
-      .map((r) => ({ turn: r.turn, content: r.content }));
+      // 상태창(M2-19) 블록은 빼고 본문만 잰다(v2와 길이·형식을 같은 기준으로)
+      .map((r) => ({ turn: r.turn, content: splitReplyState(r.content).body }));
     return { label, model, checks: summarizeReplyChecks(mine, ctx) };
   });
 }

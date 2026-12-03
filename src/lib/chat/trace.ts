@@ -41,6 +41,8 @@ export type PromptTrace = {
   /** 이번 답에 넣은 기억·관계 id(M2-11). 내용은 `memory_items`로 따로 읽는다 */
   injectedMemoryIds: string[];
   injectedEdgeIds: string[];
+  /** 검색 단서로 뽑힌 기억 {기억 id: [단서…]} (M2-17) */
+  injectedMemoryCues: Record<string, string[]>;
 };
 
 /** 이번 답에 쓰인 기억·관계(M2-11). 지금 상태(무효화·대체됐는지)도 함께 */
@@ -107,6 +109,7 @@ export type GenerationLogRow = {
   created_at: string;
   injected_memory_ids?: string[] | null;
   injected_edge_ids?: string[] | null;
+  injected_memory_cues?: unknown;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -178,7 +181,20 @@ export function toPromptTrace(row: GenerationLogRow): PromptTrace {
           }),
     injectedMemoryIds: row.injected_memory_ids ?? [],
     injectedEdgeIds: row.injected_edge_ids ?? [],
+    injectedMemoryCues: parseCueHits(row.injected_memory_cues),
   };
+}
+
+/** 로그의 injected_memory_cues(jsonb) → {기억 id: [단서…]}. 모양이 틀린 값은 버린다 */
+export function parseCueHits(raw: unknown): Record<string, string[]> {
+  if (!isRecord(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [id, cues] of Object.entries(raw)) {
+    if (!Array.isArray(cues)) continue;
+    const list = cues.filter((c): c is string => typeof c === "string" && c.trim() !== "");
+    if (list.length) out[id] = list;
+  }
+  return out;
 }
 
 /** 프롬프트 전체를 글 하나로(복사용). 역할 머리표를 붙여 순서대로 */

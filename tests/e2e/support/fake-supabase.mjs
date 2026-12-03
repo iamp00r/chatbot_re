@@ -1150,6 +1150,7 @@ const server = createServer(async (req, res) => {
       error: e.error,
       injected_memory_ids: e.injectedMemoryIds ?? [],
       injected_edge_ids: e.injectedEdgeIds ?? [],
+      injected_memory_cues: e.injectedMemoryCues ?? null,
       created_at: new Date().toISOString(),
     });
     return send(res, 201, { id });

@@ -393,9 +393,10 @@ export async function applyPlan(
                for update`,
         );
         if (!before) break;
+        // 신원 카드(묶음 C2): 빈 칸만 채운다 — 계획 뒤에 사용자가 채웠어도 덮어쓰지 않게 있는 값이 이긴다
         const after = {
-          summary: a.summary ?? before.summary,
-          attributes: { ...before.attributes, ...a.attributes },
+          summary: before.summary?.trim() ? before.summary : (a.summary ?? before.summary),
+          attributes: { ...a.attributes, ...before.attributes },
           aliases: [...before.aliases, ...a.addAliases],
           source_seqs: [...new Set([...before.source_seqs, ...a.sourceSeqs])].sort((x, y) => x - y),
         };
@@ -446,9 +447,9 @@ export async function applyPlan(
         const knowers = a.knowers.map(idOf).filter((x): x is string => !!x);
         const [row] = await rows<{ id: string }>(
           tx,
-          sql`insert into memories (room_id, content, kind, importance, knowledge, story_time, origin, source_seqs)
+          sql`insert into memories (room_id, content, kind, importance, knowledge, story_time, origin, source_seqs, cues)
               values (${roomId}, ${a.content}, ${a.kind}, ${a.importance}, ${a.knowledge}, ${a.storyTime}, 'auto',
-                      ${seqArr(a.sourceSeqs)})
+                      ${seqArr(a.sourceSeqs)}, ${textArr(a.cues)})
               returning id`,
         );
         await tx.execute(sql`insert into memory_subjects (memory_id, node_id)
@@ -478,6 +479,7 @@ export async function applyPlan(
           subjects,
           knowers: a.knowledge === "scoped" ? knowers : "everyone",
           storyTime: a.storyTime,
+          cues: a.cues,
           sourceSeqs: a.sourceSeqs,
         });
         summary.memories++;

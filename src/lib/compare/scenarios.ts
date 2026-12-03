@@ -128,6 +128,7 @@ const mem = (
   importance,
   pinned: false,
   storyTime,
+  cues: [] as string[],
   sourceSeqs: [seq],
   subjects,
 });

@@ -11,6 +11,7 @@ import {
   saveCompareScore,
 } from "@/app/compare/actions";
 import { Narration } from "@/components/chat/narration";
+import { ReplyStateBar } from "@/components/chat/reply-state-bar";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,6 +22,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { splitReplyState } from "@/lib/chat/reply-state";
 import { candidateName, SCORE_FIELDS, type ScoreKey } from "@/lib/compare/compare";
 import { cn } from "@/lib/utils";
 
@@ -310,7 +312,7 @@ function ReplyCard({
         </span>
       </header>
       {reply.error ? <p className="text-sm text-destructive">{reply.error}</p> : null}
-      {reply.content && <Narration text={reply.content} className="text-sm" />}
+      {reply.content && <ReplyBody content={reply.content} />}
       {!reply.error && (
         <div className="flex flex-col gap-1.5">
           {SCORE_FIELDS.map((f) => (
@@ -359,5 +361,16 @@ function ReplyCard({
         </p>
       )}
     </article>
+  );
+}
+
+/** 후보 답: 프롬프트 v3이면 맨 앞 상태창(M2-19)을 떼어 채팅처럼 위에 보인다 */
+function ReplyBody({ content }: { content: string }) {
+  const { state, body } = splitReplyState(content);
+  return (
+    <>
+      <ReplyStateBar state={state} />
+      <Narration text={body} className="text-sm" />
+    </>
   );
 }

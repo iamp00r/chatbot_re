@@ -20,11 +20,11 @@ import {
 import { DEMO_SCENARIO, getScenario } from "@/lib/compare/scenarios";
 
 describe("parseCompareModels", () => {
-  it("비우면 기본 후보 4종: 채팅 모델 2개 × 프롬프트 v1/v2(M1-16 검수)", () => {
+  it("비우면 기본 후보 4종: 채팅 모델 2개 × 프롬프트 v2/v3(상태창 비교, M2 묶음 C2)", () => {
     expect(parseCompareModels(undefined)).toEqual(DEFAULT_COMPARE_MODELS);
     expect(parseCompareModels(" , ")).toEqual(DEFAULT_COMPARE_MODELS);
     expect(DEFAULT_COMPARE_MODELS).toEqual(
-      CHAT_MODELS.flatMap((m) => [`${m.id}@v1`, `${m.id}@v2`]),
+      CHAT_MODELS.flatMap((m) => [`${m.id}@v2`, `${m.id}@v3`]),
     );
   });
 
@@ -40,7 +40,7 @@ describe("parseCompareModels", () => {
       reasoning: "medium",
       promptVersion: "v0",
     });
-    expect(parseCandidate("google:x").promptVersion).toBe("v2");
+    expect(parseCandidate("google:x").promptVersion).toBe("v3");
     expect(() => parseCandidate("google:x@v9")).toThrow(/프롬프트 버전/);
     expect(() => parseCandidate("google:x@v0@v1")).toThrow(/@이 두 번/);
     expect(candidateName("google:x#medium@v0")).toBe("google:x · 추론 medium · 프롬프트 v0");

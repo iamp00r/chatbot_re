@@ -1,6 +1,12 @@
 "use client";
 
-import { BrainIcon, EllipsisVerticalIcon, PencilIcon, Trash2Icon } from "lucide-react";
+import {
+  BrainIcon,
+  EllipsisVerticalIcon,
+  PanelTopIcon,
+  PencilIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
@@ -25,6 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useReplyStateVisible } from "@/hooks/use-reply-state-visible";
 import { CHAT_MODELS, type CurrentChatModel } from "@/lib/chat/models";
 import { ROOM_TITLE_MAX } from "@/lib/rooms/fields";
 
@@ -57,6 +64,8 @@ export function RoomMenu({
 }) {
   const router = useRouter();
   const [renaming, setRenaming] = useState(false);
+  // 상태창(M2-19) 보이기·숨기기 — 채팅 화면만(기억 보기와 같은 자리)
+  const [stateVisible, setStateVisible] = useReplyStateVisible();
   const [pending, startTransition] = useTransition();
 
   const onDelete = () => {
@@ -117,6 +126,10 @@ export function RoomMenu({
               <DropdownMenuItem onSelect={() => router.push(`/rooms/${roomId}/memory`)}>
                 <BrainIcon />
                 기억 보기
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setStateVisible(!stateVisible)}>
+                <PanelTopIcon />
+                {stateVisible ? "상태창 숨기기" : "상태창 보이기"}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuLabel>답할 모델</DropdownMenuLabel>

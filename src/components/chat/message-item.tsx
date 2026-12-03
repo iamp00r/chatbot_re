@@ -24,11 +24,13 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { variantsOf, type ChatMessage } from "@/hooks/use-room-stream";
 import { checkEdit, editLimit, normalizeEdit } from "@/lib/chat/edit";
+import { splitReplyState } from "@/lib/chat/reply-state";
 import { cn } from "@/lib/utils";
 
 import { ChatAvatar } from "./chat-avatar";
 import { Narration } from "./narration";
 import { PromptInspector } from "./prompt-inspector";
+import { ReplyStateBar } from "./reply-state-bar";
 
 /**
  * 도구 줄 버튼 글자. 좁은 화면(휴대폰)에서는 아이콘만 보이고 글자는 스크린 리더용으로 남는다(sm 이상에서 보임)
@@ -68,6 +70,7 @@ export function MessageItem({
   canInspect = false,
   liked = false,
   onLike,
+  showState = true,
 }: {
   message: ChatMessage;
   name: string;
@@ -93,6 +96,8 @@ export function MessageItem({
   liked?: boolean;
   /** 좋아요 누르기·취소. 실패하면 보여 줄 문구, 성공하면 null */
   onLike?: () => Promise<string | null>;
+  /** 상태창(M2-19)을 말풍선 위에 보일지(채팅 ⋮에서 숨김) */
+  showState?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -112,6 +117,14 @@ export function MessageItem({
   const isNarration = message.role === "narrator" || message.role === "system";
   const isMe = message.role === "user";
   const label = isNarration ? "내레이션" : `${name}의 메시지`;
+  // 상태창(M2-19): 받는 중에는 모델이 보낸 글에서 <상태> 블록을 떼어 보이고, 블록을 다 받기 전엔 본문을 기다린다
+  const live =
+    message.role === "character" && status === "streaming"
+      ? splitReplyState(message.content, false)
+      : null;
+  const bodyText = live ? live.body : message.content;
+  const replyState = live ? live.state : (message.state ?? null);
+  const waitingBody = status === "waiting" || (live !== null && bodyText === "");
 
   function startEdit() {
     setActionError(null);
@@ -301,6 +314,9 @@ export function MessageItem({
       <ChatAvatar url={avatarUrl} name={name} />
       <div className={cn("flex min-w-0 flex-1 flex-col gap-1", isMe ? "items-end" : "items-start")}>
         <span className="text-xs text-muted-foreground">{name}</span>
+        {showState && message.role === "character" && !editing && (
+          <ReplyStateBar state={replyState} />
+        )}
         {editor || (
           <div className={cn("flex w-full items-center gap-1", isMe && "flex-row-reverse")}>
             {status === "error" ? (
@@ -315,11 +331,11 @@ export function MessageItem({
                   isMe ? "bg-primary text-primary-foreground" : "bg-muted",
                 )}
               >
-                {status === "waiting" ? (
+                {waitingBody ? (
                   <span className="text-muted-foreground">입력 중…</span>
                 ) : (
                   <Narration
-                    text={message.content}
+                    text={bodyText}
                     tone={isMe ? "primary" : "muted"}
                     trailing={
                       status === "streaming" && <span className="ml-0.5 animate-pulse">▍</span>

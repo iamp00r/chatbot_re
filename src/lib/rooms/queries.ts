@@ -2,6 +2,7 @@ import "server-only";
 
 import { isOwnStorageAvatarUrl } from "@/lib/characters/avatar";
 import { currentChatModel, type CurrentChatModel } from "@/lib/chat/models";
+import { toReplyState, type ReplyState } from "@/lib/chat/reply-state";
 import { displayRoomTitle } from "@/lib/rooms/fields";
 import { requireSupabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
@@ -19,8 +20,10 @@ export type RoomMessage = {
   characterId: string | null;
   content: string;
   variant: number;
+  /** 상태창(M2-19). 캐릭터 답에만, 없으면 null */
+  state: ReplyState | null;
   /** 같은 seq의 후보 전체(variant 순). 마지막 캐릭터 답에만 채운다(M1-7 스와이프) */
-  variants?: { id: string; variant: number; content: string }[];
+  variants?: { id: string; variant: number; content: string; state: ReplyState | null }[];
 };
 
 export type RoomView = {
@@ -78,7 +81,7 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
   const [{ data: msgs, error: msgError }, { data: likes, error: likeError }] = await Promise.all([
     supabase
       .from("messages")
-      .select("id, seq, variant, role, character_id, content")
+      .select("id, seq, variant, role, character_id, content, reply_state")
       .eq("room_id", roomId)
       .eq("is_selected", true)
       .is("deleted_at", null)
@@ -95,6 +98,7 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
     characterId: m.character_id,
     content: m.content,
     variant: Number(m.variant ?? 0),
+    state: toReplyState(m.reply_state),
   }));
 
   // 마지막이 모델이 만든 캐릭터 답이면 같은 seq의 후보를 모두 읽는다(스와이프)
@@ -142,7 +146,7 @@ export async function readVariants(
 ): Promise<RoomVariant[]> {
   const { data, error } = await supabase
     .from("messages")
-    .select("id, variant, content")
+    .select("id, variant, content, reply_state")
     .eq("room_id", roomId)
     .eq("seq", seq)
     .is("deleted_at", null)
@@ -152,6 +156,7 @@ export async function readVariants(
     id: v.id,
     variant: Number(v.variant),
     content: v.content,
+    state: toReplyState(v.reply_state),
   }));
 }
 
