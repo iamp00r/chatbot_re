@@ -82,11 +82,19 @@ export async function loadMessages(
 }
 
 /** 추출 위치 뒤의 활성 메시지 seq들(오름차순) */
+/**
+ * 아직 추출하지 않은 "확정된" 메시지 seq. 확정 = 마지막 사용자 메시지까지.
+ * 그 뒤의 캐릭터 답은 다시 생성·후보 넘기기로 바뀌기 쉬워, 사용자가 다음 말을 보내 고른 뒤에 뽑는다
+ * (검수에서: 마지막 답까지 뽑으면 다시 생성할 때마다 그 기억이 무효화됐다).
+ */
 export async function pendingSeqs(db: Exec, roomId: string, afterSeq: number): Promise<number[]> {
   const list = await rows<{ seq: number }>(
     db,
     sql`select m.seq::int as seq from messages m
          where m.room_id = ${roomId} and m.is_selected and m.deleted_at is null and m.seq > ${afterSeq}
+           and m.seq <= (select max(u.seq) from messages u
+                          where u.room_id = ${roomId} and u.is_selected and u.deleted_at is null
+                            and u.role = 'user')
          order by m.seq`,
   );
   return list.map((m) => m.seq);

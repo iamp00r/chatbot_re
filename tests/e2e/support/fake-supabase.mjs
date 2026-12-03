@@ -665,6 +665,9 @@ function handleRoomMemoryView(body, res, claims) {
   return send(res, 200, {
     extractedUptoSeq: 0,
     lastSeq: active.length ? Math.max(...active.map((m) => Number(m.seq))) : null,
+    confirmedSeq: active.some((m) => m.role === "user")
+      ? Math.max(...active.filter((m) => m.role === "user").map((m) => Number(m.seq)))
+      : null,
     nodes: [
       ...room.participants.map((cid) => node(cid, "character", characters.get(cid)?.name ?? "?")),
       node(`user-${room.id}`, "user", userName),

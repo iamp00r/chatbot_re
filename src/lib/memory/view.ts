@@ -45,6 +45,8 @@ export type MemoryViewMemory = {
 export type MemoryView = {
   extractedUptoSeq: number;
   lastSeq: number | null;
+  /** 확정된 마지막 메시지(마지막 사용자 메시지). 추출은 여기까지만 */
+  confirmedSeq: number | null;
   nodes: MemoryViewNode[];
   edges: MemoryViewEdge[];
   memories: MemoryViewMemory[];
@@ -97,9 +99,9 @@ export function formatAffinity(n: number | null): string | null {
   return n > 0 ? `+${n}` : `${n}`;
 }
 
-/** 다음 추출까지 남은 메시지 수(6메시지마다). 진행 중이면 0 */
+/** 다음 추출까지 남은 확정 메시지 수(6메시지마다). 마지막 답은 다음 말을 보내야 확정 */
 export function messagesUntilNextExtract(view: MemoryView, every = 6): number {
-  const pending = Math.max(0, (view.lastSeq ?? 0) - view.extractedUptoSeq);
+  const pending = Math.max(0, (view.confirmedSeq ?? 0) - view.extractedUptoSeq);
   return Math.max(0, every - pending);
 }
 

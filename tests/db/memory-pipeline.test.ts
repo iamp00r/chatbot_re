@@ -76,7 +76,7 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
 
   async function addTurns(from: number, to: number) {
     for (let seq = from; seq <= to; seq++) {
-      const isUser = seq % 2 === 1;
+      const isUser = seq % 2 === 0; // 짝수가 사용자 → 추출 범위가 사용자 메시지에서 끝난다
       await sql`insert into messages (room_id, seq, role, character_id, content)
         values (${roomId}, ${seq}, ${isUser ? "user" : "character"}, ${isUser ? null : charId},
                 ${`메시지 ${seq}: ${isUser ? "하준이 말한다" : "리아가 답한다. 도윤이라는 사람이 찾아왔다."}`})`;
@@ -111,7 +111,7 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
   });
 
   it("6메시지가 안 쌓이면 등록하지 않는다", async () => {
-    await addTurns(3, 5); // 인트로 2 + 3 = 5개
+    await addTurns(3, 5); // 인트로 2 + 3 = 5개(확정은 마지막 사용자 메시지 4까지)
     const { model, calls } = scriptedModel([JSON.stringify(empty)]);
     const out = await runMemoryJobs({ db, model, logWriter, retryDelayMs: 0 }, roomId);
     expect(out).toEqual([]);
@@ -119,7 +119,8 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
   });
 
   it("6메시지가 쌓이면 추출해 노드·관계·기억을 넣고 모든 변경을 memory_ops에 남긴다", async () => {
-    await addTurns(6, 6);
+    // 6(사용자)까지 확정, 7은 아직 다시 생성될 수 있는 마지막 답 → 1~6만 뽑는다
+    await addTurns(6, 7);
     const result: ExtractResult = {
       newNodes: [
         {
@@ -203,6 +204,8 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
     expect(out[0]).toMatchObject({ status: "done", applied: { nodes: 1, edges: 3, memories: 1 } });
     // 프롬프트에 대상 메시지와 기존 노드가 짧은 참조로 들어간다
     expect(prompts[0]).toContain("[seq 1]");
+    expect(prompts[0]).toContain("[seq 6]");
+    expect(prompts[0]).not.toContain("[seq 7]");
     expect(prompts[0]).toContain("N1 리아");
 
     const [room] = await sql`select extracted_upto_seq::int as e from rooms where id = ${roomId}`;
@@ -241,7 +244,7 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
   });
 
   it("호감도는 한 번에 ±20까지, 관계 자체가 바뀌면 예외. 옛 관계는 대체(superseded)", async () => {
-    await addTurns(7, 12);
+    await addTurns(8, 12);
     const result: ExtractResult = {
       ...empty,
       relations: [
