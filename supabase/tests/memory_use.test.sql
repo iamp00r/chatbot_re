@@ -73,7 +73,7 @@ begin
   if v->>'speakerNodeId' is null or v->>'userNodeId' is null then
     raise exception '화자·사용자 노드 id가 있어야 함: %', v;
   end if;
-  select array_agg(x->>'content' order by x->>'content') into v_ids from jsonb_array_elements(v->'memories') x;
+  select array_agg(x->>'content' order by x->>'content' collate "C") into v_ids from jsonb_array_elements(v->'memories') x;
   if v_ids <> array['리아는 선물을 숨겼다', '축제는 내일이다'] then
     raise exception '리아가 아는 기억(모두 앎 + 리아만)만 와야 함: %', v_ids;
   end if;
