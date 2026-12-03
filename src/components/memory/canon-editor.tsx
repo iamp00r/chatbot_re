@@ -171,7 +171,22 @@ function NodesSection({ canon, save, remove }: { canon: Canon; save: SaveFn; rem
           ? "페르소나"
           : (NODE_KIND_LABEL[row.original.kind] ?? row.original.kind),
     },
-    { id: "summary", accessorKey: "summary", header: "설명", enableSorting: false },
+    {
+      id: "summary",
+      accessorKey: "summary",
+      header: "설명",
+      enableSorting: false,
+      // 캐릭터·{{user}}의 설명은 캐릭터 설정·페르소나 설명이 맡는다(매 답 프롬프트에 들어감, C1 검수)
+      cell: ({ row }) => {
+        const n = row.original;
+        if (n.summary || !(n.isUser || n.characterId)) return n.summary;
+        return (
+          <span className="text-xs text-muted-foreground">
+            {n.isUser ? "페르소나 설명을 써요" : "캐릭터 설정을 써요"}
+          </span>
+        );
+      },
+    },
     {
       id: "actions",
       header: "",
@@ -192,7 +207,7 @@ function NodesSection({ canon, save, remove }: { canon: Canon; save: SaveFn; rem
   return (
     <Section
       title="인물·장소"
-      description="등장 캐릭터와 {{user}}(대화를 시작할 때 고르는 페르소나)는 자동으로 있어요. 그 밖의 인물·장소·물건을 넣어요. 글에 {{user}}라고 쓰면 채팅방에서 페르소나 이름으로 바뀌어요."
+      description="등장 캐릭터와 {{user}}(대화를 시작할 때 고르는 페르소나)는 자동으로 있어요. 둘의 설명은 캐릭터 설정·페르소나 설명이 맡으니, 여기에는 그 밖의 인물·장소·물건을 넣어요. 글에 {{user}}라고 쓰면 채팅방에서 페르소나 이름으로 바뀌어요."
       addLabel="인물·장소 추가"
       adding={adding}
       onAdd={() => setAdding((v) => !v)}
@@ -220,6 +235,7 @@ function NodesSection({ canon, save, remove }: { canon: Canon; save: SaveFn; rem
         renderExpanded={(n) => (
           <NodeForm
             withAttributes={false}
+            withSummary={!(n.isUser || n.characterId) || !!n.summary}
             fixedName={
               n.isUser
                 ? "대화를 시작할 때 고른 페르소나 이름이 들어가요"
@@ -312,7 +328,7 @@ function EdgesSection({
   return (
     <Section
       title="관계"
-      description="누가 누구를 어떻게 생각하는지. 호감도는 -100~100({{user}} → 누구는 숫자 없음)."
+      description="누가 누구를 어떻게 생각하는지 — 대화하며 AI가 바꿔 가는 출발점이에요. 호감도는 -100~100({{user}} → 누구는 숫자 없음). {{user}}와 캐릭터가 어떤 사이인지는 작품의 관계 칸에 적어요."
       addLabel="관계 추가"
       adding={adding}
       onAdd={() => setAdding((v) => !v)}
@@ -433,7 +449,7 @@ function MemoriesSection({
   return (
     <Section
       title="기억"
-      description="이야기가 시작될 때 이미 있는 사실·약속·비밀. 아는 사람을 고르면 그 사람만 알아요."
+      description="이야기가 시작될 때 이미 있는 사실·약속·비밀. 아는 사람을 고르면 그 사람만 알아요. 대화와 관련 있을 때만 떠올리니, 늘 지켜야 할 세계 규칙은 작품의 세계관에 적어요."
       addLabel="기억 추가"
       adding={adding}
       onAdd={() => setAdding((v) => !v)}

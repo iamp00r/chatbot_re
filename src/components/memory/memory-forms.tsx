@@ -153,7 +153,11 @@ export function MemoryForm({
           value={v.content}
           rows={2}
           onChange={(e) => setV({ ...v, content: e.target.value })}
-          placeholder="예: 리아는 하준에게 축제 마지막 날 시계탑에서 만나자고 약속했다"
+          placeholder={
+            withRoomFields
+              ? "예: 리아는 하준에게 축제 마지막 날 시계탑에서 만나자고 약속했다"
+              : "예: 리아는 {{user}}에게 축제 마지막 날 시계탑에서 만나자고 약속했다"
+          }
         />
         <span
           className={cn(
@@ -299,6 +303,7 @@ export function NodeForm({
   onSave,
   onCancel,
   withAttributes = true,
+  withSummary = true,
   fixedName,
 }: {
   initial: NodeFormValue;
@@ -306,6 +311,8 @@ export function NodeForm({
   onCancel: () => void;
   /** 채팅방 노드만 속성(외형·지금 상태 등)이 있다 */
   withAttributes?: boolean;
+  /** 원작의 캐릭터·{{user}}는 설명을 캐릭터 설정·페르소나 설명에 둔다(C1 검수) — 이미 쓴 설명이 있을 때만 보인다 */
+  withSummary?: boolean;
   /** 이름을 여기서 정하지 않는 노드(원작의 캐릭터·{{user}}): 이름 대신 보여 줄 안내 */
   fixedName?: string;
 }) {
@@ -368,18 +375,20 @@ export function NodeForm({
         <Input
           value={aliases}
           onChange={(e) => setAliases(e.target.value)}
-          placeholder="리아쨩, 꽃집 딸"
+          placeholder={kind === "user" ? "손님, 단골" : "리아쨩, 꽃집 딸"}
         />
       </label>
-      <label className="flex flex-col gap-1 text-sm">
-        설명
-        <Textarea
-          value={summary}
-          rows={2}
-          maxLength={300}
-          onChange={(e) => setSummary(e.target.value)}
-        />
-      </label>
+      {withSummary && (
+        <label className="flex flex-col gap-1 text-sm">
+          설명
+          <Textarea
+            value={summary}
+            rows={2}
+            maxLength={300}
+            onChange={(e) => setSummary(e.target.value)}
+          />
+        </label>
+      )}
       {withAttributes && (
         <label className="flex flex-col gap-1 text-sm">
           속성(한 줄에 “이름: 값”)

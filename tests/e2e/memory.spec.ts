@@ -219,6 +219,9 @@ test("원작 기억: 작품에 넣은 인물·기억이 새 방에 들어간다"
   await userRow.getByRole("button", { name: /고치기$/ }).click();
   const userForm = page.getByRole("form", { name: "인물·장소 입력" });
   await expect(userForm.getByRole("textbox", { name: "이름" })).toHaveCount(0);
+  // 설명은 페르소나 설명이 맡는다(C1 검수) — 별칭만
+  await expect(userForm.getByRole("textbox", { name: "설명" })).toHaveCount(0);
+  await expect(userRow).toContainText("페르소나 설명을 써요");
   await userForm.getByRole("button", { name: "취소" }).click();
   await nodes.getByRole("button", { name: "인물·장소 추가" }).click();
   const nodeForm = page.getByRole("form", { name: "인물·장소 입력" });
