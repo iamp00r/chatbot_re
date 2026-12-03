@@ -55,38 +55,37 @@ export async function loadCanon(
   characters: { id: string; name: string }[],
 ): Promise<Canon> {
   const supabase = await createClient();
-  const read = () =>
-    supabase
-      .from("canon_nodes")
-      .select("id, kind, name, aliases, summary, character_id, is_user")
-      .eq("story_id", storyId)
-      .order("name");
-  let { data: nodes, error } = await read();
+  const COLUMNS = "id, kind, name, aliases, summary, character_id, is_user";
+  // 같은 렌더에서 같은 GET을 두 번 하면 Next가 첫 결과를 재사용한다(요청 메모이제이션) —
+  // 만든 뒤 다시 읽지 않고 insert·update가 돌려준 행으로 고친다.
+  const { data, error } = await supabase
+    .from("canon_nodes")
+    .select(COLUMNS)
+    .eq("story_id", storyId)
+    .order("name");
   if (error) throw new Error(`원작 기억을 읽지 못했습니다: ${error.message}`);
-  const rows = (nodes ?? []) as NodeRow[];
+  const nodes = (data ?? []) as NodeRow[];
 
   const inserts: Record<string, unknown>[] = [];
-  let changed = false;
   for (const c of characters) {
-    const node = rows.find((n) => n.character_id === c.id);
+    const node = nodes.find((n) => n.character_id === c.id);
     if (!node)
       inserts.push({ story_id: storyId, kind: "character", name: c.name, character_id: c.id });
     else if (node.name !== c.name) {
       await supabase.from("canon_nodes").update({ name: c.name }).eq("id", node.id);
-      changed = true;
+      node.name = c.name;
     }
   }
-  if (!rows.some((n) => n.is_user)) {
+  if (!nodes.some((n) => n.is_user)) {
     inserts.push({ story_id: storyId, kind: "user", name: "나", is_user: true });
   }
   if (inserts.length) {
-    const { error: insError } = await supabase.from("canon_nodes").insert(inserts);
+    const { data: added, error: insError } = await supabase
+      .from("canon_nodes")
+      .insert(inserts)
+      .select(COLUMNS);
     if (insError) throw new Error(`원작 인물을 만들지 못했습니다: ${insError.message}`);
-    changed = true;
-  }
-  if (changed) {
-    ({ data: nodes, error } = await read());
-    if (error) throw new Error(`원작 기억을 읽지 못했습니다: ${error.message}`);
+    nodes.push(...((added ?? []) as NodeRow[]));
   }
 
   const [edges, memories] = await Promise.all([
@@ -105,7 +104,7 @@ export async function loadCanon(
 
   const order = (n: NodeRow) => (n.kind === "character" ? 0 : n.is_user ? 1 : 2);
   return {
-    nodes: ((nodes ?? []) as NodeRow[])
+    nodes: nodes
       .sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name, "ko"))
       .map((n) => ({
         id: n.id,
