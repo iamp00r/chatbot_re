@@ -5,7 +5,7 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { signInAs } from "./support/session";
 
 /**
- * 모델 블라인드 비교(M1-13). E2E는 가짜 모델이라 후보 4개(기본: 채팅 모델 2개 × 프롬프트 v1/v2, M1-16)가 같은 가짜 답을 하지만,
+ * 모델 블라인드 비교(M1-13). E2E는 가짜 모델이라 후보 4개(기본: 채팅 모델 2개 × 프롬프트 v2/v3, M2 묶음 C2)가 같은 가짜 답을 하지만,
  * 이름표(A~D)·점수·공개 흐름과 "공개 전에는 모델·프롬프트 버전이 화면에 없다", 공개 뒤 자동 검사 표(M1-14)를 확인한다.
  */
 
@@ -53,6 +53,7 @@ test("비교 시작 → 대본 대사 보내기 → 이름 가린 답에 점수 
   await expect(main).not.toContainText("claude");
   await expect(main).not.toContainText("추론");
   await expect(main).not.toContainText("v2");
+  await expect(main).not.toContainText("v3");
 
   // 다음 턴은 대본 2번째 줄
   await expect(box).toHaveValue(/읽을 만한 책 하나 추천/);
@@ -88,7 +89,7 @@ test("비교 시작 → 대본 대사 보내기 → 이름 가린 답에 점수 
   const results = shown(page).getByRole("region", { name: "비교 결과" });
   await expect(results).toBeVisible();
   await expect(results).toContainText("anthropic:claude-sonnet-5-5 · 프롬프트 v2");
-  await expect(results).toContainText("google:gemini-3.5-flash · 프롬프트 v1");
+  await expect(results).toContainText("google:gemini-3.5-flash · 프롬프트 v3");
   await expect(results.getByRole("row")).toHaveCount(5); // 머리 + 후보 4
   // 자동 검사(M1-14): 가짜 답 "*고개를 끄덕인다.* \"…\"라고 하셨죠?"는 형식을 지켜 걸리는 게 없다
   const checks = shown(page).getByRole("region", { name: "자동 검사" });
