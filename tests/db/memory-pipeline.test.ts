@@ -274,7 +274,7 @@ describe.skipIf(!url)("기억 파이프라인 (DB)", () => {
     expect(prompts[0]).toMatch(/E1 N3\(도윤\) → N1\(리아\): 짝사랑/);
     const active = await sql<{ relation: string; affinity: number }[]>`
       select relation, affinity from mem_edges where room_id = ${roomId} and status = 'active' and affinity is not null
-       order by relation`;
+       order by relation collate "C"`; // CI 이미지(en_US)와 로컬(C)의 한글 정렬이 달라 고정
     expect(active).toEqual([
       { relation: "소꿉친구", affinity: 80 }, // 60 → 100 요청, +20까지
       { relation: "연인", affinity: 95 }, // 관계가 바뀐 대체는 한도 없음
