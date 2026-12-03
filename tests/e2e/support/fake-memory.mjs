@@ -139,6 +139,7 @@ export function createFakeMemory({
       sourceSeqs: [],
       subjects: [],
       knowers: [],
+      cues: [],
       updatedAt: now(),
       ...extra,
     };
@@ -249,6 +250,7 @@ export function createFakeMemory({
         origin: "auto",
         sourceSeqs: [3],
         subjects: [user.id],
+        cues: ["유자차", "따뜻한 차"],
       }),
       memory("찻집 고양이 이름은 모카다", { origin: "auto", sourceSeqs: [4], subjects: [cat.id] }),
     );

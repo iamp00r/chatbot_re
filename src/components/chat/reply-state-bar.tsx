@@ -19,19 +19,19 @@ export function ReplyStateBar({ state }: { state: ReplyState | null | undefined 
       className="flex max-w-[85%] flex-col gap-0.5 rounded-md border border-dashed px-2.5 py-1.5 text-xs text-muted-foreground"
     >
       {facts.length > 0 && (
-        <p className="flex flex-wrap gap-x-2 gap-y-0.5">
+        <div className="flex flex-wrap gap-x-2 gap-y-0.5">
           {facts.map(([label, value]) => (
             <span key={label}>
               <span className="font-medium text-foreground/70">{label}</span> {value}
             </span>
           ))}
-        </p>
+        </div>
       )}
       {state.thought && (
-        <p>
+        <div>
           <span className="font-medium text-foreground/70">속마음</span>{" "}
           <span className="italic">{state.thought}</span>
-        </p>
+        </div>
       )}
     </div>
   );

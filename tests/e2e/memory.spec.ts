@@ -92,6 +92,26 @@ test("이번 답에 쓰인 기억: 프롬프트 대화 상자에 기억·관계 
   // 기억 블록은 문단 모양(검수 비교 결과)
   await expect(system).toContainText("리아가 알고 있는 것(리아의 관점):");
   await expect(system).not.toContainText("relationships:");
+  // 이 답은 이름으로 뽑혔고 단서로 뽑힌 기억은 없다
+  await expect(used.getByTestId("cue-hit")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // 검색 단서(M2-17): 최근 말에 단서 '유자차'가 나오면 그 기억이 단서로 뽑혔다고 보인다(읽기 전용)
+  await room.getByRole("textbox", { name: "메시지" }).fill("오늘은 유자차 한 잔 주세요.");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  await items(page).last().getByRole("button", { name: "프롬프트" }).click();
+  await expect(async () => {
+    const retry = dialog.getByRole("button", { name: "다시 불러오기" });
+    if (await retry.isVisible()) await retry.click();
+    await expect(dialog.getByTestId("cue-hit")).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 10_000 });
+  await expect(
+    dialog
+      .getByRole("listitem")
+      .filter({ hasText: "손님은 유자차를 좋아한다" })
+      .getByTestId("cue-hit"),
+  ).toHaveText("단서 ‘유자차’로 뽑힘");
 });
 
 test("기억 보기 → 줄거리: 고치면 잠기고, 잠금을 풀 수 있다", async ({ page, context, baseURL }) => {

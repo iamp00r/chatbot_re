@@ -9,6 +9,7 @@ import { MockLanguageModelV4 } from "ai/test";
  * - 사용자 말에 "길게"가 있으면 아주 천천히 길게 답한다(중단 버튼 테스트용)
  * - "서식"이 있으면 허용·비허용 마크다운이 섞인 답을 한다(서술 형식 표시 테스트용, M1-6)
  * - "다시"가 있으면 부를 때마다 끝에 번호가 붙어 답이 달라진다(재생성 테스트용, M1-7)
+ * - 지시문에 상태창 규칙(<상태>, 프롬프트 v3)이 있으면 답 맨 앞에 상태 블록을 쓴다(M2-19). "다시" 답은 기분에도 번호
  * 운영·미리보기 배포에서는 이 환경 변수를 넣지 않는다.
  */
 type PromptPart = { type: string; text?: string };
@@ -23,6 +24,13 @@ function lastUserText(prompt: PromptMessage[]): string {
       : last.content.map((p) => (p.type === "text" ? (p.text ?? "") : "")).join("");
   // 넛지(지시)는 빼고 사용자가 쓴 말만
   return text.replace(/\n*\(지시:[^)]*\)\s*$/, "").trim();
+}
+
+/** 지시문에 상태창 규칙(프롬프트 v3)이 있는가 */
+function wantsState(prompt: PromptMessage[]): boolean {
+  return prompt.some(
+    (m) => m.role === "system" && typeof m.content === "string" && m.content.includes("<상태>"),
+  );
 }
 
 /** 글자를 n개씩 잘라 조각으로 */
@@ -53,13 +61,17 @@ export function fakeChatModel(): LanguageModel {
     doStream: async ({ prompt }) => {
       const said = lastUserText(prompt as PromptMessage[]);
       const slow = said.includes("길게");
-      const reply = slow
+      const again = said.includes("다시");
+      const body = slow
         ? `*천천히 찻잔을 내려놓는다.* ${"이야기가 길어질 것 같네요. ".repeat(40)}`
         : said.includes("서식")
           ? FORMAT_REPLY
-          : said.includes("다시")
+          : again
             ? `*고개를 갸웃한다.* 이번 답은 ${++retake}번째예요.`
             : `*고개를 끄덕인다.* "${said}"라고 하셨죠? 천천히 말씀해 주세요.`;
+      const reply = wantsState(prompt as PromptMessage[])
+        ? `<상태>\n시각: 비 오는 저녁\n장소: 찻집 창가\n기분: ${again ? `${retake}번째 고민` : "차분함"}\n속마음: 비가 그치기 전에 한마디 더 듣고 싶다\n</상태>\n\n${body}`
+        : body;
       const deltas = chunk(reply, slow ? 4 : 3);
       return {
         stream: simulateReadableStream({

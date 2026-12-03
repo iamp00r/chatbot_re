@@ -209,6 +209,66 @@ test("다시 생성·후보 넘기기: 마지막 답에서만, 고른 답이 저
   await expect(regen()).toHaveCount(1);
 });
 
+test("상태창: 답 말풍선 위에 시각·장소·기분·속마음, 다시 생성한 후보마다 따로, ⋮에서 숨긴다", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await startRoom(page, context, baseURL!);
+  const room = shown(page);
+  const last = () => room.getByRole("list", { name: "대화" }).locator(":scope > li").last();
+  const state = () => last().getByTestId("reply-state");
+
+  // 인트로 인사는 모델이 쓴 답이 아니라 상태창이 없다
+  await expect(state()).toHaveCount(0);
+
+  await room.getByRole("textbox", { name: "메시지" }).fill("비가 오네요.");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  await expect(state()).toContainText("장소 찻집 창가");
+  await expect(state()).toContainText("기분 차분함");
+  await expect(state()).toContainText("속마음 비가 그치기 전에");
+  // 상태 블록은 본문에서 떨어져 나간다
+  await expect(last().locator("[data-message-body]")).not.toContainText("<상태>");
+  await expect(last().locator("[data-message-body]")).not.toContainText("시각:");
+
+  // 다시 생성 → 새 후보는 새 상태, 이전 답으로 가면 그 답의 상태
+  await room.getByRole("textbox", { name: "메시지" }).fill("다시 해 볼게요.");
+  await room.getByRole("button", { name: "보내기" }).click();
+  await expect(room.getByRole("button", { name: "보내기" })).toBeVisible();
+  const firstMood = (await state().innerText()).match(/(\d+)번째 고민/)?.[1];
+  expect(firstMood).toBeTruthy();
+  await room.getByRole("button", { name: "다시 생성" }).click();
+  await expect(room.getByLabel("답 번호")).toHaveText("2 / 2");
+  await expect(state()).toContainText("번째 고민");
+  await expect(state()).not.toContainText(`${firstMood}번째 고민`);
+  await room.getByRole("button", { name: "이전 답" }).click();
+  await expect(state()).toContainText(`${firstMood}번째 고민`);
+  // 새로고침해도 고른 답의 상태(DB에 답마다 저장)
+  await expect
+    .poll(
+      async () => {
+        await page.reload();
+        return (await state().innerText()).includes(`${firstMood}번째 고민`);
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
+
+  // ⋮ → 상태창 숨기기 → 사라지고, 새로고침해도 숨김, 다시 보이기
+  await room.getByRole("button", { name: /채팅방 메뉴$/ }).click();
+  await page.getByRole("menuitem", { name: "상태창 숨기기" }).click();
+  await expect(room.getByTestId("reply-state")).toHaveCount(0);
+  await page.reload();
+  await expect(shown(page).getByRole("list", { name: "대화" })).toBeVisible();
+  await expect(shown(page).getByTestId("reply-state")).toHaveCount(0);
+  await shown(page)
+    .getByRole("button", { name: /채팅방 메뉴$/ })
+    .click();
+  await page.getByRole("menuitem", { name: "상태창 보이기" }).click();
+  await expect(shown(page).getByTestId("reply-state").first()).toBeVisible();
+});
+
 test("프롬프트 보기: 캐릭터 답에서 보낸 프롬프트 전체와 토큰·지연을 본다", async ({
   page,
   context,

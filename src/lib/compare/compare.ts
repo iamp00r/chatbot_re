@@ -12,6 +12,7 @@ import {
   type ReplyCheckContext,
   type RunCheckSummary,
 } from "@/lib/chat/reply-checks";
+import { splitReplyState } from "@/lib/chat/reply-state";
 import { parseModelId, type ModelId } from "@/lib/llm/config";
 import {
   CURRENT_MEMORY_FORMAT,
@@ -276,8 +277,10 @@ export function buildLabelHistory(
   const byTurn = new Map(replies.filter((r) => r.label === label).map((r) => [r.turn, r.content]));
   for (const t of [...turns].sort((a, b) => a.turn - b.turn)) {
     history.push({ seq: ++seq, role: "user", characterId: null, content: t.userContent });
-    const reply = byTurn.get(t.turn)?.trim();
-    if (reply) history.push({ seq: ++seq, role: "character", characterId: charId, content: reply });
+    // 답은 모델이 보낸 글 그대로 저장돼 있다 → 채팅처럼 상태창(M2-19)을 떼어 그 답의 상태로
+    const { state, body } = splitReplyState(byTurn.get(t.turn) ?? "");
+    if (body)
+      history.push({ seq: ++seq, role: "character", characterId: charId, content: body, state });
   }
   return history;
 }
@@ -448,7 +451,8 @@ export function summarizeChecks(
     const mine = rows
       .filter((r) => r.label === label && !r.error)
       .sort((a, b) => a.turn - b.turn)
-      .map((r) => ({ turn: r.turn, content: r.content }));
+      // 상태창(M2-19) 블록은 빼고 본문만 잰다(v2와 길이·형식을 같은 기준으로)
+      .map((r) => ({ turn: r.turn, content: splitReplyState(r.content).body }));
     return { label, model, checks: summarizeReplyChecks(mine, ctx) };
   });
 }
