@@ -42,6 +42,7 @@ import {
   type NodeFormValue,
   type NodeOption,
 } from "./memory-forms";
+import { MemoryGraph } from "./memory-graph";
 import { SummaryPanel } from "./summary-panel";
 
 /**
@@ -50,7 +51,7 @@ import { SummaryPanel } from "./summary-panel";
  * - 지우기는 무효로 바꾸는 것(휴지통) — 상태 필터 "지운·대체된 것"에서 되살린다.
  * - 새 기억 알림(M2-10)을 눌러 오면 since 뒤에 자동 추출이 만든·바꾼 항목을 강조한다.
  */
-type Tab = "memories" | "nodes" | "edges" | "summary";
+type Tab = "memories" | "nodes" | "edges" | "graph" | "summary";
 type StatusFilter = "active" | "removed" | "all";
 type Expanded = { id: string } | null;
 
@@ -110,6 +111,7 @@ export function MemoryBoard({ roomId, initialView }: { roomId: string; initialVi
     ["memories", `기억 ${view.memories.filter((m) => m.status === "active").length}`],
     ["nodes", `인물·장소 ${activeNodes.length}`],
     ["edges", `관계 ${view.edges.filter((e) => e.status === "active").length}`],
+    ["graph", "그래프"],
     ["summary", "줄거리"],
   ];
 
@@ -153,6 +155,14 @@ export function MemoryBoard({ roomId, initialView }: { roomId: string; initialVi
         {tab === "memories" && <MemoriesTab ctx={ctx} />}
         {tab === "nodes" && <NodesTab ctx={ctx} />}
         {tab === "edges" && <EdgesTab ctx={ctx} />}
+        {tab === "graph" && (
+          <MemoryGraph
+            roomId={roomId}
+            view={view}
+            saveNode={(id, data) => save("mem_nodes", id, data)}
+            refresh={refresh}
+          />
+        )}
         {tab === "summary" && (
           <SummaryPanel roomId={roomId} view={view} onChanged={() => void refresh()} />
         )}

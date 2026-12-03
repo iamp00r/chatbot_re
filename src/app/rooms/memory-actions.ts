@@ -13,6 +13,7 @@ import { createClient } from "@/lib/supabase/server";
  *  - setMemoryItemState: 지우기·되살리기·잠그기·잠금 풀기
  *  - getMemoryNews: 답 뒤 새 기억 알림 (M2-10)
  *  - forkRoomAt: 여기서 갈라 시작 (M2-15)
+ *  - saveNodeLayout: 그래프에서 끌어 옮긴 위치 저장 (M2-9, 잠그지 않음)
  */
 
 export type MemoryActionResult = { ok: true } | { ok: false; error: string };
@@ -194,4 +195,35 @@ export async function forkRoomAt(roomId: string, seq: number): Promise<ForkRoomR
     return { ok: false, error: "새 방을 만들지 못했어요. 잠시 뒤 다시 시도하세요." };
   }
   return { ok: true, roomId: data };
+}
+
+const layoutSchema = z
+  .record(
+    z.uuid(),
+    z
+      .object({
+        x: z.number().finite().min(-100000).max(100000),
+        y: z.number().finite().min(-100000).max(100000),
+      })
+      .nullable(),
+  )
+  .refine((o) => Object.keys(o).length <= 300, "한 번에 300개까지예요");
+
+/** 그래프(M2-9): 끌어 옮긴 노드 위치 저장. null = 자동 배치로 되돌림. 내용이 아니라 잠그지 않는다 */
+export async function saveNodeLayout(
+  roomId: string,
+  layout: Record<string, { x: number; y: number } | null>,
+): Promise<MemoryActionResult> {
+  await requireProfile();
+  const room = idSchema.safeParse(roomId);
+  const parsed = layoutSchema.safeParse(layout);
+  if (!room.success || !parsed.success) return { ok: false, error: "위치 값이 올바르지 않아요." };
+  if (Object.keys(parsed.data).length === 0) return { ok: true };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("set_node_layout", {
+    p_room_id: room.data,
+    p_layout: parsed.data,
+  });
+  if (error) return { ok: false, error: messageOf(error, "위치를 저장하지 못했어요.") };
+  return { ok: true };
 }

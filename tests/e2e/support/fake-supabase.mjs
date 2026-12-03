@@ -25,6 +25,7 @@
 // - GET·DELETE /rest/v1/feedback_events : 본인 반응 기록(M1-16). 기록은 begin_turn·edit_message·delete_message·rewind_room 흉내가 남긴다
 // - PATCH  /rest/v1/profiles      : 본인 행의 learn_preferences(M1-16 "내 취향" 켜기/끄기)
 // - GET    /rest/v1/generation_logs : 본인 로그(owner_id)·본인 방 로그만, `eq`·`gte` 필터, order=created_at.desc, limit
+// - POST   /rest/v1/rpc/set_node_layout : 그래프에서 끌어 옮긴 위치(M2-9, 잠그지 않음)
 // - POST   /rest/v1/rpc/set_room_summary · unlock_room_summary : 줄거리 고치기(잠금)·잠금 풀기(M2-4)
 // - POST   /__e2e/generation_logs : E2E 전용. 가짜 모델 호출의 로그(src/lib/llm/fake-log.ts). 실제 DB에서는 서버 Drizzle이 쓴다
 // - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품만(함수 흉내)
@@ -1156,7 +1157,7 @@ const server = createServer(async (req, res) => {
     return send(res, 201, { id });
   }
   if (url.pathname.startsWith("/__e2e/memory_") && req.method === "POST") {
-    // E2E 전용(추출 LLM이 없다): fixture = 고정 기억, extract = 자동 추출 흉내
+    // E2E 전용(추출 LLM이 없다): fixture = 고정 기억, extract = 자동 추출 흉내, big = 노드 많은 그래프(M2-9)
     const body = await readBody(req);
     const room = rooms.get(body.room_id);
     if (!room) return send(res, 404, { message: "no room" });
@@ -1166,6 +1167,10 @@ const server = createServer(async (req, res) => {
       return send(res, 201, { ok: true });
     }
     if (kind === "extract") return send(res, 201, mem.extract(room));
+    if (kind === "big") {
+      mem.big(room, body.count ?? 200);
+      return send(res, 201, { ok: true });
+    }
   }
 
   if (url.pathname === "/auth/v1/user" && req.method === "GET") {
@@ -1286,6 +1291,7 @@ const server = createServer(async (req, res) => {
       "/rest/v1/rpc/save_memory_item",
       "/rest/v1/rpc/set_memory_item_state",
       "/rest/v1/rpc/fork_room",
+      "/rest/v1/rpc/set_node_layout",
       "/rest/v1/memory_ops",
       "/rest/v1/memory_jobs",
       "/rest/v1/generation_logs",
@@ -1318,6 +1324,7 @@ const server = createServer(async (req, res) => {
         "/rest/v1/rpc/save_memory_item",
         "/rest/v1/rpc/set_memory_item_state",
         "/rest/v1/rpc/fork_room",
+        "/rest/v1/rpc/set_node_layout",
       ].includes(url.pathname) &&
       req.method === "POST"
     ) {
@@ -1327,6 +1334,7 @@ const server = createServer(async (req, res) => {
       if (!room) mem.notFound(res);
       else if (fn === "save_memory_item") mem.saveItem(room, body, res);
       else if (fn === "set_memory_item_state") mem.setState(room, body, res);
+      else if (fn === "set_node_layout") mem.setLayout(room, body, res);
       else mem.fork(room, body, res);
     } else if (
       (url.pathname === "/rest/v1/memory_ops" || url.pathname === "/rest/v1/memory_jobs") &&

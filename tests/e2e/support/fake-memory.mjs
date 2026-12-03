@@ -48,6 +48,7 @@ export function createFakeMemory({
       status: "active",
       sourceSeqs: [],
       characterId: null,
+      layout: null,
       updatedAt: now(),
       ...extra,
     };
@@ -517,8 +518,42 @@ export function createFakeMemory({
     }
   }
 
+  /** 그래프 성능(M2-9): 노드를 count개까지 채운다(인물·장소 섞어서), 관계는 캐릭터 둘레 + 사슬 */
+  function big(room, count) {
+    const mem = ensureMem(room);
+    const char = mem.nodes.find((n) => n.kind === "character");
+    const kinds = ["npc", "place", "item", "npc", "group"];
+    let prev = char;
+    for (let i = mem.nodes.length; i < count; i++) {
+      const n = node(kinds[i % kinds.length], `인물${i}`, { origin: "auto", sourceSeqs: [i] });
+      mem.nodes.push(n);
+      mem.edges.push(
+        edge(i % 4 === 0 ? char.id : prev.id, n.id, `관계${i}`, {
+          affinity: (i % 7) * 10 - 30,
+          origin: "auto",
+        }),
+      );
+      prev = n;
+    }
+  }
+
+  /** set_node_layout 흉내: {노드 id: {x, y} | null} — 위치만 바꾸고 잠그지 않는다 */
+  function setLayout(room, body, res) {
+    const mem = ensureMem(room);
+    let n = 0;
+    for (const [id, p] of Object.entries(body.p_layout ?? {})) {
+      const node = mem.nodes.find((x) => x.id === id);
+      if (!node) continue;
+      node.layout = p ? { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 } : null;
+      n += 1;
+    }
+    return send(res, 200, n);
+  }
+
   return {
     ensureMem,
+    setLayout,
+    big,
     view,
     forPrompt,
     fixture,
