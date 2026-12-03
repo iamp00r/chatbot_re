@@ -212,15 +212,15 @@ A. 블로그(스캐터랩 정리, 사용자 Notion "스캐터랩(제타) 블로�
 - 알라꿍달라꿍 대화 요약: 대화 요약은 정보가 여러 발화에 흩어지고 지시어·주제 전환이 많아 문서 요약보다 어렵다. 생성 요약은 읽기 좋지만 **틀린 말이 섞일 수 있다** → 우리는 요약을 사용자가 보고 고칠 수 있게(잠금) 했다.
 - 블로그에는 계층 요약·망각 같은 구체 설계는 없었다.
 
-연구(이 환경은 arxiv 본문 접속이 막혀, 2026 논문은 검색 요약 수준으로만 확인):
+연구 — 처음엔 이 환경에서 arxiv가 막혀 검색 요약으로만 봤고, 이후 환경 네트워크에 `arxiv.org`·`aclanthology.org`·`pila26-workshop.github.io`를 허용해 **초록·본문을 직접 확인**했다. ChatGPT·Gemini의 조사도 함께 대조했다.
 
-| 아이디어 | 출처 | 우리에게 |
-|---|---|---|
-| 중요도·최근성·관련도 가중합 검색 + **반성(reflection)**: 쌓인 기억에서 상위 통찰을 만들어 다시 기억으로 | Generative Agents (Park et al., 2023) | 검색 점수는 이미 이 방식. 반성 = "관계·인물 요약을 주기적으로 다시 쓰기"(묶음 A의 `update_node`가 일부) |
-| **재귀 요약**: 이전 요약 + 새 대화 → 새 요약 | Recursively Summarizing (Wang et al., 2023) | M2-4가 이 방식. 약점 = 오래된 건 희석 |
-| **계층(시간 트리) 기억**: 구간 → 세션 → 장 → 인물상으로 위로 갈수록 압축, 아래 층 원본은 보존 | TiMem(2026), HiMem(2026: 에피소드 기억 + 상위 "노트", 노트부터 검색, 충돌 시 재정리) | **장 요약**: 100메시지마다 그 구간 요약을 따로 보관하고, 이름이 언급되면 그 장을 꺼냄 → 희석 문제 ③ 해결 |
-| **사건 순서·시간 관리**: 사실 손실·시간선 혼동·인물 붕괴를 외부 관리로 | ARPM(2026), Zep(2025, 시간 인식 그래프) | 기억에 `story_time`이 이미 있음. 장 요약에 "몇 번째 장"을 붙여 순서를 지킴 |
-| **역할극 기억 = 검색 문제**: 캐릭터 지식을 대화 맥락만으로 찾아 쓰기, 국소 실패는 전체 점수에 가려짐 | Memory-Driven Role-Playing(ACL Findings 2026), RoleMemo·Bookmarks(2026) | 묶음 E 측정: 전체 몰입 점수 말고 **기억 문항별 정답률**을 따로 잰다 |
-| 측정: 장기 대화 QA(사실·시간·갱신·모름 답하기) | LoCoMo(2024), LongMemEval(2024) | 묶음 E 문항 종류의 틀. "바뀐 사실"과 "모른다고 답하기" 문항 포함 |
+- 대조 중 정정: 처음 검색에서 REMP·More Than a Role을 찾지 못해 "지어낸 인용일 수 있다"고 했는데, **둘 다 실재**(REMP = Findings of EMNLP 2026, More Than a Role = PILA '26 워크숍 PDF). 검색 누락은 "없다"는 증거가 아니다 — 원문을 열어 확인한 뒤 판단한다. MREval의 네 능력은 arXiv판 `Recalling`, ACL 최종판 `Selecting`.
+- 실재 확인(원문): REMP, MRBench, PHASE-Tree, MOOM, More Than a Role, RoleMemo/DualMem, MindMem, Fidelity Before Structure, TiMem, HiMem, Hindsight, Zep, Mem0, LoCoMo, MemoryOS, Harness the Memory, ARPM, AACL 서베이, RPA 서베이. 미확인: Psy4RAG, Act-LLM, Verification-Gated Persona, AgeMem, MemCon.
 
-제안(결정 대기): 장 요약 + 묶음 E 문항 설계는 묶음 C 또는 E에 넣는다. 지금 묶음 B에 넣기보다, 묶음 E에서 "오래된 사실 기억률"을 먼저 재고 부족하면 장 요약을 넣는 순서를 추천.
+정리 결과(명세 §6.8에 표로):
+- **이미 같은 방향**: 가중합 검색(Generative Agents), 재귀 요약, 비손실 대체·되감기(Zep), 원문 보존 + 근거 seq(Fidelity Before Structure — 추출만 저장하면 LoCoMo 15.9점 손해, 구조화 기억은 원문에 덧붙여야), knowers(MRBench Bounding), 캐릭터 설정 불변(PHASE-Tree identity root).
+- **차용(백로그)**: M2-16 기억 구조 확장(믿음·미해결 일·지금 감정, 성향은 근거가 쌓여야 — Hindsight·RoleMemo·PHASE-Tree·REMP·MOOM), M2-17 검색 단서(MRPrompt의 `cue_phrases`) — 묶음 C. M2-18 장 요약(TiMem·MOOM) — 묶음 E에서 측정 뒤.
+- **평가(§11)**: 문항 6축 — 묻으면 답함·스스로 씀(MindMem DQA/SMR)·경계·갱신(LongMemEval)·감정과 관계(REMP)·페르소나.
+- **하지 않음**: 벡터 DB(Harness the Memory: 늘 이기는 구조는 없고 과다 검색은 해롭다), 학습형 제어기·파인튜닝, OCEAN·PAD 수치, 삭제형 망각(되감기와 충돌).
+
+정리본은 사용자 Notion "스캐터랩(제타) 블로그 정리 — Loom에 쓸 것"에도 "기억 논문 정리" 절로 넣었다.
