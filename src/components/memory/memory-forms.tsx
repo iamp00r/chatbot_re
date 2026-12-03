@@ -299,12 +299,15 @@ export function NodeForm({
   onSave,
   onCancel,
   withAttributes = true,
+  fixedName,
 }: {
   initial: NodeFormValue;
   onSave: SaveFn<NodeFormValue>;
   onCancel: () => void;
   /** 채팅방 노드만 속성(외형·지금 상태 등)이 있다 */
   withAttributes?: boolean;
+  /** 이름을 여기서 정하지 않는 노드(원작의 캐릭터·{{user}}): 이름 대신 보여 줄 안내 */
+  fixedName?: string;
 }) {
   const fixedKind = initial.kind === "character" || initial.kind === "user";
   const [name, setName] = useState(initial.name);
@@ -329,15 +332,25 @@ export function NodeForm({
       }}
     >
       <div className="flex flex-wrap gap-3">
-        <label className="flex flex-1 flex-col gap-1 text-sm">
-          이름
-          <Input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
-        </label>
+        {fixedName ? (
+          <div className="flex flex-1 flex-col gap-1 text-sm">
+            이름
+            <span className="flex h-9 items-center gap-2">
+              <span className="font-medium">{name}</span>
+              <span className="text-xs text-muted-foreground">{fixedName}</span>
+            </span>
+          </div>
+        ) : (
+          <label className="flex flex-1 flex-col gap-1 text-sm">
+            이름
+            <Input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
+          </label>
+        )}
         <label className="flex flex-col gap-1 text-sm">
           종류
           {fixedKind ? (
             <span className="flex h-9 items-center text-muted-foreground">
-              {NODE_KIND_LABEL[kind]}
+              {kind === "user" && fixedName ? "페르소나" : NODE_KIND_LABEL[kind]}
             </span>
           ) : (
             <select className={SELECT_CLASS} value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -469,7 +482,7 @@ export function EdgeForm({
           호감도
           {srcIsUser ? (
             <span className="flex h-9 items-center text-xs text-muted-foreground">
-              나 → 누구는 숫자 없음
+              {nameOf(v.src)} → 누구는 숫자 없음
             </span>
           ) : (
             <Input

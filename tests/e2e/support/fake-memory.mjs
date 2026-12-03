@@ -60,12 +60,14 @@ export function createFakeMemory({
     room.mem = mem;
     const c = canonOf(room.story_id);
     const map = new Map();
+    // 원작 글의 {{user}}는 방의 페르소나 이름으로(20261203000004)
+    const fill = (t) => String(t ?? "").replaceAll("{{user}}", userName(room));
     for (const cid of room.participants) {
       const cn = c.nodes.find((n) => n.character_id === cid);
       const n = node("character", characters.get(cid)?.name ?? "?", {
         characterId: cid,
         aliases: cn?.aliases ?? [],
-        summary: cn?.summary ?? "",
+        summary: fill(cn?.summary),
       });
       mem.nodes.push(n);
       if (cn) map.set(cn.id, n.id);
@@ -73,28 +75,28 @@ export function createFakeMemory({
     const cu = c.nodes.find((n) => n.is_user);
     const user = node("user", userName(room), {
       aliases: cu?.aliases ?? [],
-      summary: cu?.summary ?? "",
+      summary: fill(cu?.summary),
     });
     mem.nodes.push(user);
     if (cu) map.set(cu.id, user.id);
     for (const cn of c.nodes) {
       if (map.has(cn.id)) continue;
-      const n = node(cn.kind, cn.name, { aliases: cn.aliases ?? [], summary: cn.summary ?? "" });
+      const n = node(cn.kind, cn.name, { aliases: cn.aliases ?? [], summary: fill(cn.summary) });
       mem.nodes.push(n);
       map.set(cn.id, n.id);
     }
     for (const e of c.edges) {
       if (!map.has(e.src) || !map.has(e.dst)) continue;
       mem.edges.push(
-        edge(map.get(e.src), map.get(e.dst), e.relation, {
-          description: e.description ?? "",
+        edge(map.get(e.src), map.get(e.dst), fill(e.relation), {
+          description: fill(e.description),
           affinity: map.get(e.src) === user.id ? null : e.affinity,
         }),
       );
     }
     for (const m of c.memories) {
       mem.memories.push(
-        memory(m.content, {
+        memory(fill(m.content), {
           kind: m.kind,
           importance: m.importance ?? 3,
           knowledge: m.knower_node_ids ? "scoped" : "everyone",

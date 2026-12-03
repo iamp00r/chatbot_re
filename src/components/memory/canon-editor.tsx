@@ -149,9 +149,10 @@ function NodesSection({ canon, save, remove }: { canon: Canon; save: SaveFn; rem
       sortFn: "alphanumeric",
       cell: ({ row }) => (
         <div className="flex min-w-28 flex-col">
-          <span className="font-medium">
-            {row.original.isUser ? "나 (방의 페르소나)" : row.original.name}
-          </span>
+          <span className="font-medium">{row.original.name}</span>
+          {row.original.isUser && (
+            <span className="text-xs text-muted-foreground">대화를 시작할 때 고른 페르소나</span>
+          )}
           {row.original.aliases.length > 0 && (
             <span className="text-xs text-muted-foreground">
               별칭: {row.original.aliases.join(", ")}
@@ -165,7 +166,10 @@ function NodesSection({ canon, save, remove }: { canon: Canon; save: SaveFn; rem
       accessorKey: "kind",
       header: "종류",
       sortFn: "alphanumeric",
-      cell: ({ row }) => NODE_KIND_LABEL[row.original.kind] ?? row.original.kind,
+      cell: ({ row }) =>
+        row.original.isUser
+          ? "페르소나"
+          : (NODE_KIND_LABEL[row.original.kind] ?? row.original.kind),
     },
     { id: "summary", accessorKey: "summary", header: "설명", enableSorting: false },
     {
@@ -188,7 +192,7 @@ function NodesSection({ canon, save, remove }: { canon: Canon; save: SaveFn; rem
   return (
     <Section
       title="인물·장소"
-      description="등장 캐릭터와 나는 자동으로 있어요. 그 밖의 인물·장소·물건을 넣어요."
+      description="등장 캐릭터와 {{user}}(대화를 시작할 때 고르는 페르소나)는 자동으로 있어요. 그 밖의 인물·장소·물건을 넣어요. 글에 {{user}}라고 쓰면 채팅방에서 페르소나 이름으로 바뀌어요."
       addLabel="인물·장소 추가"
       adding={adding}
       onAdd={() => setAdding((v) => !v)}
@@ -216,8 +220,15 @@ function NodesSection({ canon, save, remove }: { canon: Canon; save: SaveFn; rem
         renderExpanded={(n) => (
           <NodeForm
             withAttributes={false}
+            fixedName={
+              n.isUser
+                ? "대화를 시작할 때 고른 페르소나 이름이 들어가요"
+                : n.characterId
+                  ? "캐릭터 이름을 따라가요"
+                  : undefined
+            }
             initial={{
-              name: n.isUser ? "나" : n.name,
+              name: n.name,
               kind: n.kind,
               aliases: n.aliases,
               summary: n.summary,
@@ -301,7 +312,7 @@ function EdgesSection({
   return (
     <Section
       title="관계"
-      description="누가 누구를 어떻게 생각하는지. 호감도는 -100~100(나 → 누구는 숫자 없음)."
+      description="누가 누구를 어떻게 생각하는지. 호감도는 -100~100({{user}} → 누구는 숫자 없음)."
       addLabel="관계 추가"
       adding={adding}
       onAdd={() => setAdding((v) => !v)}

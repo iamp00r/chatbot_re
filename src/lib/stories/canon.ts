@@ -6,10 +6,16 @@ import { createClient } from "@/lib/supabase/server";
  * 원작 기억(M2-14, F-CR-5): 작품에 미리 넣는 인물·관계(호감도)·기억. 새 채팅방을 만들 때
  * DB 함수 private.ensure_room_nodes가 방의 기억으로 복사한다(origin='canon', 묶음 A).
  * 테이블 canon_nodes·canon_edges·canon_memories는 작품 주인만 쓰기(RLS). 여기서는 사용자 JWT로 읽고 쓴다.
- * - 등장 캐릭터마다 인물 노드(character_id)와 "나" 노드(is_user)는 화면을 열 때 없으면 만든다 —
+ * - 등장 캐릭터마다 인물 노드(character_id)와 {{user}} 노드(is_user)는 화면을 열 때 없으면 만든다 —
  *   관계·기억이 그 노드를 가리켜야 방에서 캐릭터·나 노드로 이어진다.
+ * - {{user}} 노드의 이름은 원작에서 정하지 않는다: 방을 만들 때 고른 페르소나 이름(없으면 닉네임)이 된다.
+ *   그래서 화면에는 저장된 값(예전에 만든 것은 "나")과 상관없이 늘 `{{user}}`로 보여 준다.
+ *   원작 글(기억·관계·설명)의 `{{user}}`는 방에 복사할 때 그 이름으로 바뀐다(20261203000004).
  * - 기억의 주제·아는 사람은 노드 id 배열(knower_node_ids가 null이면 모두 앎).
  */
+
+/** 원작에서 "대화할 사용자(페르소나)" 자리. 캐릭터 소개·예시 대화와 같은 자리표시자 */
+export const USER_PLACEHOLDER = "{{user}}";
 
 export type CanonNode = {
   id: string;
@@ -86,7 +92,7 @@ export async function loadCanon(
     inserts.push({
       story_id: storyId,
       kind: "user",
-      name: "나",
+      name: USER_PLACEHOLDER,
       character_id: null,
       is_user: true,
     });
@@ -123,7 +129,7 @@ export async function loadCanon(
       .map((n) => ({
         id: n.id,
         kind: n.is_user ? "user" : n.kind,
-        name: n.name,
+        name: n.is_user ? USER_PLACEHOLDER : n.name,
         aliases: n.aliases ?? [],
         summary: n.summary ?? "",
         characterId: n.character_id,

@@ -29,13 +29,13 @@ insert into public.canon_nodes (id, story_id, kind, name, aliases, summary, char
    '{}', '마을 중앙', null, false);
 insert into public.canon_edges (story_id, src, dst, relation, description, affinity) values
   ('b0000000-0000-0000-0000-0000000000d1', 'e0000000-0000-0000-0000-0000000000d1',
-   'e0000000-0000-0000-0000-0000000000d2', '소꿉친구', '어릴 적 약속을 기억함', 60),
+   'e0000000-0000-0000-0000-0000000000d2', '소꿉친구', '어릴 적 {{user}}의 약속을 기억함', 60),
   ('b0000000-0000-0000-0000-0000000000d1', 'e0000000-0000-0000-0000-0000000000d2',
    'e0000000-0000-0000-0000-0000000000d1', '소꿉친구', '', 50);
 insert into public.canon_memories (story_id, content, kind, importance, subject_node_ids, knower_node_ids) values
   ('b0000000-0000-0000-0000-0000000000d1', '시계탑은 밤 10시 이후 출입 금지다', 'fact', 3,
    '{e0000000-0000-0000-0000-0000000000d3}', null),
-  ('b0000000-0000-0000-0000-0000000000d1', '리아는 하준을 좋아한다', 'secret', 5,
+  ('b0000000-0000-0000-0000-0000000000d1', '리아는 {{user}}에게 반했다', 'secret', 5,
    '{e0000000-0000-0000-0000-0000000000d1}', '{e0000000-0000-0000-0000-0000000000d1,e0000000-0000-0000-0000-0000000000d3}');
 
 set local role authenticated;
@@ -89,12 +89,18 @@ begin
        where m.room_id = v_room and m.kind = 'secret') <> array[v_ria] then
     raise exception '비밀의 아는 사람은 리아 노드 하나여야 함(장소 노드 제외)';
   end if;
+  -- 원작 글의 {{user}}는 페르소나 이름으로(20261203000004)
+  if (select content from public.memories where room_id = v_room and kind = 'secret') <> '리아는 하준에게 반했다'
+     or (select description from public.mem_edges where room_id = v_room and src = v_ria and dst = v_me)
+        <> '어릴 적 하준의 약속을 기억함' then
+    raise exception '원작 글의 {{user}}는 방의 페르소나 이름으로 바뀌어야 함';
+  end if;
   -- 다시 불러도 그대로
   if private.ensure_room_nodes(v_room) <> 0
      or (select count(*) from public.mem_nodes where room_id = v_room) <> 3 then
     raise exception 'ensure_room_nodes는 다시 불러도 노드를 더 만들지 않아야 함';
   end if;
-  raise notice 'ok  M2-1 기본 노드(캐릭터·나)와 원작 노드·관계·기억 복사, 나 → 캐릭터 호감도 없음';
+  raise notice 'ok  M2-1 기본 노드(캐릭터·나)와 원작 노드·관계·기억 복사, 나 → 캐릭터 호감도 없음, {{user}} → 페르소나 이름';
 end $$;
 
 -- 메시지 3~14 (나·캐릭터 번갈아)

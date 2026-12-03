@@ -213,6 +213,13 @@ test("원작 기억: 작품에 넣은 인물·기억이 새 방에 들어간다"
 
   const nodes = page.getByRole("region", { name: "인물·장소", exact: true });
   await expect(nodes.getByTestId("canon-nodes")).toContainText("리아");
+  // 나 = {{user}}: 이름은 원작에서 정하지 않는다(대화할 때 고른 페르소나)
+  const userRow = nodes.getByTestId("canon-nodes").getByRole("row", { name: /\{\{user\}\}/ });
+  await expect(userRow).toContainText("대화를 시작할 때 고른 페르소나");
+  await userRow.getByRole("button", { name: /고치기$/ }).click();
+  const userForm = page.getByRole("form", { name: "인물·장소 입력" });
+  await expect(userForm.getByRole("textbox", { name: "이름" })).toHaveCount(0);
+  await userForm.getByRole("button", { name: "취소" }).click();
   await nodes.getByRole("button", { name: "인물·장소 추가" }).click();
   const nodeForm = page.getByRole("form", { name: "인물·장소 입력" });
   await nodeForm.getByRole("textbox", { name: "이름" }).fill("모카");
@@ -223,16 +230,19 @@ test("원작 기억: 작품에 넣은 인물·기억이 새 방에 들어간다"
   const memories = page.getByRole("region", { name: "기억", exact: true });
   await memories.getByRole("button", { name: "기억 추가" }).click();
   const memForm = page.getByRole("form", { name: "기억 입력" });
-  await memForm.getByRole("textbox", { name: "기억" }).fill("모카는 창가 자리를 좋아한다");
+  await memForm.getByRole("textbox", { name: "기억" }).fill("모카는 {{user}}의 무릎을 좋아한다");
   await memForm.getByRole("checkbox", { name: "모카" }).check();
   await memForm.getByRole("button", { name: "저장" }).click();
-  await expect(memories.getByTestId("canon-memories")).toContainText("모카는 창가 자리를 좋아한다");
+  await expect(memories.getByTestId("canon-memories")).toContainText(
+    "모카는 {{user}}의 무릎을 좋아한다",
+  );
 
   await page.goto(`/stories/${storyId}`);
   await shown(page).getByRole("button", { name: "대화 시작" }).click();
   await expect(page).toHaveURL(/\/rooms\/[0-9a-f-]{36}$/);
   await openMemory(page);
-  await expect(page.getByTestId("memory-table")).toContainText("모카는 창가 자리를 좋아한다");
+  // 원작 글의 {{user}}는 방의 페르소나 이름(여기선 닉네임 "손님")으로 바뀐다
+  await expect(page.getByTestId("memory-table")).toContainText("모카는 손님의 무릎을 좋아한다");
   await tab(page, /인물·장소 3/).click();
   await expect(page.getByTestId("memory-nodes")).toContainText("모카");
 });
