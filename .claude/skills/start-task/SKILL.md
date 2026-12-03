@@ -51,5 +51,5 @@ PLAYWRIGHT_CHROMIUM_PATH=/opt/pw-browsers/chromium pnpm e2e --trace off
 - 끝에 시스템이 알려 준 PR attribution 줄을 붙인다.
 
 ## 8. 사용자 검수 후
-- 검수 통과 → `docs/00` "현재 상태"에 결과(확인한 내용, 수치)를 적고 "다음 할 일"을 다음 항목으로, `CLAUDE.md`의 "다음 작업"도 함께 갱신해 같은 PR에 푸시한다.
+- 검수 통과 → `docs/00` "현재 상태"에 결과(확인한 내용, 수치)를 적고 "다음 할 일"을 다음 항목으로 바꿔 같은 PR에 푸시한다(`CLAUDE.md`에는 진행 상태를 적지 않는다).
 - 머지는 사용자가 한다(Squash and merge). Claude는 머지하지 않는다.
