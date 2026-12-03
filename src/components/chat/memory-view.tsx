@@ -196,7 +196,7 @@ function SummaryPanel({
       <p className="text-xs text-muted-foreground">
         {view.summaryUptoSeq > 0
           ? `${view.summaryUptoSeq}번 메시지까지 반영`
-          : "아직 요약하지 않았어요"}
+          : "아직 AI가 요약하지 않았어요"}
         {" · "}
         {left > 0 ? `메시지 ${left}개 더 쌓이면 다시 요약` : "다음 답 뒤에 요약"}
         {view.summaryLocked && (
