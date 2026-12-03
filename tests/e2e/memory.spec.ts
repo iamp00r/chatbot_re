@@ -35,7 +35,7 @@ test("채팅 ⋮ → 기억 보기: 기본 인물(캐릭터·나)과 빈 기억 
 });
 
 /**
- * M2 묶음 B: 기억이 프롬프트에 들어가고(줄거리 + YAML 블록), 그 답의 프롬프트 대화 상자에 "이번 답에 쓰인 기억"이 보인다.
+ * M2 묶음 B: 기억이 프롬프트에 들어가고(줄거리 + 기억 문단), 그 답의 프롬프트 대화 상자에 "이번 답에 쓰인 기억"이 보인다.
  * E2E에는 추출이 없어 가짜 Supabase에 고정 기억(관계 1·기억 2·줄거리)을 넣는다(/__e2e/memory_fixture).
  */
 test("이번 답에 쓰인 기억: 프롬프트 대화 상자에 기억·관계 목록, 프롬프트에 <기억>", async ({
@@ -75,8 +75,9 @@ test("이번 답에 쓰인 기억: 프롬프트 대화 상자에 기억·관계 
     name: /^system/,
   });
   await expect(system).toContainText("<줄거리>\n손님은 비 오는 날마다 찻집에 들렀다.");
-  await expect(system).toContainText("relationships:");
-  await expect(system).toContainText("entities:");
+  // 기억 블록은 문단 모양(검수 비교 결과)
+  await expect(system).toContainText("리아가 알고 있는 것(리아의 관점):");
+  await expect(system).not.toContainText("relationships:");
 });
 
 test("기억 보기 → 줄거리: 고치면 잠기고, 잠금을 풀 수 있다", async ({ page, context, baseURL }) => {

@@ -255,13 +255,16 @@ export function retrieveMemories(input: RetrieveInput): Retrieval {
 
 export const MEMORY_FORMATS = ["yaml", "prose"] as const;
 export type MemoryFormat = (typeof MEMORY_FORMATS)[number];
-/** 실제 채팅이 쓰는 모양(묶음 B 결정: YAML 기본, 검수 때 /compare로 자연어 문단과 비교) */
-export const CURRENT_MEMORY_FORMAT: MemoryFormat = "yaml";
+/**
+ * 실제 채팅이 쓰는 모양. 묶음 B는 YAML로 시작해 검수 때 /compare로 비교 →
+ * 문단(prose)이 두 번 모두 이김(캐릭터 4.75 vs YAML 4.25 vs 없음 3.88, 2026-12-03) → prose.
+ */
+export const CURRENT_MEMORY_FORMAT: MemoryFormat = "prose";
 
 /**
  * 고른 기억 → 프롬프트 글(명세 §6.4). 비었으면 null.
- * - yaml: relationships / facts / entities 목록(명세 그대로)
- * - prose: 같은 내용을 문장으로 이어 쓴 문단(비교용)
+ * - prose: 관계·기억·인물을 문장으로 이어 쓴 문단(채팅 기본, 검수 비교 결과)
+ * - yaml: relationships / facts / entities 목록(명세 §6.4 원안, 비교용)
  */
 export function formatMemoryBlock(
   r: Retrieval,

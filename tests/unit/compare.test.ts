@@ -319,8 +319,8 @@ describe("기억 블록 모양 비교 (M2 묶음 B, ~mem=)", () => {
     expect(prose).toContain("<줄거리>");
     expect(prose).not.toContain("facts:");
     expect(none).not.toContain("<기억>");
-    // 모양을 안 적으면 지금 채팅의 모양(yaml)
-    expect(buildComparePrompt(MEMORY_SCENARIO, h).instructions).toBe(yaml);
+    // 모양을 안 적으면 지금 채팅의 모양(prose, 검수 비교 결과)
+    expect(buildComparePrompt(MEMORY_SCENARIO, h).instructions).toBe(prose);
     expect(MEMORY_SCENARIO.lines).toHaveLength(8);
   });
 });

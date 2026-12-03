@@ -121,8 +121,10 @@ describe("기억 검색 (명세 §6.3)", () => {
         budget,
       });
       expect(r.tokens).toBeLessThanOrEqual(budget);
-      const block = formatMemoryBlock(r, s, "리아") ?? "";
-      expect(estimateTokens(block)).toBeLessThanOrEqual(budget);
+      for (const format of ["yaml", "prose"] as const) {
+        const block = formatMemoryBlock(r, s, "리아", format) ?? "";
+        expect(estimateTokens(block)).toBeLessThanOrEqual(budget);
+      }
       expect(r.memories.length).toBeLessThan(80);
     }
   });
@@ -165,7 +167,7 @@ describe("기억 검색 (명세 §6.3)", () => {
       userInput: "",
       currentSeq: 12,
     });
-    expect(formatMemoryBlock(r, s, "리아")).toBe(
+    expect(formatMemoryBlock(r, s, "리아", "yaml")).toBe(
       [
         "# 리아가 알고 있는 것 (리아의 관점)",
         "relationships:",
@@ -176,7 +178,8 @@ describe("기억 검색 (명세 §6.3)", () => {
         "  - 활자: 회색 고양이 / 나이 7살",
       ].join("\n"),
     );
-    const prose = formatMemoryBlock(r, s, "리아", "prose")!;
+    // 채팅 기본은 문단(검수 비교 결과)
+    const prose = formatMemoryBlock(r, s, "리아")!;
     expect(prose).toContain("리아에게 하준(사용자)은(는) 소꿉친구이다. 호감도는 +60.");
     expect(prose).toContain("리아와 하준은 시계탑에서 만나기로 했다(축제 이틀 전).");
     expect(prose).not.toContain("relationships:");
