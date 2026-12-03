@@ -2,7 +2,7 @@
 
 | PR | 이슈 | 완료일 | 주요 파일 |
 |---|---|---|---|
-| (PR 연 뒤) | #80 | (검수 후) | `src/components/memory/memory-graph.tsx`, `src/lib/memory/graph-layout.ts`, `supabase/migrations/20261203000006_memory_graph_layout.sql` |
+| #81 | #80 | (검수 후) | `src/components/memory/memory-graph.tsx`, `src/lib/memory/graph-layout.ts`, `supabase/migrations/20261203000006_memory_graph_layout.sql` |
 
 백로그 M2-9(F-ME-4). 명세 `docs/02` §6.7 "M2 묶음 D 구현".
 
