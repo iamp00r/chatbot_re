@@ -10,7 +10,7 @@ import { FAKE_SUPABASE_URL } from "./support/session";
  * 고정 기억·자동 추출은 /__e2e/memory_* 로 넣는다. 잠긴 항목은 자동 추출이 건드리지 않는다(제안도 없음 — 단위 테스트).
  */
 
-async function e2e(kind: "fixture" | "extract", body: Record<string, unknown>) {
+async function e2e(kind: "fixture" | "graph" | "extract" | "big", body: Record<string, unknown>) {
   const res = await fetch(`${FAKE_SUPABASE_URL}/__e2e/memory_${kind}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -268,4 +268,128 @@ test("원작 기억: 작품에 넣은 인물·기억이 새 방에 들어간다"
   await expect(page.getByTestId("memory-table")).toContainText("모카는 손님의 무릎을 좋아한다");
   await tab(page, /인물·장소 3/).click();
   await expect(page.getByTestId("memory-nodes")).toContainText("모카");
+});
+
+/**
+ * M2 묶음 D: 기억 보기 → 그래프 탭. 점(인물·장소, 종류별 색)·선(관계 이름·호감도), 누르면 옆 패널(관계·기억),
+ * 끌어 옮긴 위치는 저장되어 새로고침해도 그 자리, 자동 배치로 되돌리기.
+ */
+test("기억 그래프: 점·관계 라벨, 누르면 패널, 끌어 옮긴 자리가 저장된다", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const { roomId } = await seedRoom(page, context, baseURL!, { nickname: "손님" });
+  await e2e("fixture", { room_id: roomId });
+  await openMemory(page);
+  await tab(page, "그래프").click();
+
+  const graph = page.getByTestId("memory-graph");
+  const point = (name: string) => graph.locator(".react-flow__node").filter({ hasText: name });
+  await expect(graph.locator(".react-flow__node")).toHaveCount(3);
+  await expect(point("리아")).toBeVisible();
+  await expect(point("손님")).toBeVisible();
+  await expect(point("모카")).toBeVisible();
+  await expect(graph.getByTestId("graph-edge-label")).toHaveText("단골 손님 +30");
+  await expect(page.getByRole("list", { name: "점 색" })).toContainText("캐릭터");
+
+  // 누르면 옆 패널: 설명·관계·그 인물에 대한 기억
+  await point("모카").click();
+  const panel = page.getByRole("complementary", { name: "모카 자세히" });
+  await expect(panel).toContainText("찻집 고양이");
+  await expect(panel).toContainText("찻집 고양이 이름은 모카다");
+  await point("리아").click();
+  await expect(page.getByRole("complementary", { name: "리아 자세히" })).toContainText(
+    "리아 → 손님: 단골 손님 (+30)",
+  );
+
+  // 끌어 옮기면 저장 → 새로고침해도 같은 자리(점의 위치는 그래프 좌표 transform)
+  const reset = page.getByRole("button", { name: "자동 배치로 되돌리기" });
+  await expect(reset).toBeDisabled();
+  const box = (await point("모카").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + 40, { steps: 8 });
+  await page.mouse.up();
+  const xy = async () =>
+    (await point("모카").evaluate((el) => (el as HTMLElement).style.transform))
+      .match(/-?[\d.]+/g)!
+      .map(Number);
+  const moved = await xy();
+  await expect(page.getByText("점을 끌어 옮기면 그 자리가 저장돼요")).toBeVisible();
+  await page.reload();
+  await tab(page, "그래프").click();
+  await expect(point("모카")).toBeVisible();
+  const after = await xy();
+  expect(after[0]).toBeCloseTo(moved[0], 0);
+  expect(after[1]).toBeCloseTo(moved[1], 0);
+  await expect(reset).toBeEnabled();
+
+  // 자동 배치로 되돌리면 위치가 지워진다(버튼이 다시 꺼짐)
+  await reset.click();
+  await expect(reset).toBeDisabled();
+});
+
+test("기억 그래프: 같은 기억에 함께 나온 점은 연한 선, 패널에 함께 나온 것·관계 변화", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const { roomId } = await seedRoom(page, context, baseURL!, { nickname: "손님" });
+  await e2e("graph", { room_id: roomId });
+  await openMemory(page);
+  await tab(page, "그래프").click();
+
+  const graph = page.getByTestId("memory-graph");
+  const point = (name: string) => graph.locator(".react-flow__node").filter({ hasText: name });
+  await expect(graph.locator(".react-flow__node")).toHaveCount(4);
+  // 리아·시계탑·모카가 한 기억에 함께 → 연한 선 3개. 대체된 관계(경계)는 그리지 않는다
+  await expect(graph.locator(".react-flow__edge-co")).toHaveCount(3);
+  await expect(graph.getByTestId("graph-edge-label")).toHaveText("단골 손님 +30");
+  await expect(page.getByText("같은 기억에 함께 나옴")).toBeVisible();
+
+  await point("시계탑").click();
+  const tower = page.getByRole("complementary", { name: "시계탑 자세히" });
+  await expect(tower.getByRole("region", { name: "함께 나온 것" })).toContainText("리아 · 기억 1");
+  await expect(tower.getByRole("region", { name: "함께 나온 것" })).toContainText("모카 · 기억 1");
+  await expect(tower).toContainText("리아는 시계탑 아래에서 모카를 주웠다");
+
+  await point("리아").click();
+  const ria = page.getByRole("complementary", { name: "리아 자세히" });
+  await expect(ria).toContainText("리아 → 손님: 단골 손님 (+30) · 3번 메시지부터");
+  await expect(ria.getByRole("list", { name: "관계 변화" })).toHaveText(
+    "이전: 경계 (-10) · 1~3번 메시지",
+  );
+});
+
+test("기억 그래프: 노드 200개도 모두 그리고, 끌어 옮길 수 있다", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const { roomId } = await seedRoom(page, context, baseURL!, { nickname: "손님" });
+  await e2e("big", { room_id: roomId, count: 200 });
+  await openMemory(page);
+  await tab(page, "그래프").click();
+  const graph = page.getByTestId("memory-graph");
+  await expect(graph.locator(".react-flow__node")).toHaveCount(200);
+  await expect(graph.getByTestId("graph-edge-label").first()).toBeVisible();
+
+  const node = graph.locator('.react-flow__node[aria-label="캐릭터 리아"]');
+  const box = (await node.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 80, box.y + 40, { steps: 10 });
+  await page.mouse.up();
+  // 저장이 끝나면 새로고침해도 옮긴 위치가 있다(자동 배치로 되돌리기가 켜짐)
+  await expect
+    .poll(
+      async () => {
+        await page.reload();
+        await tab(page, "그래프").click();
+        return page.getByRole("button", { name: "자동 배치로 되돌리기" }).isEnabled();
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
 });

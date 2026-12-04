@@ -18,6 +18,8 @@ export type MemoryViewNode = {
   sourceSeqs: number[];
   /** 잠긴·직접 만든 항목인데 근거 메시지가 모두 사라짐(되감기·삭제, 명세 §6.5 4단계) */
   sourceGone: boolean;
+  /** 그래프에서 끌어 옮긴 위치(M2-9). 없으면 자동 배치 */
+  layout?: { x: number; y: number } | null;
   updatedAt: string;
 };
 export type MemoryViewEdge = {
@@ -35,6 +37,11 @@ export type MemoryViewEdge = {
   status: ItemStatus;
   sourceSeqs: number[];
   sourceGone: boolean;
+  /** 관계가 바뀌어 이 관계를 대체한 새 관계(그래프 패널의 변화 이력, 묶음 D) */
+  supersededBy?: string | null;
+  /** 이야기 속 유효 구간(메시지 번호). 대체되면 끝이 새 관계의 시작 */
+  validFromSeq?: number | null;
+  validToSeq?: number | null;
   updatedAt: string;
 };
 export type MemoryViewMemory = {
