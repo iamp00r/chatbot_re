@@ -17,6 +17,8 @@ import { missingSubjects, sampleEvenly } from "./lib/extract-stats";
 
 const ROOT = join(import.meta.dirname, "..");
 const { values: args } = parseArgs({
+  // `pnpm eval -- --label x`처럼 넘긴 "--"는 버린다
+  args: process.argv.slice(2).filter((a) => a !== "--"),
   options: {
     label: { type: "string" },
     n: { type: "string", default: "50" },
