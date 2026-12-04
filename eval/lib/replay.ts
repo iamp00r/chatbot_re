@@ -8,6 +8,7 @@ import type { PromptInput, PromptMessage } from "@/lib/chat/prompt-builder";
 import { toReplyState } from "@/lib/chat/reply-state";
 import { HISTORY_FETCH_LIMIT } from "@/lib/chat/turn";
 import { runMemoryJobs, type ExtractOutcome } from "@/lib/memory/pipeline";
+import { generateReflection, reflectionDue, type Reflection } from "@/lib/memory/reflect";
 import { parseMemorySource, type MemorySource } from "@/lib/memory/retrieve";
 import { runSummaryJobs, type SummaryOutcome } from "@/lib/memory/summary";
 
@@ -33,6 +34,11 @@ export type EvalRoom = {
 export type ReplayDeps = {
   sql: postgres.Sql;
   db: EvalDb;
+  /** 성찰(M2-20)도 돌린다: 추출이 끝날 때마다 기준을 넘었는지 보고 "지금의 캐릭터"를 새로 쓴다 */
+  reflect?: {
+    character: { name: string; personality: string; speechStyle: string };
+    userName: string;
+  };
   /** 테스트용 가짜 모델(추출·요약 공용). 없으면 환경 변수의 실제 모델 */
   model?: LanguageModel;
   logWriter?: import("@/lib/llm/log").LogWriter;
@@ -46,6 +52,9 @@ export type ReplayStats = {
   summary: SummaryOutcome[];
   /** 실패한 작업(재시도 끝에 failed) */
   failedJobs: number;
+  /** 마지막 성찰과 성찰 횟수(reflect를 켰을 때) */
+  reflection: Reflection | null;
+  reflections: number;
 };
 
 async function asOwner<T>(
@@ -131,7 +140,15 @@ export async function replayScript(
   onProgress?: (done: number, total: number) => void,
 ): Promise<ReplayStats> {
   const total = scriptLines(s).length;
-  const stats: ReplayStats = { messages: 0, turnSeqs: [], extract: [], summary: [], failedJobs: 0 };
+  const stats: ReplayStats = {
+    messages: 0,
+    turnSeqs: [],
+    extract: [],
+    summary: [],
+    failedJobs: 0,
+    reflection: null,
+    reflections: 0,
+  };
   const jobDeps = { db: deps.db, model: deps.model, logWriter: deps.logWriter, retryDelayMs: 0 };
   for (const turn of s.turns) {
     let first: number | null = null;
@@ -144,7 +161,29 @@ export async function replayScript(
       first ??= seq;
       stats.messages++;
       if (role === "character") {
-        stats.extract.push(...(await runMemoryJobs(jobDeps, room.roomId)));
+        const done = await runMemoryJobs(jobDeps, room.roomId);
+        stats.extract.push(...done);
+        if (deps.reflect && done.some((o) => o.status === "done")) {
+          const source = await loadSource(deps.sql, room);
+          if (reflectionDue(source, stats.reflection?.uptoSeq ?? 0)) {
+            const next = await generateReflection(
+              {
+                ownerId: room.ownerId,
+                roomId: room.roomId,
+                model: deps.model,
+                logWriter: deps.logWriter,
+              },
+              source,
+              deps.reflect.character,
+              deps.reflect.userName,
+              stats.reflection,
+            );
+            if (next) {
+              stats.reflection = next;
+              stats.reflections++;
+            }
+          }
+        }
         stats.summary.push(...(await runSummaryJobs(jobDeps, room.roomId)));
       }
       onProgress?.(stats.messages, total);

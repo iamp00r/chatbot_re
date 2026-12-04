@@ -50,6 +50,8 @@ export type ReportInput = {
   results: ProbeResult[];
   pipelines: ScenarioPipeline[];
   usage: UsageRow[];
+  /** 시나리오별 마지막 성찰(CR) */
+  reflections?: Record<string, string[]>;
   notes?: string[];
 };
 
@@ -106,8 +108,14 @@ export function usageCost(u: UsageRow): number | null {
   });
 }
 
+/** 결과에 실제로 있는 조건(표의 열) */
+export function usedConditions(results: ProbeResult[]): Condition[] {
+  return CONDITIONS.filter((c) => results.some((r) => r.condition === c));
+}
+
 export function renderReport(input: ReportInput): string {
   const { results } = input;
+  const conds = usedConditions(results);
   const out: string[] = [`# ${input.title}`, "", `실행: ${input.date}`, ""];
 
   out.push(
@@ -127,10 +135,10 @@ export function renderReport(input: ReportInput): string {
     "통과율 (통과/전체). 채점은 LLM(블라인드, 조건을 모름) — 문항별 답은 아래 상세에서 직접 확인할 수 있다.",
     "",
     table(
-      ["축", ...CONDITIONS.map((c) => CONDITION_LABEL[c])],
+      ["축", ...conds.map((c) => CONDITION_LABEL[c])],
       [...AXES, "all" as const].map((a) => [
         a === "all" ? "**전체**" : AXIS_LABEL[a],
-        ...CONDITIONS.map((c) => pct(axes[a][c])),
+        ...conds.map((c) => pct(axes[a][c])),
       ]),
     ),
     "",
@@ -145,12 +153,10 @@ export function renderReport(input: ReportInput): string {
       "근거 턴이 프롬프트의 최근 대화에 들어가지 않은 문항만 모았다. 최근 대화만으로는 답할 수 없는 것들이다.",
       "",
       table(
-        ["축", ...CONDITIONS.map((c) => CONDITION_LABEL[c])],
+        ["축", ...conds.map((c) => CONDITION_LABEL[c])],
         AXES.filter((a) => old.some((r) => r.axis === a)).map((a) => [
           AXIS_LABEL[a],
-          ...CONDITIONS.map((c) =>
-            pct(tally(old.filter((r) => r.axis === a && r.condition === c))),
-          ),
+          ...conds.map((c) => pct(tally(old.filter((r) => r.axis === a && r.condition === c)))),
         ]),
       ),
       "",
@@ -161,11 +167,11 @@ export function renderReport(input: ReportInput): string {
     "## 시나리오별",
     "",
     table(
-      ["시나리오", "주제", ...CONDITIONS.map((c) => CONDITION_LABEL[c])],
+      ["시나리오", "주제", ...conds.map((c) => CONDITION_LABEL[c])],
       input.scenarios.map((s) => [
         s.title,
         s.theme,
-        ...CONDITIONS.map((c) =>
+        ...conds.map((c) =>
           pct(tally(results.filter((r) => r.scenarioId === s.id && r.condition === c))),
         ),
       ]),
@@ -227,6 +233,15 @@ export function renderReport(input: ReportInput): string {
     "",
   );
 
+  if (input.reflections && Object.keys(input.reflections).length) {
+    out.push('## 성찰(CR에 넣은 "지금의 캐릭터")', "");
+    for (const [id, lines] of Object.entries(input.reflections)) {
+      const title = input.scenarios.find((s) => s.id === id)?.title ?? id;
+      out.push(`- **${title}**`, ...(lines.length ? lines.map((l) => `  - ${l}`) : ["  - (없음)"]));
+    }
+    out.push("");
+  }
+
   if (input.notes?.length) out.push("## 메모", "", ...input.notes.map((n) => `- ${n}`), "");
 
   out.push("## 문항별 상세", "");
@@ -247,7 +262,7 @@ function probeDetail(p: Probe, results: ProbeResult[], scenarioId: string): stri
     `- 통과 기준: ${p.pass}`,
     "",
   ];
-  const rows = CONDITIONS.map((c) => {
+  const rows = usedConditions(results).map((c) => {
     const rs = mine.filter((r) => r.condition === c).sort((a, b) => a.rep - b.rep);
     const first = rs[0];
     return [

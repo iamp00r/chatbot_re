@@ -27,7 +27,12 @@ import { generate, generateStructured } from "@/lib/llm/gateway";
 import type { ModelId } from "@/lib/llm/config";
 import { EXTRACT_PROMPT_VERSION } from "@/lib/memory/prompts/extract";
 
-import { buildConditionPrompt, CONDITIONS, type Condition } from "./lib/conditions";
+import {
+  buildConditionPrompt,
+  CONDITIONS,
+  DEFAULT_CONDITIONS,
+  type Condition,
+} from "./lib/conditions";
 import { fakeModel } from "./lib/fake";
 import {
   buildJudgePrompt,
@@ -56,7 +61,7 @@ const { values: args } = parseArgs({
     label: { type: "string", default: "" },
     reps: { type: "string", default: "3" },
     only: { type: "string", default: "" },
-    conditions: { type: "string", default: CONDITIONS.join(",") },
+    conditions: { type: "string", default: DEFAULT_CONDITIONS.join(",") },
     concurrency: { type: "string", default: "4" },
     // 최근 대화 토큰 예산. 대본의 답은 실제 답(약 800자)보다 훨씬 짧아서 운영값(3,000)이면 대본 대부분이 들어간다.
     // 운영에서 3,000토큰은 3~4턴 — 평가는 약 10턴(20메시지)이 들어가는 500으로(운영보다 넉넉 = 기억 효과를 작게 재는 쪽)
@@ -89,6 +94,9 @@ async function main() {
   const concurrency = Math.max(1, Number(args.concurrency) || 1);
   const historyBudget = Math.max(200, Number(args["history-budget"]) || 500);
   const conditions = args.conditions.split(",").filter(Boolean) as Condition[];
+  const unknown = conditions.filter((c) => !(CONDITIONS as readonly string[]).includes(c));
+  if (unknown.length)
+    throw new Error(`모르는 조건: ${unknown.join(", ")} (가능: ${CONDITIONS.join(", ")})`);
   const label = args.label || new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
   const scenarios = loadScenarios(
     join(ROOT, "eval/scenarios"),
@@ -105,6 +113,7 @@ async function main() {
   const results: ProbeResult[] = [];
   const pipelines: ScenarioPipeline[] = [];
   const extracted: Record<string, ExtractedMemory[]> = {};
+  const reflections: Record<string, string[]> = {};
   const started = Date.now();
 
   try {
@@ -112,14 +121,25 @@ async function main() {
       log(`▶ ${s.id}: 방 만들기·대본 재생(${s.turns.length}턴)`);
       const room = await createRoom(sql, s);
       owners.push(room.ownerId);
-      const stats = await replayScript({ sql, db, model }, room, s, (done, total) => {
+      const reflect = conditions.includes("CR")
+        ? {
+            character: {
+              name: s.character.name,
+              personality: s.character.personality,
+              speechStyle: s.character.speech_style,
+            },
+            userName: s.persona.name,
+          }
+        : undefined;
+      const stats = await replayScript({ sql, db, model, reflect }, room, s, (done, total) => {
         if (done % 20 === 0 || done === total) log(`  재생 ${done}/${total}`);
       });
       const history = await loadHistory(sql, room);
       const source = await loadSource(sql, room);
       extracted[s.id] = await loadExtracted(sql, room, s.persona.name, s.character.name);
+      if (reflect) reflections[s.id] = stats.reflection?.lines ?? [];
       log(
-        `  기억 ${source.memories.length} · 관계 ${source.edges.length} · 인물 ${source.nodes.length} · 실패 작업 ${stats.failedJobs}`,
+        `  성찰 ${stats.reflections}회 · 기억 ${source.memories.length} · 관계 ${source.edges.length} · 인물 ${source.nodes.length} · 실패 작업 ${stats.failedJobs}`,
       );
 
       const jobs = s.probes.flatMap((probe) =>
@@ -139,6 +159,7 @@ async function main() {
           { ...room.base, historyBudget },
           withAsk,
           source,
+          stats.reflection?.lines,
         );
         included += prompt.stats.historyIncluded;
         const oldestSeq = withAsk[withAsk.length - prompt.stats.historyIncluded]?.seq ?? 0;
@@ -249,13 +270,18 @@ async function main() {
       results,
       pipelines,
       usage,
+      reflections,
     });
     const dir = join(ROOT, "eval/reports");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${label}.md`), report);
     writeFileSync(
       join(dir, `${label}.json`),
-      `${JSON.stringify({ label, date, config, results, pipelines, usage, extracted }, null, 2)}\n`,
+      `${JSON.stringify(
+        { label, date, config, results, pipelines, usage, reflections, extracted },
+        null,
+        2,
+      )}\n`,
     );
     log(`✔ eval/reports/${label}.md`);
   } finally {

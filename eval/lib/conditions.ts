@@ -14,15 +14,19 @@ import {
 /**
  * 비교 조건 (명세 §11). 대화·캐릭터·프롬프트 버전은 같고, 기억 칸만 다르다.
  * A) 최근 대화만  B) A + 줄거리 요약  C) B + 구조화 기억(인물·관계·기억 검색)
+ * M2-20 비교용(평가 v1에서 C의 말투가 흐려져서): CA) C + 말투 고정 한 줄  CR) C + 성찰("지금의 캐릭터")
  * D(known_by 끔, 유출 비교)는 다인캐(M3) 시나리오가 생기면 더한다.
  */
-export const CONDITIONS = ["A", "B", "C"] as const;
+export const CONDITIONS = ["A", "B", "C", "CA", "CR"] as const;
 export type Condition = (typeof CONDITIONS)[number];
+export const DEFAULT_CONDITIONS: Condition[] = ["A", "B", "C"];
 
 export const CONDITION_LABEL: Record<Condition, string> = {
   A: "A 최근 대화만",
   B: "B + 줄거리",
   C: "C + 구조화 기억",
+  CA: "CA = C + 말투 고정",
+  CR: "CR = C + 성찰",
 };
 
 export type ConditionPrompt = {
@@ -40,11 +44,13 @@ export function buildConditionPrompt(
   base: Omit<PromptInput, "history" | "memory">,
   history: PromptMessage[],
   source: MemorySource | null,
+  /** CR에서 넣을 성찰 줄 */
+  reflection: string[] = [],
 ): ConditionPrompt {
   let memory: PromptInput["memory"] = undefined;
   let retrieval: Retrieval | null = null;
   if (condition !== "A" && source) {
-    if (condition === "C") {
+    if (condition !== "B") {
       const lastUser = [...history].reverse().find((m) => m.role === "user");
       retrieval = retrieveMemories({
         source,
@@ -56,6 +62,8 @@ export function buildConditionPrompt(
     memory = {
       summary: source.summary,
       block: retrieval ? formatMemoryBlock(retrieval, source, base.speaker.name) : null,
+      anchor: condition === "CA",
+      reflection: condition === "CR" ? reflection : null,
     };
   }
   return { prompt: buildChatPrompt({ ...base, history, memory }), retrieval };
