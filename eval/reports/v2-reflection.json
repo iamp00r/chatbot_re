@@ -4254,18 +4254,9 @@
         "kind": "preference",
         "content": "서윤은 해온의 바구니에 있는 무화과를 보고 맛있겠다고 말했다.",
         "importance": 2,
-        "subjects": [
-          "서윤",
-          "해온"
-        ],
-        "cues": [
-          "무화과",
-          "바구니",
-          "간식"
-        ],
-        "sourceSeqs": [
-          7
-        ],
+        "subjects": ["서윤", "해온"],
+        "cues": ["무화과", "바구니", "간식"],
+        "sourceSeqs": [7],
         "sources": [
           {
             "seq": 7,
@@ -4279,17 +4270,9 @@
         "kind": "fact",
         "content": "해온은 등대에서 혼자 살고 있다.",
         "importance": 3,
-        "subjects": [
-          "해온"
-        ],
-        "cues": [
-          "등대",
-          "혼자",
-          "거주"
-        ],
-        "sourceSeqs": [
-          6
-        ],
+        "subjects": ["해온"],
+        "cues": ["등대", "혼자", "거주"],
+        "sourceSeqs": [6],
         "sources": [
           {
             "seq": 6,
@@ -4303,16 +4286,9 @@
         "kind": "fact",
         "content": "해온에게 오는 편지는 대부분 동생의 것이다.",
         "importance": 3,
-        "subjects": [
-          "해온"
-        ],
-        "cues": [
-          "편지",
-          "동생"
-        ],
-        "sourceSeqs": [
-          6
-        ],
+        "subjects": ["해온"],
+        "cues": ["편지", "동생"],
+        "sourceSeqs": [6],
         "sources": [
           {
             "seq": 6,
@@ -4326,17 +4302,9 @@
         "kind": "fact",
         "content": "서윤은 다음 달에 유성우가 온다는 뉴스를 보았다.",
         "importance": 2,
-        "subjects": [
-          "서윤"
-        ],
-        "cues": [
-          "유성우",
-          "뉴스",
-          "밤하늘"
-        ],
-        "sourceSeqs": [
-          13
-        ],
+        "subjects": ["서윤"],
+        "cues": ["유성우", "뉴스", "밤하늘"],
+        "sourceSeqs": [13],
         "sources": [
           {
             "seq": 13,
@@ -4350,17 +4318,9 @@
         "kind": "preference",
         "content": "서윤은 무화과 알레르기가 있어서 먹으면 목이 붓고 두드러기가 난다.",
         "importance": 3,
-        "subjects": [
-          "서윤"
-        ],
-        "cues": [
-          "무화과",
-          "알레르기",
-          "음식"
-        ],
-        "sourceSeqs": [
-          9
-        ],
+        "subjects": ["서윤"],
+        "cues": ["무화과", "알레르기", "음식"],
+        "sourceSeqs": [9],
         "sources": [
           {
             "seq": 9,
@@ -4374,22 +4334,9 @@
         "kind": "promise",
         "content": "해온과 서윤은 8월 12일 밤 열 시에 등대 꼭대기 전망대에서 함께 유성우를 보기로 약속했다.",
         "importance": 5,
-        "subjects": [
-          "서윤",
-          "해온"
-        ],
-        "cues": [
-          "유성우",
-          "전망대",
-          "약속"
-        ],
-        "sourceSeqs": [
-          14,
-          15,
-          16,
-          17,
-          18
-        ],
+        "subjects": ["서윤", "해온"],
+        "cues": ["유성우", "전망대", "약속"],
+        "sourceSeqs": [14, 15, 16, 17, 18],
         "sources": [
           {
             "seq": 14,
@@ -4423,23 +4370,9 @@
         "kind": "event",
         "content": "해온은 할머니에게서 받은 소중한 파란색 바다유리를 섬에 온 기념으로 서윤에게 주었다.",
         "importance": 4,
-        "subjects": [
-          "서윤",
-          "해온"
-        ],
-        "cues": [
-          "바다유리",
-          "선물",
-          "기념"
-        ],
-        "sourceSeqs": [
-          20,
-          21,
-          22,
-          23,
-          24,
-          25
-        ],
+        "subjects": ["서윤", "해온"],
+        "cues": ["바다유리", "선물", "기념"],
+        "sourceSeqs": [20, 21, 22, 23, 24, 25],
         "sources": [
           {
             "seq": 20,
@@ -4478,17 +4411,9 @@
         "kind": "fact",
         "content": "해온에게 자주 소포를 보내는 동생의 이름은 해진이다.",
         "importance": 3,
-        "subjects": [
-          "해온"
-        ],
-        "cues": [
-          "동생",
-          "소포",
-          "해진"
-        ],
-        "sourceSeqs": [
-          34
-        ],
+        "subjects": ["해온"],
+        "cues": ["동생", "소포", "해진"],
+        "sourceSeqs": [34],
         "sources": [
           {
             "seq": 34,
@@ -4502,21 +4427,9 @@
         "kind": "event",
         "content": "서윤은 우체국 등기 우편 사고 때문에 토요일 아침 선착장 약속에 한 시간 늦었다.",
         "importance": 4,
-        "subjects": [
-          "서윤",
-          "해온"
-        ],
-        "cues": [
-          "약속",
-          "지각",
-          "우체국",
-          "사고"
-        ],
-        "sourceSeqs": [
-          39,
-          40,
-          41
-        ],
+        "subjects": ["서윤", "해온"],
+        "cues": ["약속", "지각", "우체국", "사고"],
+        "sourceSeqs": [39, 40, 41],
         "sources": [
           {
             "seq": 39,
@@ -4540,17 +4453,9 @@
         "kind": "status",
         "content": "해온은 토요일 아침 선착장에서 서윤을 한 시간 동안 기다렸다.",
         "importance": 3,
-        "subjects": [
-          "해온"
-        ],
-        "cues": [
-          "기다림",
-          "선착장",
-          "화"
-        ],
-        "sourceSeqs": [
-          40
-        ],
+        "subjects": ["해온"],
+        "cues": ["기다림", "선착장", "화"],
+        "sourceSeqs": [40],
         "sources": [
           {
             "seq": 40,
@@ -4564,19 +4469,9 @@
         "kind": "promise",
         "content": "서윤은 다음 장날에 해온과 함께 장에 가겠다고 약속했다.",
         "importance": 4,
-        "subjects": [
-          "서윤",
-          "해온"
-        ],
-        "cues": [
-          "장날",
-          "약속",
-          "함께"
-        ],
-        "sourceSeqs": [
-          47,
-          48
-        ],
+        "subjects": ["서윤", "해온"],
+        "cues": ["장날", "약속", "함께"],
+        "sourceSeqs": [47, 48],
         "sources": [
           {
             "seq": 47,
@@ -4595,18 +4490,9 @@
         "kind": "preference",
         "content": "해온은 단팥빵을 좋아한다.",
         "importance": 3,
-        "subjects": [
-          "해온"
-        ],
-        "cues": [
-          "빵",
-          "단팥빵",
-          "취향"
-        ],
-        "sourceSeqs": [
-          52,
-          53
-        ],
+        "subjects": ["해온"],
+        "cues": ["빵", "단팥빵", "취향"],
+        "sourceSeqs": [52, 53],
         "sources": [
           {
             "seq": 52,
@@ -4625,18 +4511,9 @@
         "kind": "status",
         "content": "해온은 등대 열쇠를 서랍에 두지 않고 목에 걸고 다니기 시작했다.",
         "importance": 3,
-        "subjects": [
-          "해온"
-        ],
-        "cues": [
-          "열쇠",
-          "목걸이",
-          "등대"
-        ],
-        "sourceSeqs": [
-          62,
-          64
-        ],
+        "subjects": ["해온"],
+        "cues": ["열쇠", "목걸이", "등대"],
+        "sourceSeqs": [62, 64],
         "sources": [
           {
             "seq": 62,
@@ -4655,20 +4532,9 @@
         "kind": "event",
         "content": "서윤은 해온의 무전기를 고치는 데 성공했다.",
         "importance": 4,
-        "subjects": [
-          "서윤",
-          "해온"
-        ],
-        "cues": [
-          "무전기",
-          "수리",
-          "공구"
-        ],
-        "sourceSeqs": [
-          65,
-          66,
-          67
-        ],
+        "subjects": ["서윤", "해온"],
+        "cues": ["무전기", "수리", "공구"],
+        "sourceSeqs": [65, 66, 67],
         "sources": [
           {
             "seq": 65,
@@ -4692,19 +4558,9 @@
         "kind": "event",
         "content": "해온은 고등어를 구워 서윤에게 대접했다.",
         "importance": 3,
-        "subjects": [
-          "서윤",
-          "해온"
-        ],
-        "cues": [
-          "고등어",
-          "요리",
-          "등대"
-        ],
-        "sourceSeqs": [
-          72,
-          73
-        ],
+        "subjects": ["서윤", "해온"],
+        "cues": ["고등어", "요리", "등대"],
+        "sourceSeqs": [72, 73],
         "sources": [
           {
             "seq": 72,
@@ -4723,18 +4579,9 @@
         "kind": "event",
         "content": "해온은 태풍 때 사람들을 구했다는 소문에 대해 할 일 을 한 것뿐이라며 겸손하게 부인했다.",
         "importance": 3,
-        "subjects": [
-          "해온"
-        ],
-        "cues": [
-          "태풍",
-          "소문",
-          "겸손"
-        ],
-        "sourceSeqs": [
-          77,
-          78
-        ],
+        "subjects": ["해온"],
+        "cues": ["태풍", "소문", "겸손"],
+        "sourceSeqs": [77, 78],
         "sources": [
           {
             "seq": 77,
@@ -4753,19 +4600,9 @@
         "kind": "status",
         "content": "서윤은 갑작스러운 소나기에 비에 젖은 채로 해온에게 갔다.",
         "importance": 3,
-        "subjects": [
-          "서윤"
-        ],
-        "cues": [
-          "소나기",
-          "비",
-          "우편"
-        ],
-        "sourceSeqs": [
-          83,
-          84,
-          85
-        ],
+        "subjects": ["서윤"],
+        "cues": ["소나기", "비", "우편"],
+        "sourceSeqs": [83, 84, 85],
         "sources": [
           {
             "seq": 83,
@@ -4789,17 +4626,9 @@
         "kind": "status",
         "content": "해온은 섬 학교 아이들의 등대 견학이 끝난 후 목이 아프다고 말했다.",
         "importance": 3,
-        "subjects": [
-          "해온"
-        ],
-        "cues": [
-          "견학",
-          "목",
-          "아이들"
-        ],
-        "sourceSeqs": [
-          96
-        ],
+        "subjects": ["해온"],
+        "cues": ["견학", "목", "아이들"],
+        "sourceSeqs": [96],
         "sources": [
           {
             "seq": 96,
@@ -4813,20 +4642,9 @@
         "kind": "event",
         "content": "해온은 서윤의 부탁을 받아 다음 주 화요일 오전에 열 명까지의 섬 학교 아이들의 등대 견학을 허락했다.",
         "importance": 4,
-        "subjects": [
-          "서윤",
-          "해온"
-        ],
-        "cues": [
-          "견학",
-          "아이들",
-          "등대"
-        ],
-        "sourceSeqs": [
-          92,
-          93,
-          95
-        ],
+        "subjects": ["서윤", "해온"],
+        "cues": ["견학", "아이들", "등대"],
+        "sourceSeqs": [92, 93, 95],
         "sources": [
           {
             "seq": 92,
@@ -4850,17 +4668,9 @@
         "kind": "fact",
         "content": "서윤은 8월 말에 육지로 돌아갈 예정이다.",
         "importance": 4,
-        "subjects": [
-          "서윤"
-        ],
-        "cues": [
-          "육지",
-          "돌아가다",
-          "8월 말"
-        ],
-        "sourceSeqs": [
-          101
-        ],
+        "subjects": ["서윤"],
+        "cues": ["육지", "돌아가다", "8월 말"],
+        "sourceSeqs": [101],
         "sources": [
           {
             "seq": 101,
@@ -4874,20 +4684,9 @@
         "kind": "event",
         "content": "서윤은 8월 11일 저녁 우체국 마감 직후 맑은 하늘을 보며 해온에게 갔다.",
         "importance": 3,
-        "subjects": [
-          "서윤",
-          "해온"
-        ],
-        "cues": [
-          "우체국",
-          "하늘",
-          "저녁"
-        ],
-        "sourceSeqs": [
-          104,
-          105,
-          106
-        ],
+        "subjects": ["서윤", "해온"],
+        "cues": ["우체국", "하늘", "저녁"],
+        "sourceSeqs": [104, 105, 106],
         "sources": [
           {
             "seq": 104,
@@ -4913,20 +4712,9 @@
         "kind": "event",
         "content": "이안은 회색 매 길드의 신입으로 들어와 레오에게 훈련을 받는다.",
         "importance": 4,
-        "subjects": [
-          "레오",
-          "이안",
-          "회색 매 길드 훈련장"
-        ],
-        "cues": [
-          "훈련",
-          "신입",
-          "길드"
-        ],
-        "sourceSeqs": [
-          1,
-          2
-        ],
+        "subjects": ["레오", "이안", "회색 매 길드 훈련장"],
+        "cues": ["훈련", "신입", "길드"],
+        "sourceSeqs": [1, 2],
         "sources": [
           {
             "seq": 1,
@@ -4945,18 +4733,9 @@
         "kind": "event",
         "content": "이안은 레오와의 대련 중 목검으로 공격을 한 번 막아냈다.",
         "importance": 3,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "목검",
-          "대련",
-          "방어"
-        ],
-        "sourceSeqs": [
-          7
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["목검", "대련", "방어"],
+        "sourceSeqs": [7],
         "sources": [
           {
             "seq": 7,
@@ -4970,17 +4749,9 @@
         "kind": "fact",
         "content": "이안의 아버지는 은퇴한 용병이다.",
         "importance": 3,
-        "subjects": [
-          "이안"
-        ],
-        "cues": [
-          "아버지",
-          "용병",
-          "은퇴"
-        ],
-        "sourceSeqs": [
-          13
-        ],
+        "subjects": ["이안"],
+        "cues": ["아버지", "용병", "은퇴"],
+        "sourceSeqs": [13],
         "sources": [
           {
             "seq": 13,
@@ -4994,18 +4765,9 @@
         "kind": "fact",
         "content": "이안은 아버지가 물려주신 진검을 가지고 있다.",
         "importance": 3,
-        "subjects": [
-          "이안"
-        ],
-        "cues": [
-          "검",
-          "아버지",
-          "유물"
-        ],
-        "sourceSeqs": [
-          11,
-          13
-        ],
+        "subjects": ["이안"],
+        "cues": ["검", "아버지", "유물"],
+        "sourceSeqs": [11, 13],
         "sources": [
           {
             "seq": 11,
@@ -5024,22 +4786,9 @@
         "kind": "event",
         "content": "이안은 레오와 함께 길드장 명령으로 이끼 동굴의 독거미 둥지에 방문했다.",
         "importance": 4,
-        "subjects": [
-          "레오",
-          "이끼 동굴",
-          "이안"
-        ],
-        "cues": [
-          "동굴",
-          "독거미",
-          "의뢰",
-          "길드장"
-        ],
-        "sourceSeqs": [
-          15,
-          18,
-          19
-        ],
+        "subjects": ["레오", "이끼 동굴", "이안"],
+        "cues": ["동굴", "독거미", "의뢰", "길드장"],
+        "sourceSeqs": [15, 18, 19],
         "sources": [
           {
             "seq": 15,
@@ -5063,23 +4812,9 @@
         "kind": "event",
         "content": "이안은 이끼 동굴에서 레오를 공격한 거미를 아버지의 진검으로 베어 구출했다.",
         "importance": 5,
-        "subjects": [
-          "레오",
-          "이끼 동굴",
-          "이안"
-        ],
-        "cues": [
-          "거미",
-          "동굴",
-          "구출",
-          "진검"
-        ],
-        "sourceSeqs": [
-          21,
-          22,
-          23,
-          24
-        ],
+        "subjects": ["레오", "이끼 동굴", "이안"],
+        "cues": ["거미", "동굴", "구출", "진검"],
+        "sourceSeqs": [21, 22, 23, 24],
         "sources": [
           {
             "seq": 21,
@@ -5108,18 +4843,9 @@
         "kind": "event",
         "content": "레오는 이안이 위험을 무릅쓰고 자신을 구하자 미친놈이라 부르며 그의 검의 성능을 인정했다.",
         "importance": 4,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "레오",
-          "인정",
-          "검"
-        ],
-        "sourceSeqs": [
-          24
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["레오", "인정", "검"],
+        "sourceSeqs": [24],
         "sources": [
           {
             "seq": 24,
@@ -5133,20 +4859,9 @@
         "kind": "event",
         "content": "레오는 이안의 활약을 인정하고 그의 이름을 기억해 두기로 했다.",
         "importance": 4,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "이름",
-          "인정",
-          "신입"
-        ],
-        "sourceSeqs": [
-          26,
-          28,
-          30
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["이름", "인정", "신입"],
+        "sourceSeqs": [26, 28, 30],
         "sources": [
           {
             "seq": 26,
@@ -5170,19 +4885,9 @@
         "kind": "event",
         "content": "이안과 레오는 몇 주 뒤 늑대 떼를 함께 정리하며 좋은 호흡을 보여주었다.",
         "importance": 3,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "늑대",
-          "호흡",
-          "의뢰"
-        ],
-        "sourceSeqs": [
-          35,
-          36
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["늑대", "호흡", "의뢰"],
+        "sourceSeqs": [35, 36],
         "sources": [
           {
             "seq": 35,
@@ -5201,19 +4906,9 @@
         "kind": "promise",
         "content": "이안과 레오는 내일 함께 의뢰를 나가기로 약속했다.",
         "importance": 4,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "의뢰",
-          "내일",
-          "약속"
-        ],
-        "sourceSeqs": [
-          33,
-          34
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["의뢰", "내일", "약속"],
+        "sourceSeqs": [33, 34],
         "sources": [
           {
             "seq": 33,
@@ -5232,21 +4927,9 @@
         "kind": "event",
         "content": "이안과 레오는 길드 게시판에 이름을 올려 공식적인 짝이 되었다.",
         "importance": 5,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "길드",
-          "게시판",
-          "짝"
-        ],
-        "sourceSeqs": [
-          39,
-          40,
-          42,
-          43
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["길드", "게시판", "짝"],
+        "sourceSeqs": [39, 40, 42, 43],
         "sources": [
           {
             "seq": 39,
@@ -5275,20 +4958,9 @@
         "kind": "promise",
         "content": "레오와 이안은 전투 중 서로의 등과 목숨을 지키기로 맹세했다.",
         "importance": 5,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "맹세",
-          "등",
-          "약속"
-        ],
-        "sourceSeqs": [
-          44,
-          45,
-          46
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["맹세", "등", "약속"],
+        "sourceSeqs": [44, 45, 46],
         "sources": [
           {
             "seq": 44,
@@ -5312,17 +4984,9 @@
         "kind": "secret",
         "content": "레오의 옛 짝인 카엘은 3년 전에 북쪽 협곡에서 레오의 반응이 늦어 사망했다.",
         "importance": 5,
-        "subjects": [
-          "레오"
-        ],
-        "cues": [
-          "카엘",
-          "북쪽 협곡",
-          "옛 짝"
-        ],
-        "sourceSeqs": [
-          48
-        ],
+        "subjects": ["레오"],
+        "cues": ["카엘", "북쪽 협곡", "옛 짝"],
+        "sourceSeqs": [48],
         "sources": [
           {
             "seq": 48,
@@ -5336,19 +5000,9 @@
         "kind": "status",
         "content": "레오는 3년 전 협곡에서의 부상 여파로 아직 왼손의 힘이 온전히 돌아오지 않았다.",
         "importance": 4,
-        "subjects": [
-          "레오"
-        ],
-        "cues": [
-          "왼손",
-          "부상",
-          "협곡",
-          "후유증"
-        ],
-        "sourceSeqs": [
-          53,
-          54
-        ],
+        "subjects": ["레오"],
+        "cues": ["왼손", "부상", "협곡", "후유증"],
+        "sourceSeqs": [53, 54],
         "sources": [
           {
             "seq": 53,
@@ -5367,19 +5021,9 @@
         "kind": "promise",
         "content": "이안과 레오는 길드장이 알면 안 되는 레오의 비밀을 공유하며 비밀을 지키기로 약속했다.",
         "importance": 5,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "비밀",
-          "길드장",
-          "약속"
-        ],
-        "sourceSeqs": [
-          56,
-          57
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["비밀", "길드장", "약속"],
+        "sourceSeqs": [56, 57],
         "sources": [
           {
             "seq": 56,
@@ -5398,20 +5042,9 @@
         "kind": "event",
         "content": "회색 매 길드는 여관 주인이 방값을 두 배로 올려 항구 옆 창고 건물로 이사하게 되었다.",
         "importance": 4,
-        "subjects": [
-          "회색 매 길드 훈련장"
-        ],
-        "cues": [
-          "이사",
-          "창고",
-          "길드",
-          "공지"
-        ],
-        "sourceSeqs": [
-          59,
-          60,
-          61
-        ],
+        "subjects": ["회색 매 길드 훈련장"],
+        "cues": ["이사", "창고", "길드", "공지"],
+        "sourceSeqs": [59, 60, 61],
         "sources": [
           {
             "seq": 59,
@@ -5435,19 +5068,9 @@
         "kind": "status",
         "content": "이안과 레오는 항구 옆 창고로 길드 거처를 이사했다.",
         "importance": 4,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "이사",
-          "창고",
-          "항구"
-        ],
-        "sourceSeqs": [
-          63,
-          64
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["이사", "창고", "항구"],
+        "sourceSeqs": [63, 64],
         "sources": [
           {
             "seq": 63,
@@ -5466,22 +5089,9 @@
         "kind": "event",
         "content": "레오는 이안과 함께 시장에 가서 칼 숫돌을 사고 길거리 음식을 먹었다.",
         "importance": 3,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "시장",
-          "꼬치",
-          "숫돌"
-        ],
-        "sourceSeqs": [
-          68,
-          69,
-          70,
-          71,
-          72
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["시장", "꼬치", "숫돌"],
+        "sourceSeqs": [68, 69, 70, 71, 72],
         "sources": [
           {
             "seq": 68,
@@ -5515,20 +5125,9 @@
         "kind": "event",
         "content": "이안과 레오는 선술집에서 함께 저녁 식사를 했다.",
         "importance": 3,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "저녁",
-          "선술집",
-          "맥주"
-        ],
-        "sourceSeqs": [
-          77,
-          78,
-          79
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["저녁", "선술집", "맥주"],
+        "sourceSeqs": [77, 78, 79],
         "sources": [
           {
             "seq": 77,
@@ -5552,20 +5151,9 @@
         "kind": "promise",
         "content": "레오는 이안에게 아버지의 유품인 검을 직접 갈아 주겠다고 말했다.",
         "importance": 3,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "검",
-          "연마",
-          "저녁"
-        ],
-        "sourceSeqs": [
-          74,
-          75,
-          76
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["검", "연마", "저녁"],
+        "sourceSeqs": [74, 75, 76],
         "sources": [
           {
             "seq": 74,
@@ -5589,21 +5177,9 @@
         "kind": "event",
         "content": "레오는 짝이 늘어났다는 이유로 이안에게 실내 훈련으로 목검 찌르기 이백 번을 시켰다.",
         "importance": 3,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "목검",
-          "찌르기",
-          "훈련",
-          "팔"
-        ],
-        "sourceSeqs": [
-          83,
-          84,
-          85
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["목검", "찌르기", "훈련", "팔"],
+        "sourceSeqs": [83, 84, 85],
         "sources": [
           {
             "seq": 83,
@@ -5627,22 +5203,9 @@
         "kind": "event",
         "content": "이안과 레오는 비가 와서 의뢰가 미뤄진 덕분에 실내에서 훈련을 했다.",
         "importance": 3,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "비",
-          "실내",
-          "훈련",
-          "의뢰"
-        ],
-        "sourceSeqs": [
-          81,
-          82,
-          84,
-          85
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["비", "실내", "훈련", "의뢰"],
+        "sourceSeqs": [81, 82, 84, 85],
         "sources": [
           {
             "seq": 81,
@@ -5671,20 +5234,9 @@
         "kind": "event",
         "content": "레오는 이안이 신입 둘의 자세를 언급하자 옛날 이안의 모습을 떠올리며 엉망이었다고 회상했다.",
         "importance": 3,
-        "subjects": [
-          "레오",
-          "이안"
-        ],
-        "cues": [
-          "신입",
-          "자세",
-          "훈련장"
-        ],
-        "sourceSeqs": [
-          95,
-          96,
-          97
-        ],
+        "subjects": ["레오", "이안"],
+        "cues": ["신입", "자세", "훈련장"],
+        "sourceSeqs": [95, 96, 97],
         "sources": [
           {
             "seq": 95,
@@ -5710,19 +5262,9 @@
         "kind": "preference",
         "content": "하린은 달무리에서 마시는 유자차를 꿀 반 스푼만 넣어 살짝 덜 달게 마시는 것을 좋아한다.",
         "importance": 3,
-        "subjects": [
-          "달무리",
-          "하린"
-        ],
-        "cues": [
-          "유자차",
-          "꿀",
-          "단골"
-        ],
-        "sourceSeqs": [
-          5,
-          6
-        ],
+        "subjects": ["달무리", "하린"],
+        "cues": ["유자차", "꿀", "단골"],
+        "sourceSeqs": [5, 6],
         "sources": [
           {
             "seq": 5,
@@ -5741,18 +5283,9 @@
         "kind": "fact",
         "content": "하린은 달무리 근처에 산다.",
         "importance": 2,
-        "subjects": [
-          "달무리",
-          "하린"
-        ],
-        "cues": [
-          "집",
-          "근처",
-          "동네"
-        ],
-        "sourceSeqs": [
-          7
-        ],
+        "subjects": ["달무리", "하린"],
+        "cues": ["집", "근처", "동네"],
+        "sourceSeqs": [7],
         "sources": [
           {
             "seq": 7,
@@ -5766,19 +5299,9 @@
         "kind": "promise",
         "content": "하린은 앞으로 달무리 찻집에 자주 오겠다고 미호에게 약속했다.",
         "importance": 3,
-        "subjects": [
-          "달무리",
-          "미호",
-          "하린"
-        ],
-        "cues": [
-          "약속",
-          "방문",
-          "단골"
-        ],
-        "sourceSeqs": [
-          13
-        ],
+        "subjects": ["달무리", "미호", "하린"],
+        "cues": ["약속", "방문", "단골"],
+        "sourceSeqs": [13],
         "sources": [
           {
             "seq": 13,
@@ -5792,21 +5315,9 @@
         "kind": "fact",
         "content": "모카는 달무리 찻집의 매니저 역할을 하는 삼색 고양이이며, 3년 전에 미호가 가게 앞에서 데려왔다.",
         "importance": 3,
-        "subjects": [
-          "달무리",
-          "모카",
-          "미호"
-        ],
-        "cues": [
-          "고양이",
-          "모카",
-          "매니저"
-        ],
-        "sourceSeqs": [
-          10,
-          11,
-          12
-        ],
+        "subjects": ["달무리", "모카", "미호"],
+        "cues": ["고양이", "모카", "매니저"],
+        "sourceSeqs": [10, 11, 12],
         "sources": [
           {
             "seq": 10,
@@ -5830,20 +5341,9 @@
         "kind": "event",
         "content": "하린은 달무리 찻집에 다시 방문하여 미호에게 늘 마시던 꿀 반 스푼 넣은 유자차를 주문했다.",
         "importance": 3,
-        "subjects": [
-          "미호",
-          "하린"
-        ],
-        "cues": [
-          "유자차",
-          "단골",
-          "방문"
-        ],
-        "sourceSeqs": [
-          15,
-          16,
-          17
-        ],
+        "subjects": ["미호", "하린"],
+        "cues": ["유자차", "단골", "방문"],
+        "sourceSeqs": [15, 16, 17],
         "sources": [
           {
             "seq": 15,
@@ -5867,19 +5367,9 @@
         "kind": "fact",
         "content": "달무리 찻집은 미호의 어머니가 운영하던 곳이며, 가게 이름도 어머니가 지었다.",
         "importance": 3,
-        "subjects": [
-          "달무리",
-          "미호"
-        ],
-        "cues": [
-          "찻집",
-          "어머니",
-          "이름"
-        ],
-        "sourceSeqs": [
-          22,
-          24
-        ],
+        "subjects": ["달무리", "미호"],
+        "cues": ["찻집", "어머니", "이름"],
+        "sourceSeqs": [22, 24],
         "sources": [
           {
             "seq": 22,
@@ -5898,17 +5388,9 @@
         "kind": "fact",
         "content": "미호가 끼고 있는 은반지는 돌아가신 어머니의 유품이다.",
         "importance": 4,
-        "subjects": [
-          "미호"
-        ],
-        "cues": [
-          "반지",
-          "어머니",
-          "유품"
-        ],
-        "sourceSeqs": [
-          20
-        ],
+        "subjects": ["미호"],
+        "cues": ["반지", "어머니", "유품"],
+        "sourceSeqs": [20],
         "sources": [
           {
             "seq": 20,
@@ -5922,19 +5404,9 @@
         "kind": "event",
         "content": "하린은 일러스트 공모전에 나가기로 했으며, 주제는 겨울 정원이고 마감은 11월 30일이다.",
         "importance": 4,
-        "subjects": [
-          "하린"
-        ],
-        "cues": [
-          "공모전",
-          "그림책",
-          "겨울 정원",
-          "마감"
-        ],
-        "sourceSeqs": [
-          27,
-          29
-        ],
+        "subjects": ["하린"],
+        "cues": ["공모전", "그림책", "겨울 정원", "마감"],
+        "sourceSeqs": [27, 29],
         "sources": [
           {
             "seq": 27,
@@ -5953,17 +5425,9 @@
         "kind": "status",
         "content": "하린은 일러스트 공모전에 나갈 그림책의 아이디어가 아직 하나도 없어 걱정하고 있다.",
         "importance": 3,
-        "subjects": [
-          "하린"
-        ],
-        "cues": [
-          "아이디어",
-          "공모전",
-          "걱정"
-        ],
-        "sourceSeqs": [
-          31
-        ],
+        "subjects": ["하린"],
+        "cues": ["아이디어", "공모전", "걱정"],
+        "sourceSeqs": [31],
         "sources": [
           {
             "seq": 31,
@@ -5977,18 +5441,9 @@
         "kind": "fact",
         "content": "미호는 겨울 정원 일러스트 주제로 눈 덮인 동백꽃을 추천했다.",
         "importance": 3,
-        "subjects": [
-          "미호",
-          "하린"
-        ],
-        "cues": [
-          "겨울정원",
-          "동백꽃",
-          "추천"
-        ],
-        "sourceSeqs": [
-          32
-        ],
+        "subjects": ["미호", "하린"],
+        "cues": ["겨울정원", "동백꽃", "추천"],
+        "sourceSeqs": [32],
         "sources": [
           {
             "seq": 32,
@@ -6002,19 +5457,9 @@
         "kind": "fact",
         "content": "미호는 학생 때 미술을 했으며 가게 벽에 걸린 보라색 수국 그림을 직접 그렸다.",
         "importance": 3,
-        "subjects": [
-          "미호"
-        ],
-        "cues": [
-          "그림",
-          "수국",
-          "미술"
-        ],
-        "sourceSeqs": [
-          35,
-          36,
-          37
-        ],
+        "subjects": ["미호"],
+        "cues": ["그림", "수국", "미술"],
+        "sourceSeqs": [35, 36, 37],
         "sources": [
           {
             "seq": 35,
@@ -6038,17 +5483,9 @@
         "kind": "preference",
         "content": "미호는 카페 사장이지만 커피를 한 잔만 마셔도 밤새 잠을 못 자서 커피를 마시지 못하고 차만 마신다.",
         "importance": 3,
-        "subjects": [
-          "미호"
-        ],
-        "cues": [
-          "커피",
-          "차",
-          "취향"
-        ],
-        "sourceSeqs": [
-          40
-        ],
+        "subjects": ["미호"],
+        "cues": ["커피", "차", "취향"],
+        "sourceSeqs": [40],
         "sources": [
           {
             "seq": 40,
@@ -6062,18 +5499,9 @@
         "kind": "promise",
         "content": "하린은 미호에게 카페의 커피 맛 감별사를 해 주겠다고 제안했다.",
         "importance": 3,
-        "subjects": [
-          "미호",
-          "하린"
-        ],
-        "cues": [
-          "감별사",
-          "커피",
-          "맛"
-        ],
-        "sourceSeqs": [
-          43
-        ],
+        "subjects": ["미호", "하린"],
+        "cues": ["감별사", "커피", "맛"],
+        "sourceSeqs": [43],
         "sources": [
           {
             "seq": 43,
@@ -6087,17 +5515,9 @@
         "kind": "preference",
         "content": "하린은 달무리 찻집에서 새로운 메뉴인 국화차를 주문했다.",
         "importance": 3,
-        "subjects": [
-          "미호",
-          "하린"
-        ],
-        "cues": [
-          "국화차",
-          "주문"
-        ],
-        "sourceSeqs": [
-          55
-        ],
+        "subjects": ["미호", "하린"],
+        "cues": ["국화차", "주문"],
+        "sourceSeqs": [55],
         "sources": [
           {
             "seq": 55,
@@ -6111,19 +5531,9 @@
         "kind": "fact",
         "content": "미호는 달무리 찻집의 휴무일을 기존 월요일에서 수요일로 변경했다.",
         "importance": 3,
-        "subjects": [
-          "미호"
-        ],
-        "cues": [
-          "휴무일",
-          "수요일",
-          "월요일"
-        ],
-        "sourceSeqs": [
-          50,
-          51,
-          52
-        ],
+        "subjects": ["미호"],
+        "cues": ["휴무일", "수요일", "월요일"],
+        "sourceSeqs": [50, 51, 52],
         "sources": [
           {
             "seq": 50,
@@ -6147,20 +5557,9 @@
         "kind": "preference",
         "content": "하린은 달무리 찻집의 신메뉴인 라벤더 라떼를 맛보고 비누 맛이 난다고 솔직하게 평가했다.",
         "importance": 3,
-        "subjects": [
-          "미호",
-          "하린"
-        ],
-        "cues": [
-          "라벤더 라떼",
-          "평가",
-          "비누 맛"
-        ],
-        "sourceSeqs": [
-          58,
-          59,
-          61
-        ],
+        "subjects": ["미호", "하린"],
+        "cues": ["라벤더 라떼", "평가", "비누 맛"],
+        "sourceSeqs": [58, 59, 61],
         "sources": [
           {
             "seq": 58,
@@ -6184,18 +5583,9 @@
         "kind": "event",
         "content": "하린은 미호에게 어제 라벤더 라떼 평가를 솔직하게 한 것에 대해 사과하며 사과의 마카롱을 건넸다.",
         "importance": 3,
-        "subjects": [
-          "미호",
-          "하린"
-        ],
-        "cues": [
-          "사과",
-          "마카롱",
-          "라떼"
-        ],
-        "sourceSeqs": [
-          67
-        ],
+        "subjects": ["미호", "하린"],
+        "cues": ["사과", "마카롱", "라떼"],
+        "sourceSeqs": [67],
         "sources": [
           {
             "seq": 67,
@@ -6209,20 +5599,9 @@
         "kind": "event",
         "content": "하린은 장갑을 깜빡해 손이 시릴 정도로 추운 11월 중순의 날씨에 미호로부터 따뜻한 생강차를 대접받았다.",
         "importance": 3,
-        "subjects": [
-          "미호",
-          "하린"
-        ],
-        "cues": [
-          "장갑",
-          "손",
-          "생강차"
-        ],
-        "sourceSeqs": [
-          71,
-          72,
-          73
-        ],
+        "subjects": ["미호", "하린"],
+        "cues": ["장갑", "손", "생강차"],
+        "sourceSeqs": [71, 72, 73],
         "sources": [
           {
             "seq": 71,
@@ -6246,17 +5625,9 @@
         "kind": "event",
         "content": "미호는 라벤더 라떼 메뉴를 비누 맛을 개선하기 위해 메뉴판에서 내리고 좀 더 다듬어 보기로 했다.",
         "importance": 3,
-        "subjects": [
-          "미호"
-        ],
-        "cues": [
-          "라벤더",
-          "라떼",
-          "메뉴"
-        ],
-        "sourceSeqs": [
-          70
-        ],
+        "subjects": ["미호"],
+        "cues": ["라벤더", "라떼", "메뉴"],
+        "sourceSeqs": [70],
         "sources": [
           {
             "seq": 70,
@@ -6270,17 +5641,9 @@
         "kind": "event",
         "content": "하린은 며칠 뒤 그림 작업을 잠시 내려놓고 쉬기 위해 달무리 찻집에 방문했다.",
         "importance": 3,
-        "subjects": [
-          "하린"
-        ],
-        "cues": [
-          "휴식",
-          "달무리",
-          "방문"
-        ],
-        "sourceSeqs": [
-          77
-        ],
+        "subjects": ["하린"],
+        "cues": ["휴식", "달무리", "방문"],
+        "sourceSeqs": [77],
         "sources": [
           {
             "seq": 77,
@@ -6294,17 +5657,9 @@
         "kind": "promise",
         "content": "미호는 첫눈이 오는 날 가게에 오는 손님들에게 쿠키를 하나씩 무료로 제공한다고 말했다.",
         "importance": 4,
-        "subjects": [
-          "미호"
-        ],
-        "cues": [
-          "첫눈",
-          "쿠키",
-          "약속"
-        ],
-        "sourceSeqs": [
-          74
-        ],
+        "subjects": ["미호"],
+        "cues": ["첫눈", "쿠키", "약속"],
+        "sourceSeqs": [74],
         "sources": [
           {
             "seq": 74,
@@ -6318,17 +5673,9 @@
         "kind": "fact",
         "content": "미호의 반려묘 모카는 첫눈을 보면 엄청 신나 하며 창문에 붙어 떨어지지 않는다.",
         "importance": 3,
-        "subjects": [
-          "모카"
-        ],
-        "cues": [
-          "모카",
-          "첫눈",
-          "창문"
-        ],
-        "sourceSeqs": [
-          76
-        ],
+        "subjects": ["모카"],
+        "cues": ["모카", "첫눈", "창문"],
+        "sourceSeqs": [76],
         "sources": [
           {
             "seq": 76,
@@ -6342,18 +5689,9 @@
         "kind": "event",
         "content": "하린은 다른 날 다시 달무리 찻집에 방문하여 미호에게 가게 뒷마당의 동백꽃 봉오리가 맺혔는지 물었다.",
         "importance": 3,
-        "subjects": [
-          "미호",
-          "하린"
-        ],
-        "cues": [
-          "동백꽃",
-          "뒷마당",
-          "봉오리"
-        ],
-        "sourceSeqs": [
-          85
-        ],
+        "subjects": ["미호", "하린"],
+        "cues": ["동백꽃", "뒷마당", "봉오리"],
+        "sourceSeqs": [85],
         "sources": [
           {
             "seq": 85,
@@ -6367,22 +5705,9 @@
         "kind": "promise",
         "content": "하린은 미호와 함께 12월 중순쯤 필 동백꽃 사진을 찍으러 오기로 약속했고, 미호는 그때 가장 잘 핀 꽃 하나를 골라 두기로 했다.",
         "importance": 4,
-        "subjects": [
-          "달무리",
-          "미호",
-          "하린"
-        ],
-        "cues": [
-          "동백꽃",
-          "사진",
-          "약속",
-          "꽃"
-        ],
-        "sourceSeqs": [
-          86,
-          87,
-          88
-        ],
+        "subjects": ["달무리", "미호", "하린"],
+        "cues": ["동백꽃", "사진", "약속", "꽃"],
+        "sourceSeqs": [86, 87, 88],
         "sources": [
           {
             "seq": 86,
@@ -6406,19 +5731,9 @@
         "kind": "event",
         "content": "하린은 어제 동네에 새로 생긴 빵집에 갔으나 줄이 너무 길어 유명한 소금빵을 사지 못했다.",
         "importance": 3,
-        "subjects": [
-          "하린"
-        ],
-        "cues": [
-          "빵집",
-          "소금빵",
-          "줄"
-        ],
-        "sourceSeqs": [
-          89,
-          90,
-          91
-        ],
+        "subjects": ["하린"],
+        "cues": ["빵집", "소금빵", "줄"],
+        "sourceSeqs": [89, 90, 91],
         "sources": [
           {
             "seq": 89,
@@ -6442,17 +5757,9 @@
         "kind": "fact",
         "content": "달무리 찻집 골목에 크리스마스 장식이 달리기 시작했다.",
         "importance": 3,
-        "subjects": [
-          "달무리"
-        ],
-        "cues": [
-          "크리스마스",
-          "장식",
-          "골목"
-        ],
-        "sourceSeqs": [
-          97
-        ],
+        "subjects": ["달무리"],
+        "cues": ["크리스마스", "장식", "골목"],
+        "sourceSeqs": [97],
         "sources": [
           {
             "seq": 97,
@@ -6466,18 +5773,9 @@
         "kind": "fact",
         "content": "미호는 쉬는 날에 찻잎을 고르러 다니거나 모카와 함께 뒹굴거리며 보낸다.",
         "importance": 3,
-        "subjects": [
-          "미호"
-        ],
-        "cues": [
-          "휴일",
-          "쉬는날",
-          "찻잎",
-          "모카"
-        ],
-        "sourceSeqs": [
-          94
-        ],
+        "subjects": ["미호"],
+        "cues": ["휴일", "쉬는날", "찻잎", "모카"],
+        "sourceSeqs": [94],
         "sources": [
           {
             "seq": 94,
@@ -6491,18 +5789,9 @@
         "kind": "preference",
         "content": "하린은 원룸에 살며 고양이를 키우고 싶어 한다.",
         "importance": 3,
-        "subjects": [
-          "하린"
-        ],
-        "cues": [
-          "고양이",
-          "원룸",
-          "반려동물"
-        ],
-        "sourceSeqs": [
-          95,
-          96
-        ],
+        "subjects": ["하린"],
+        "cues": ["고양이", "원룸", "반려동물"],
+        "sourceSeqs": [95, 96],
         "sources": [
           {
             "seq": 95,
@@ -6521,19 +5810,9 @@
         "kind": "promise",
         "content": "하린은 다음에 금색 펜을 사 오기로 약속했다.",
         "importance": 3,
-        "subjects": [
-          "하린"
-        ],
-        "cues": [
-          "금색",
-          "펜",
-          "구매",
-          "약속"
-        ],
-        "sourceSeqs": [
-          102,
-          103
-        ],
+        "subjects": ["하린"],
+        "cues": ["금색", "펜", "구매", "약속"],
+        "sourceSeqs": [102, 103],
         "sources": [
           {
             "seq": 102,
@@ -6552,20 +5831,9 @@
         "kind": "promise",
         "content": "하린은 달무리 찻집의 크리스마스 트리 장식을 위해 그림으로 오너먼트를 직접 만들기로 약속했다.",
         "importance": 4,
-        "subjects": [
-          "미호",
-          "하린"
-        ],
-        "cues": [
-          "트리",
-          "오너먼트",
-          "그림",
-          "약속"
-        ],
-        "sourceSeqs": [
-          99,
-          100
-        ],
+        "subjects": ["미호", "하린"],
+        "cues": ["트리", "오너먼트", "그림", "약속"],
+        "sourceSeqs": [99, 100],
         "sources": [
           {
             "seq": 99,
@@ -6584,18 +5852,9 @@
         "kind": "fact",
         "content": "미호는 어머니가 좋아하시던 오래된 재즈 음악을 가게에 틀어 놓았다.",
         "importance": 3,
-        "subjects": [
-          "달무리",
-          "미호"
-        ],
-        "cues": [
-          "재즈",
-          "음악",
-          "어머니"
-        ],
-        "sourceSeqs": [
-          108
-        ],
+        "subjects": ["달무리", "미호"],
+        "cues": ["재즈", "음악", "어머니"],
+        "sourceSeqs": [108],
         "sources": [
           {
             "seq": 108,

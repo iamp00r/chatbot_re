@@ -64,6 +64,6 @@ Gemini Flash(채팅·채점)와 Flash-Lite(추출·요약).
 | `reports/v1-baseline.md` | A/B/C 기준선(extract-v2) | 전체 A 25% · B 49% · C 84%. 페르소나만 C 33% |
 | `reports/v1-baseline-extract-review.md` | 추출 검수 1회차(50개) | 정밀도 78% — 한 번뿐인 일 저장이 대부분 |
 | `reports/v2-reflection.md` | 성찰(CR)·말투 고정(CA) 비교 | 전체 C 81% · CR 83% · **CA 87%** → 말투 고정 채택, 성찰은 보류 |
-| `reports/v3-extract.md` | 추출 프롬프트 v3 | (아래 개발 일지 참고) |
+| `reports/v3-extract.md`, `v3-extract-extract-review.md` | 추출 프롬프트 v3(C·CA) | 전체 C 84% · CA 87%, 기억 70 → 53, 추출 정밀도 90% |
 
 자세한 해석은 개발 일지 `docs/작업기록/M2-E_수치로_증명.md`.
