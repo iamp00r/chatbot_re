@@ -35,7 +35,7 @@ describe("시나리오 파일", () => {
 
   it("문항 대사에 정답 낱말을 넣지 않는다(답을 암시하지 않게)", () => {
     const answers: Record<string, string[]> = {
-      allergy: ["복숭아"],
+      allergy: ["무화과", "복숭아"],
       "sea-glass": ["할머니"],
       "meteor-plan": ["유성", "전망대", "12일"],
       "key-now": ["목걸이", "서랍"],
