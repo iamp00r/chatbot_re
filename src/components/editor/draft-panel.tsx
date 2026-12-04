@@ -101,13 +101,13 @@ export function DraftPanel<T>({
           disabled={pending || over || empty || blockedReason !== null}
           onClick={onClick}
         >
-          {pending ? "만드는 중…" : done ? "다시 만들기" : "AI로 초안 만들기"}
+          {pending ? "채우는 중…" : done ? "다시 채우기" : "AI로 채우기"}
         </Button>
         {blockedReason ? (
           <span className="text-xs text-muted-foreground">{blockedReason}</span>
         ) : pending ? (
           <span role="status" className="text-xs text-muted-foreground">
-            10~20초쯤 걸려요.
+            10초쯤 걸려요.
           </span>
         ) : done ? (
           <span role="status" className="text-xs text-muted-foreground">
