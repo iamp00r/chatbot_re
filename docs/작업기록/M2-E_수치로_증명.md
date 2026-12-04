@@ -2,7 +2,7 @@
 
 | PR | 이슈 | 완료일 | 주요 파일 |
 |---|---|---|---|
-| #PR | #82 | 2026-12-04 | `eval/run.ts`, `eval/lib/*`, `eval/scenarios/*.yaml`, `eval/reports/*`, `src/lib/memory/prompts/extract.ts`(v3), `src/lib/chat/prompt-builder.ts`(말투 고정), `src/lib/memory/reflect.ts`(실험) |
+| #83 | #82 | 2026-12-04 | `eval/run.ts`, `eval/lib/*`, `eval/scenarios/*.yaml`, `eval/reports/*`, `src/lib/memory/prompts/extract.ts`(v3), `src/lib/chat/prompt-builder.ts`(말투 고정), `src/lib/memory/reflect.ts`(실험) |
 
 백로그 M2-12(평가 하네스 v1), M2-13(추출 튜닝 1회차), M2-18(장 요약, 측정 뒤), M2-20(성찰, 측정 뒤). 명세 `docs/02` §11 "M2 묶음 E 구현"·"측정 결과", 사용법 `eval/README.md`.
 
