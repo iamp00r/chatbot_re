@@ -97,6 +97,10 @@ async function resolveModel(ctx: CallContext): Promise<ResolvedModel> {
     return { model: ctx.model, modelId: ctx.modelId ?? modelLabel(ctx.model) };
   }
   // E2E 전용 가짜 모델(실제 공급사를 부르지 않는다). 운영에서는 이 환경 변수를 넣지 않는다.
+  if (ctx.logPurpose === "draft" && isFakeLlmEnabled()) {
+    const { fakeDraftModel } = await import("./fake");
+    return { model: fakeDraftModel(), modelId: FAKE_MODEL_ID };
+  }
   if (ctx.purpose === "chat" && isFakeLlmEnabled()) {
     const { fakeChatModel } = await import("./fake");
     // 고른 모델이 있으면 로그에 함께 남긴다(`fake:e2e@anthropic:…`) — E2E가 모델 선택이 끝까지 전달되는지 본다(M1-15)

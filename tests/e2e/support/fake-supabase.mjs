@@ -28,7 +28,8 @@
 // - POST   /rest/v1/rpc/set_node_layout : 그래프에서 끌어 옮긴 위치(M2-9, 잠그지 않음)
 // - POST   /rest/v1/rpc/set_room_summary · unlock_room_summary : 줄거리 고치기(잠금)·잠금 풀기(M2-4)
 // - POST   /__e2e/generation_logs : E2E 전용. 가짜 모델 호출의 로그(src/lib/llm/fake-log.ts). 실제 DB에서는 서버 Drizzle이 쓴다
-// - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품만(함수 흉내)
+// - POST   /rest/v1/rpc/shared_story : 내 작품·링크 공유 작품·기본 작품만(함수 흉내)
+// - 기본(공식) 작품·캐릭터(owner_id null, M2.5-1)는 처음부터 들어 있다. 누구나 읽고 대화를 시작, 아무도 못 고침
 // - /rest/v1/model_comparisons · comparison_turns · comparison_replies : 모델 비교(M1-13). 내 것만,
 //   공개(revealed_at) 뒤에는 점수·턴을 막는다(RLS 흉내). GET·POST·PATCH·DELETE, eq·in·is.null 필터
 // - POST   /storage/v1/object/avatars/<경로> : 업로드(첫 폴더가 본인 id여야 함 — 저장소 정책 흉내)
@@ -39,6 +40,8 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 
 import { createFakeMemory } from "./fake-memory.mjs";
+// 기본(공식) 작품 원본(M2.5-1). Node 22.18+는 타입만 있는 TS를 바로 읽는다(타입 제거)
+import { OFFICIAL_CHARACTERS, OFFICIAL_STORIES } from "../../../src/lib/official/content.ts";
 
 const PORT = Number(process.env.FAKE_SUPABASE_PORT ?? 54399);
 export const FAKE_SIGNATURE = "fake-signature";
@@ -103,6 +106,49 @@ let comparisonTurns = [];
 /** @type {Record<string, unknown>[]} */
 let comparisonReplies = [];
 
+// 기본(공식) 작품·캐릭터: 마이그레이션 20261204000002_official_stories.sql과 같은 내용
+for (const c of OFFICIAL_CHARACTERS) {
+  characters.set(c.id, {
+    id: c.id,
+    owner_id: null,
+    name: c.name,
+    tagline: c.tagline,
+    avatar_url: null,
+    appearance: c.appearance,
+    personality: c.personality,
+    speech_style: c.speechStyle,
+    background: c.background,
+    rules: c.rules,
+    example_dialogues: c.exampleDialogues,
+    visibility: "public",
+    review_status: "approved",
+    created_at: "2026-12-04T00:00:00.000Z",
+    updated_at: "2026-12-04T00:00:00.000Z",
+  });
+}
+for (const st of OFFICIAL_STORIES) {
+  stories.set(st.id, {
+    id: st.id,
+    owner_id: null,
+    title: st.title,
+    description: st.description,
+    world_setting: st.worldSetting,
+    scenario: st.scenario,
+    intro: st.intro,
+    tags: st.tags,
+    visibility: "public",
+    review_status: "approved",
+    created_at: "2026-12-04T00:00:00.000Z",
+    updated_at: "2026-12-04T00:00:00.000Z",
+  });
+  storyCharacters.push({
+    story_id: st.id,
+    character_id: st.characterId,
+    position: 0,
+    relationship: st.relationship,
+  });
+}
+
 const PNG_1PX = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
   "base64",
@@ -152,10 +198,16 @@ async function handleCharacters(req, res, url, claims) {
     [...characters.values()].filter(
       (c) => c.owner_id === claims.sub && matchesFilters(c, url.searchParams),
     );
+  // 읽기는 내 것 + 기본(공식, owner_id null)
+  const readable = () =>
+    [...characters.values()].filter(
+      (c) =>
+        (c.owner_id === claims.sub || c.owner_id === null) && matchesFilters(c, url.searchParams),
+    );
   const returnRows = req.headers.prefer?.includes("return=representation");
 
   if (req.method === "GET") {
-    const rows = own();
+    const rows = readable();
     const order = url.searchParams.get("order");
     if (order) {
       const [col, dir] = order.split(".");
@@ -237,11 +289,17 @@ async function handleStories(req, res, url, claims) {
     [...stories.values()].filter(
       (s) => s.owner_id === claims.sub && matchesFilters(s, url.searchParams),
     );
+  // 읽기는 내 것 + 기본(공식, owner_id null)
+  const readable = () =>
+    [...stories.values()].filter(
+      (s) =>
+        (s.owner_id === claims.sub || s.owner_id === null) && matchesFilters(s, url.searchParams),
+    );
   const returnRows = req.headers.prefer?.includes("return=representation");
   const select = url.searchParams.get("select");
 
   if (req.method === "GET") {
-    const rows = sortRows(own(), url.searchParams.get("order"));
+    const rows = sortRows(readable(), url.searchParams.get("order"));
     return sendRows(
       req,
       res,
@@ -377,7 +435,7 @@ function parseIntro(raw) {
 async function handleStartRoom(req, res, claims) {
   const body = await readBody(req);
   const story = stories.get(body?.p_story_id);
-  if (!story || story.owner_id !== claims.sub) {
+  if (!story || (story.owner_id !== claims.sub && story.owner_id !== null)) {
     return send(res, 400, { code: "P0002", message: "작품을 찾을 수 없습니다" });
   }
   let personaId = body?.p_persona_id ?? null;
@@ -881,6 +939,7 @@ async function handleVariants(req, res, url, claims) {
 
 async function handleStoryCharacters(req, res, url, claims) {
   const ownsStory = (id) => stories.get(id)?.owner_id === claims.sub;
+  const readsStory = (id) => ownsStory(id) || stories.get(id)?.owner_id === null;
   const ownsCharacter = (id) => characters.get(id)?.owner_id === claims.sub;
 
   if (req.method === "POST") {
@@ -918,7 +977,7 @@ async function handleStoryCharacters(req, res, url, claims) {
     return sendRows(
       req,
       res,
-      storyCharacters.filter((l) => ownsStory(l.story_id) && matchesFilters(l, url.searchParams)),
+      storyCharacters.filter((l) => readsStory(l.story_id) && matchesFilters(l, url.searchParams)),
     );
   }
 }
@@ -926,7 +985,9 @@ async function handleStoryCharacters(req, res, url, claims) {
 async function handleSharedStory(req, res, claims) {
   const body = await readBody(req);
   const s = stories.get(body?.p_story_id);
-  if (!s || (s.owner_id !== claims.sub && s.visibility !== "unlisted")) return send(res, 200, null);
+  if (!s || (s.owner_id !== claims.sub && s.owner_id !== null && s.visibility !== "unlisted")) {
+    return send(res, 200, null);
+  }
   const chars = storyCharacters
     .filter((l) => l.story_id === s.id)
     .map((l) => characters.get(l.character_id))
@@ -945,7 +1006,8 @@ async function handleSharedStory(req, res, claims) {
     tags: s.tags ?? [],
     visibility: s.visibility,
     is_owner: s.owner_id === claims.sub,
-    owner_nickname: profiles.get(s.owner_id)?.nickname ?? "",
+    is_official: s.owner_id === null,
+    owner_nickname: s.owner_id === null ? null : (profiles.get(s.owner_id)?.nickname ?? ""),
     characters: chars,
   });
 }

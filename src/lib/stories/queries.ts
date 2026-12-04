@@ -8,7 +8,7 @@ import type { StoryFormValues, StoryVisibility } from "./fields";
 
 /**
  * 작품 읽기. Supabase 서버 클라이언트(사용자 JWT)로 읽으므로 RLS가 적용된다.
- * - 내 작품 목록·수정: 테이블을 owner_id 조건으로 읽는다.
+ * - 내 작품 목록·수정: 테이블을 owner_id 조건으로 읽는다. 기본(공식) 작품은 owner_id is null.
  * - 작품 보기(공유 링크): public.shared_story(id) 함수. 남의 링크 공유 작품은 테이블 RLS로는 안 보이고
  *   이 함수로 id 하나씩만 열린다(목록으로 훑기 방지). 표시용 칸만 돌려준다.
  */
@@ -41,29 +41,48 @@ function toVisibility(v: string): StoryVisibility {
   return v === "unlisted" ? "unlisted" : "private";
 }
 
+const SUMMARY_COLUMNS =
+  "id, title, description, tags, visibility, updated_at, story_characters(characters(id, name, avatar_url))";
+
 export async function listMyStories(userId: string): Promise<StorySummary[]> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("stories")
-    .select(
-      "id, title, description, tags, visibility, updated_at, story_characters(characters(id, name, avatar_url))",
-    )
+    .select(SUMMARY_COLUMNS)
     .eq("owner_id", userId)
     .order("updated_at", { ascending: false })
     .overrideTypes<SummaryRow[], { merge: false }>();
   if (error) throw new Error(`작품 목록을 읽지 못했습니다: ${error.message}`);
-  return (data ?? []).map((r) => {
-    const c = r.story_characters?.[0]?.characters ?? null;
-    return {
-      id: r.id,
-      title: r.title,
-      description: r.description,
-      tags: r.tags ?? [],
-      visibility: toVisibility(r.visibility),
-      character: c ? { id: c.id, name: c.name, avatarUrl: c.avatar_url } : null,
-      updatedAt: r.updated_at,
-    };
-  });
+  return (data ?? []).map(toSummary);
+}
+
+/**
+ * 기본(공식) 작품(M2.5-1): owner_id가 비어 있는 작품. 모든 사용자에게 보이고 대화를 시작할 수 있다.
+ * id 순서(시드에서 정한 순서, `src/lib/official/content.ts`) — 같은 마이그레이션에서 들어가 만든 시각이 같다.
+ */
+export async function listOfficialStories(): Promise<StorySummary[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("stories")
+    .select(SUMMARY_COLUMNS)
+    .is("owner_id", null)
+    .order("id", { ascending: true })
+    .overrideTypes<SummaryRow[], { merge: false }>();
+  if (error) throw new Error(`기본 작품을 읽지 못했습니다: ${error.message}`);
+  return (data ?? []).map(toSummary);
+}
+
+function toSummary(r: SummaryRow): StorySummary {
+  const c = r.story_characters?.[0]?.characters ?? null;
+  return {
+    id: r.id,
+    title: r.title,
+    description: r.description,
+    tags: r.tags ?? [],
+    visibility: toVisibility(r.visibility),
+    character: c ? { id: c.id, name: c.name, avatarUrl: c.avatar_url } : null,
+    updatedAt: r.updated_at,
+  };
 }
 
 export type StoryDetail = StoryFormValues & { id: string; updatedAt: string | null };
@@ -144,7 +163,10 @@ export type SharedStory = {
   tags: string[];
   visibility: StoryVisibility;
   isOwner: boolean;
-  ownerNickname: string;
+  /** 기본(공식) 작품: 누구나 대화를 시작, 아무도 못 고침(M2.5-1) */
+  isOfficial: boolean;
+  /** 공식 작품은 만든 사람이 없어 null */
+  ownerNickname: string | null;
   characters: (CharacterRef & { tagline: string | null })[];
 };
 
@@ -156,7 +178,8 @@ type SharedRow = {
   tags: string[];
   visibility: string;
   is_owner: boolean;
-  owner_nickname: string;
+  is_official?: boolean;
+  owner_nickname: string | null;
   characters: { id: string; name: string; tagline: string | null; avatar_url: string | null }[];
 };
 
@@ -176,6 +199,7 @@ export async function getSharedStory(id: string): Promise<SharedStory | null> {
     tags: row.tags ?? [],
     visibility: toVisibility(row.visibility),
     isOwner: row.is_owner,
+    isOfficial: row.is_official === true,
     ownerNickname: row.owner_nickname,
     characters: (row.characters ?? []).map((c) => ({
       id: c.id,

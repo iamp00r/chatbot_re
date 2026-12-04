@@ -21,8 +21,10 @@ export const metadata: Metadata = { title: "작품 · Loom" };
 
 /**
  * 작품 보기. 내 작품이면 수정·공유 안내를, 남의 링크 공유 작품이면 표시용 정보만 보여 준다.
- * "대화 시작"(M1-4)은 내 작품에만 있다. 링크 공유 작품으로 남이 대화하는 것은 아직 열지 않았다
+ * "대화 시작"(M1-4)은 내 작품과 기본(공식) 작품(M2.5-1)에 있다. 기본 작품은 수정·원작 기억 버튼이 없다(DB도 막음).
+ * 링크 공유 작품으로 남이 대화하는 것은 아직 열지 않았다
  * (남의 작품의 프롬프트용 칸이 프롬프트 검사기로 보이게 되는 문제, docs/작업기록/M1-4 참고).
+ * 기본 작품은 숨길 설정이 없어(모두에게 같은 튜토리얼) 이 문제가 없다.
  */
 export default function StoryPage({ params }: PageProps<"/stories/[id]">) {
   return (
@@ -44,7 +46,9 @@ async function StoryView({ params }: { params: Promise<{ id: string }> }) {
   // 인트로는 줄 단위(내레이션 / 나 / 캐릭터). 캐릭터 줄의 이름은 등장 캐릭터(MVP 1명)
   const introLines = parseExampleDialogue(story.intro);
   const charName = story.characters[0]?.name ?? "캐릭터";
-  const [personas, rooms] = story.isOwner
+  // 대화를 시작할 수 있는 작품: 내 작품, 기본 작품
+  const canStart = story.isOwner || story.isOfficial;
+  const [personas, rooms] = canStart
     ? await Promise.all([listMyPersonas(user.id), listMyRoomsForStory(user.id, story.id)])
     : [[], []];
 
@@ -74,8 +78,14 @@ async function StoryView({ params }: { params: Promise<{ id: string }> }) {
           )}
         </div>
         <p className="text-sm text-muted-foreground">
-          만든 사람 {story.ownerNickname}
-          {story.isOwner && ` · ${VISIBILITY_LABELS[story.visibility]}`}
+          {story.isOfficial ? (
+            "기본 작품 · 누구나 대화할 수 있어요. 설정은 바꿀 수 없어요."
+          ) : (
+            <>
+              만든 사람 {story.ownerNickname}
+              {story.isOwner && ` · ${VISIBILITY_LABELS[story.visibility]}`}
+            </>
+          )}
         </p>
         {story.tags.length > 0 && (
           <ul className="flex flex-wrap gap-2" aria-label="태그">
@@ -88,7 +98,7 @@ async function StoryView({ params }: { params: Promise<{ id: string }> }) {
         )}
       </header>
 
-      {story.isOwner ? (
+      {canStart ? (
         <StartRoomForm
           storyId={story.id}
           personas={personas}

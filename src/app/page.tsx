@@ -7,13 +7,14 @@ import { RefreshOnReturn } from "@/components/rooms/refresh-on-return";
 import { RoomList } from "@/components/rooms/room-list";
 import { requireProfile } from "@/lib/auth/dal";
 import { listMyRooms } from "@/lib/rooms/queries";
-import { listMyStories } from "@/lib/stories/queries";
+import { listMyStories, listOfficialStories, type StorySummary } from "@/lib/stories/queries";
 
 /** 홈의 "최근 대화"에 보일 방 수. 전체는 /rooms */
 const RECENT_ROOMS = 3;
 
 /**
- * 홈(F-EX-1): 인사·메뉴, 최근 대화(M1-11, 방 3개), 내 작품(최근에 고친 순). 공개 작품 목록은 공개 기능이 생기면 붙인다.
+ * 홈(F-EX-1): 인사·메뉴, 최근 대화(M1-11, 방 3개), 기본 작품(M2.5-1, 모두에게 같은 작품), 내 작품(최근에 고친 순).
+ * 공개 작품 목록은 공개 기능이 생기면 붙인다.
  */
 export default function Home() {
   return (
@@ -31,6 +32,7 @@ export default function Home() {
         {/* 채팅방에서 뒤로 가기로 돌아오면 최근 대화를 새로 읽는다(M1-11 검수) */}
         <RefreshOnReturn />
         <RecentRooms />
+        <OfficialStories />
         <MyStories />
       </Suspense>
     </main>
@@ -94,6 +96,26 @@ async function RecentRooms() {
   );
 }
 
+async function OfficialStories() {
+  await requireProfile();
+  const stories = await listOfficialStories();
+  if (stories.length === 0) return null;
+
+  return (
+    <section className="flex flex-col gap-4" aria-labelledby="home-official-stories">
+      <div className="flex flex-col gap-1">
+        <h2 id="home-official-stories" className="text-lg font-semibold">
+          기본 작품
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          캐릭터를 만들지 않아도 바로 대화해 볼 수 있어요.
+        </p>
+      </div>
+      <StoryCards stories={stories} />
+    </section>
+  );
+}
+
 async function MyStories() {
   const { user } = await requireProfile();
   const stories = await listMyStories(user.id);
@@ -113,34 +135,40 @@ async function MyStories() {
           아직 작품이 없어요. 캐릭터를 만들고 작품을 만들면 여기서 바로 대화를 시작할 수 있어요.
         </p>
       ) : (
-        <ul className="grid gap-3 sm:grid-cols-2">
-          {stories.map((s) => (
-            <li key={s.id}>
-              <Link
-                href={`/stories/${s.id}`}
-                className="flex h-full items-center gap-3 rounded-lg border p-4 hover:bg-accent"
-              >
-                <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-full border bg-muted text-sm text-muted-foreground">
-                  {s.character?.avatarUrl ? (
-                    // Supabase Storage 공개 주소. 프로젝트 주소가 환경마다 달라 next/image 대신 img
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={s.character.avatarUrl} alt="" className="size-full object-cover" />
-                  ) : (
-                    (s.character?.name.slice(0, 1) ?? "?")
-                  )}
-                </span>
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate font-medium">{s.title}</span>
-                  <span className="truncate text-sm text-muted-foreground">
-                    {s.character?.name ?? "등장인물 없음"}
-                    {s.description ? ` · ${s.description}` : ""}
-                  </span>
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <StoryCards stories={stories} />
       )}
     </section>
+  );
+}
+
+function StoryCards({ stories }: { stories: StorySummary[] }) {
+  return (
+    <ul className="grid gap-3 sm:grid-cols-2">
+      {stories.map((s) => (
+        <li key={s.id}>
+          <Link
+            href={`/stories/${s.id}`}
+            className="flex h-full items-center gap-3 rounded-lg border p-4 hover:bg-accent"
+          >
+            <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-full border bg-muted text-sm text-muted-foreground">
+              {s.character?.avatarUrl ? (
+                // Supabase Storage 공개 주소. 프로젝트 주소가 환경마다 달라 next/image 대신 img
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={s.character.avatarUrl} alt="" className="size-full object-cover" />
+              ) : (
+                (s.character?.name.slice(0, 1) ?? "?")
+              )}
+            </span>
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate font-medium">{s.title}</span>
+              <span className="truncate text-sm text-muted-foreground">
+                {s.character?.name ?? "등장인물 없음"}
+                {s.description ? ` · ${s.description}` : ""}
+              </span>
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }

@@ -49,9 +49,8 @@ export const profiles = pgTable("profiles", {
 // ───────────── 캐릭터 ─────────────
 export const characters = pgTable("characters", {
   id: uuid("id").primaryKey().defaultRandom(),
-  ownerId: uuid("owner_id")
-    .notNull()
-    .references(() => profiles.id, { onDelete: "cascade" }),
+  // null = 기본(공식) 캐릭터(M2.5-1, 누구나 읽기만)
+  ownerId: uuid("owner_id").references(() => profiles.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   tagline: text("tagline"),
   avatarUrl: text("avatar_url"),
@@ -75,9 +74,8 @@ export const characters = pgTable("characters", {
 // ───────────── 작품 ─────────────
 export const stories = pgTable("stories", {
   id: uuid("id").primaryKey().defaultRandom(),
-  ownerId: uuid("owner_id")
-    .notNull()
-    .references(() => profiles.id, { onDelete: "cascade" }),
+  // null = 기본(공식) 작품(M2.5-1, 누구나 대화 시작, 아무도 못 고침)
+  ownerId: uuid("owner_id").references(() => profiles.id, { onDelete: "cascade" }),
   title: text("title").notNull(),
   description: text("description"),
   worldSetting: text("world_setting"),
