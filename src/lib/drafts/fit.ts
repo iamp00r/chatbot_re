@@ -1,7 +1,4 @@
-import {
-  serializeExampleDialogue,
-  type DialogueLine,
-} from "@/lib/characters/example-dialogue";
+import { serializeExampleDialogue, type DialogueLine } from "@/lib/characters/example-dialogue";
 import { countChars, normalizeText } from "@/lib/characters/fields";
 
 /**

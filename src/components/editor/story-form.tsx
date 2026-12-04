@@ -2,6 +2,7 @@
 
 import { useActionState, useId, useLayoutEffect, useState, useTransition } from "react";
 
+import { draftStory } from "@/app/drafts/actions";
 import { saveStory, type StoryFormState } from "@/app/stories/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +32,7 @@ import {
 import { findIntroOverlap } from "@/lib/stories/intro-overlap";
 import { cn } from "@/lib/utils";
 
+import { DraftPanel } from "./draft-panel";
 import { ExampleDialogueEditor } from "./example-dialogue-editor";
 
 const initialState: StoryFormState = { error: null, fieldErrors: {} };
@@ -156,6 +158,15 @@ export function StoryForm({ storyId, initial, characters }: Props) {
     });
   }
 
+  /** AI 초안(M2.5-3)을 폼에 채운다. 등장 캐릭터·공개 범위는 그대로, 저장은 사용자가 한다 */
+  function applyDraft(draft: Record<StoryTextKey | "tags", string>) {
+    setValues((v) => ({ ...v, ...draft }));
+    const parsed = parseExampleDialogue(draft.intro);
+    setLines(parsed.length > 0 ? parsed : STARTER_LINES);
+    setEditedSinceSubmit(new Set([...STORY_TEXT_KEYS, "tags"]));
+    setClientErrors({});
+  }
+
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const missing: StoryFieldErrors = {};
@@ -229,6 +240,20 @@ export function StoryForm({ storyId, initial, characters }: Props) {
           </p>
         )}
       </fieldset>
+
+      {/* 새 작품에만: 고른 캐릭터에 맞춰 작품 칸을 채운다(등장 캐릭터는 그대로) */}
+      {!storyId && (
+        <DraftPanel
+          idPrefix={uid}
+          title="AI로 초안 만들기"
+          hint="고른 캐릭터에 맞춰 AI가 제목·세계관·시작 상황·관계·인트로·태그를 채워요(이미 적은 칸도 바뀌어요). 원하는 이야기를 적으면 반영하고, 비워 두면 캐릭터에 어울리게 지어요."
+          placeholder="예: 비 오는 날 우연히 다시 만난 소꿉친구. 잔잔한 일상물."
+          ideaOptional
+          blockedReason={selected ? null : "등장 캐릭터를 먼저 골라 주세요."}
+          run={(idea) => draftStory(values.characterId, idea)}
+          onApply={applyDraft}
+        />
+      )}
 
       {selected && (
         <section className="flex flex-col gap-6">

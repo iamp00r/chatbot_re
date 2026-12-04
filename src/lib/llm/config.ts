@@ -20,13 +20,7 @@ export type ModelPurpose = (typeof MODEL_PURPOSES)[number];
  * `draft`는 AI 캐릭터·작품 초안(M2.5-2·3) — 모델은 채팅과 같다(`purpose: "chat"`, 새 환경 변수 없음).
  */
 export type LogPurpose =
-  | ModelPurpose
-  | "moderate"
-  | "test"
-  | "compare"
-  | "eval"
-  | "reflect"
-  | "draft";
+  ModelPurpose | "moderate" | "test" | "compare" | "eval" | "reflect" | "draft";
 
 /** "공급사:모델명" 형식의 모델 ID */
 export type ModelId = `${ProviderId}:${string}`;
