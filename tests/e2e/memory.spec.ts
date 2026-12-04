@@ -10,7 +10,7 @@ import { FAKE_SUPABASE_URL } from "./support/session";
  * 고정 기억·자동 추출은 /__e2e/memory_* 로 넣는다. 잠긴 항목은 자동 추출이 건드리지 않는다(제안도 없음 — 단위 테스트).
  */
 
-async function e2e(kind: "fixture" | "extract" | "big", body: Record<string, unknown>) {
+async function e2e(kind: "fixture" | "graph" | "extract" | "big", body: Record<string, unknown>) {
   const res = await fetch(`${FAKE_SUPABASE_URL}/__e2e/memory_${kind}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -328,6 +328,38 @@ test("기억 그래프: 점·관계 라벨, 누르면 패널, 끌어 옮긴 자�
   // 자동 배치로 되돌리면 위치가 지워진다(버튼이 다시 꺼짐)
   await reset.click();
   await expect(reset).toBeDisabled();
+});
+
+test("기억 그래프: 같은 기억에 함께 나온 점은 연한 선, 패널에 함께 나온 것·관계 변화", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const { roomId } = await seedRoom(page, context, baseURL!, { nickname: "손님" });
+  await e2e("graph", { room_id: roomId });
+  await openMemory(page);
+  await tab(page, "그래프").click();
+
+  const graph = page.getByTestId("memory-graph");
+  const point = (name: string) => graph.locator(".react-flow__node").filter({ hasText: name });
+  await expect(graph.locator(".react-flow__node")).toHaveCount(4);
+  // 리아·시계탑·모카가 한 기억에 함께 → 연한 선 3개. 대체된 관계(경계)는 그리지 않는다
+  await expect(graph.locator(".react-flow__edge-co")).toHaveCount(3);
+  await expect(graph.getByTestId("graph-edge-label")).toHaveText("단골 손님 +30");
+  await expect(page.getByText("같은 기억에 함께 나옴")).toBeVisible();
+
+  await point("시계탑").click();
+  const tower = page.getByRole("complementary", { name: "시계탑 자세히" });
+  await expect(tower.getByRole("region", { name: "함께 나온 것" })).toContainText("리아 · 기억 1");
+  await expect(tower.getByRole("region", { name: "함께 나온 것" })).toContainText("모카 · 기억 1");
+  await expect(tower).toContainText("리아는 시계탑 아래에서 모카를 주웠다");
+
+  await point("리아").click();
+  const ria = page.getByRole("complementary", { name: "리아 자세히" });
+  await expect(ria).toContainText("리아 → 손님: 단골 손님 (+30) · 3번 메시지부터");
+  await expect(ria.getByRole("list", { name: "관계 변화" })).toHaveText(
+    "이전: 경계 (-10) · 1~3번 메시지",
+  );
 });
 
 test("기억 그래프: 노드 200개도 모두 그리고, 끌어 옮길 수 있다", async ({

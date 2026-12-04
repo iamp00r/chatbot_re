@@ -128,4 +128,33 @@ begin
   raise notice 'ok  layout은 {x, y} 숫자만';
 end $$;
 
+-- 관계 변화 이력(20261204000001): room_memory_view 관계에 supersededBy·validFromSeq·validToSeq
+do $$
+declare
+  v_room uuid := (select id from t_room);
+  v_char uuid := (select id from public.mem_nodes where room_id = v_room and kind = 'character');
+  v_user uuid := (select id from public.mem_nodes where room_id = v_room and kind = 'user');
+  v_new uuid;
+  v_old uuid;
+  v_edges jsonb;
+begin
+  insert into public.mem_edges (room_id, src, dst, relation, affinity, origin, valid_from_seq)
+    values (v_room, v_char, v_user, '단골 손님', 30, 'auto', 3) returning id into v_new;
+  insert into public.mem_edges (room_id, src, dst, relation, affinity, origin, status,
+                                superseded_by, valid_from_seq, valid_to_seq)
+    values (v_room, v_char, v_user, '경계', -10, 'auto', 'superseded', v_new, 1, 3) returning id into v_old;
+  v_edges := public.room_memory_view(v_room) -> 'edges';
+  if not exists (select 1 from jsonb_array_elements(v_edges) e
+                  where e ->> 'id' = v_old::text and e ->> 'supersededBy' = v_new::text
+                    and (e ->> 'validFromSeq')::int = 1 and (e ->> 'validToSeq')::int = 3) then
+    raise exception 'FAIL 이전 관계 이력 %', v_edges;
+  end if;
+  if not exists (select 1 from jsonb_array_elements(v_edges) e
+                  where e ->> 'id' = v_new::text and e -> 'supersededBy' = 'null'::jsonb
+                    and (e ->> 'validFromSeq')::int = 3 and e -> 'validToSeq' = 'null'::jsonb) then
+    raise exception 'FAIL 현재 관계 이력 %', v_edges;
+  end if;
+  raise notice 'ok  room_memory_view 관계에 대체·유효 구간이 있다';
+end $$;
+
 rollback;

@@ -19,7 +19,11 @@ import {
  */
 
 export type LayoutNode = { id: string; kind: string; layout?: { x: number; y: number } | null };
-export type LayoutEdge = { src: string; dst: string };
+/**
+ * 관계 선. weight(0~1, 기본 1)로 당기는 힘을 줄이고, distance로 거리를 바꾼다.
+ * 같은 기억에 함께 나온 연한 선(graph-data `coOccurrence`)은 관계보다 약하게·멀리 당긴다.
+ */
+export type LayoutEdge = { src: string; dst: string; weight?: number; distance?: number };
 export type Point = { x: number; y: number };
 
 /** 관계로 이어진 두 점의 거리(px) */
@@ -32,6 +36,7 @@ export const COLLIDE_RADIUS = 62;
 export const TICKS = 300;
 
 type SimNode = SimulationNodeDatum & { id: string };
+type SimLink = SimulationLinkDatum<SimNode> & { weight: number; distance: number };
 
 /** 고정 씨앗 난수(LCG) — d3-force가 겹친 점을 떼어 놓을 때 쓰는 난수도 매번 같게 */
 function seeded(seed = 42): () => number {
@@ -72,17 +77,32 @@ export function layoutGraph(nodes: LayoutNode[], edges: LayoutEdge[]): Map<strin
       : { id: n.id, ...start.get(n.id)! },
   );
   const ids = new Set(nodes.map((n) => n.id));
-  const links: SimulationLinkDatum<SimNode>[] = edges
-    .filter((e) => e.src !== e.dst && ids.has(e.src) && ids.has(e.dst))
-    .map((e) => ({ source: e.src, target: e.dst }));
+  const valid = edges.filter((e) => e.src !== e.dst && ids.has(e.src) && ids.has(e.dst));
+  const links: SimLink[] = valid.map((e) => ({
+    source: e.src,
+    target: e.dst,
+    weight: Math.min(1, Math.max(0, e.weight ?? 1)),
+    distance: e.distance ?? LINK_DISTANCE,
+  }));
+  // d3 기본 강도(1 / 두 끝 중 작은 연결 수)에 weight를 곱한다 — 연결이 많은 점이 한쪽으로 쏠리지 않게
+  const degree = new Map<string, number>();
+  for (const e of valid) {
+    degree.set(e.src, (degree.get(e.src) ?? 0) + 1);
+    degree.set(e.dst, (degree.get(e.dst) ?? 0) + 1);
+  }
 
   const simulation = forceSimulation(sim)
     .randomSource(seeded())
     .force(
       "link",
-      forceLink<SimNode, SimulationLinkDatum<SimNode>>(links)
+      forceLink<SimNode, SimLink>(links)
         .id((d) => d.id)
-        .distance(LINK_DISTANCE),
+        .distance((l) => l.distance)
+        .strength((l) => {
+          const s = (l.source as SimNode).id;
+          const t = (l.target as SimNode).id;
+          return l.weight / Math.min(degree.get(s) ?? 1, degree.get(t) ?? 1);
+        }),
     )
     .force("charge", forceManyBody<SimNode>().strength(CHARGE).distanceMax(500))
     .force("collide", forceCollide<SimNode>(COLLIDE_RADIUS))

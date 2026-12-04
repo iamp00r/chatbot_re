@@ -23,12 +23,14 @@ import { useMemo, useState, useTransition } from "react";
 
 import { saveNodeLayout } from "@/app/rooms/memory-actions";
 import { Button } from "@/components/ui/button";
-import { layoutGraph } from "@/lib/memory/graph-layout";
+import { coOccurrence, edgeHistory, pairKey, seqRange, type CoPair } from "@/lib/memory/graph-data";
+import { layoutGraph, type LayoutEdge } from "@/lib/memory/graph-layout";
 import {
   formatAffinity,
   MEMORY_KIND_LABEL,
   NODE_KIND_LABEL,
   type MemoryView,
+  type MemoryViewEdge,
   type MemoryViewNode,
 } from "@/lib/memory/view";
 import { cn } from "@/lib/utils";
@@ -38,11 +40,15 @@ import { NodeForm, type NodeFormValue } from "./memory-forms";
 /**
  * 기억 그래프(M2-9, 묶음 D): 채팅방의 인물·장소(점)와 관계(선)를 옵시디언처럼 한눈에.
  * - 점 = 활성 노드(종류별 색), 선 = 활성 관계(화살표 방향, 관계 이름·호감도 라벨). 기억은 점을 누르면 옆 패널에.
+ * - 연한 점선 = 같은 기억에 함께 나온 점(공출현, 관계 선이 없는 짝만). 많이 함께 나올수록 굵고 가깝다.
+ * - 패널의 관계에는 변화 이력(대체된 이전 관계)을 함께 보인다.
  * - 처음 배치는 `layoutGraph`(d3-force). 끌어 옮긴 위치는 `mem_nodes.layout`에 저장(잠그지 않음) — 다음에도 그 자리.
  * - 패널에서 인물·장소를 고치면 표와 같이 잠긴다(같은 저장 함수).
  */
 
 const NODE_SIZE = 44;
+/** 함께 나온 기억 수 → 당기는 힘(0.25씩, 4개부터 관계와 같음) */
+const coWeight = (count: number) => Math.min(1, 0.25 * count);
 
 export const NODE_COLOR: Record<string, string> = {
   character: "bg-violet-500",
@@ -57,8 +63,8 @@ export const NODE_COLOR: Record<string, string> = {
 
 type PersonData = { name: string; kind: string; locked: boolean };
 type PersonNode = Node<PersonData, "person">;
-type RelData = { label: string; offset: number };
-type RelEdge = Edge<RelData, "rel">;
+type RelData = { label?: string; offset?: number; count?: number };
+type RelEdge = Edge<RelData, "rel" | "co">;
 
 function PersonNodeView({ data, selected }: NodeProps<PersonNode>) {
   const initial = [...data.name][0] ?? "?";
@@ -94,8 +100,8 @@ function PersonNodeView({ data, selected }: NodeProps<PersonNode>) {
   );
 }
 
-/** 점 가운데 → 가운데 직선. 서로 반대 방향 관계가 둘 다 있으면 옆으로 조금 벌린다. 화살표는 원 테두리에서 멈춘다 */
-function RelEdgeView({ id, source, target, data, markerEnd, style }: EdgeProps<RelEdge>) {
+/** 점 가운데 → 가운데 직선(원 테두리에서 멈춤). offset만큼 진행 방향의 오른쪽으로 벌린다 */
+function useCenterLine(source: string, target: string, off: number) {
   const s = useInternalNode(source);
   const t = useInternalNode(target);
   if (!s || !t) return null;
@@ -110,7 +116,6 @@ function RelEdgeView({ id, source, target, data, markerEnd, style }: EdgeProps<R
   const len = Math.hypot(dx, dy) || 1;
   const ux = dx / len;
   const uy = dy / len;
-  const off = data?.offset ?? 0;
   const ox = -uy * off;
   const oy = ux * off;
   const r = NODE_SIZE / 2 + 3;
@@ -118,9 +123,18 @@ function RelEdgeView({ id, source, target, data, markerEnd, style }: EdgeProps<R
   const sy = a.y + uy * r + oy;
   const tx = b.x - ux * r + ox;
   const ty = b.y - uy * r + oy;
-  const path = `M ${sx},${sy} L ${tx},${ty}`;
-  const lx = (sx + tx) / 2 + ox * 0.6;
-  const ly = (sy + ty) / 2 + oy * 0.6;
+  return {
+    path: `M ${sx},${sy} L ${tx},${ty}`,
+    lx: (sx + tx) / 2 + ox * 0.6,
+    ly: (sy + ty) / 2 + oy * 0.6,
+  };
+}
+
+/** 관계: 서로 반대 방향 관계가 둘 다 있으면 옆으로 조금 벌린다 */
+function RelEdgeView({ id, source, target, data, markerEnd, style }: EdgeProps<RelEdge>) {
+  const line = useCenterLine(source, target, data?.offset ?? 0);
+  if (!line) return null;
+  const { path, lx, ly } = line;
   return (
     <>
       <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} />
@@ -139,8 +153,27 @@ function RelEdgeView({ id, source, target, data, markerEnd, style }: EdgeProps<R
   );
 }
 
+/** 같은 기억에 함께 나옴: 이름표·화살표 없는 연한 점선, 함께 나온 기억이 많을수록 굵게 */
+function CoEdgeView({ id, source, target, data }: EdgeProps<RelEdge>) {
+  const line = useCenterLine(source, target, 0);
+  if (!line) return null;
+  const count = data?.count ?? 1;
+  return (
+    <BaseEdge
+      id={id}
+      path={line.path}
+      style={{
+        stroke: "var(--muted-foreground)",
+        strokeOpacity: 0.45,
+        strokeDasharray: "4 4",
+        strokeWidth: 1 + Math.min(count, 4) * 0.5,
+      }}
+    />
+  );
+}
+
 const nodeTypes = { person: PersonNodeView };
-const edgeTypes = { rel: RelEdgeView };
+const edgeTypes = { rel: RelEdgeView, co: CoEdgeView };
 
 type GraphProps = {
   roomId: string;
@@ -156,15 +189,22 @@ export function MemoryGraph(props: GraphProps) {
   const nodes = view.nodes.filter((n) => n.status === "active");
   const ids = new Set(nodes.map((n) => n.id));
   const edges = view.edges.filter((e) => e.status === "active" && ids.has(e.src) && ids.has(e.dst));
-  // 데이터(노드·위치·관계)가 바뀌면 캔버스를 새로 만든다 — 끌어 옮기는 동안의 위치는 캔버스가 들고 있다
+  const co = coOccurrence(view.memories, ids);
+  // 관계 선이 이미 있는 짝은 관계 선만 그린다
+  const related = new Set(edges.map((e) => pairKey(e.src, e.dst)));
+  const coDrawn = co.filter((p) => !related.has(pairKey(p.a, p.b)));
+  // 데이터(노드·위치·관계·함께 나온 짝)가 바뀌면 캔버스를 새로 만든다 — 끌어 옮기는 동안의 위치는 캔버스가 들고 있다
   const signature = JSON.stringify([
     nodes.map((n) => [n.id, n.name, n.kind, n.locked, n.layout ?? null]),
     edges.map((e) => [e.id, e.src, e.dst, e.relation, e.affinity]),
+    coDrawn.map((p) => [p.a, p.b, p.count]),
   ]);
   if (nodes.length === 0) {
     return <p className="text-sm text-muted-foreground">아직 그릴 인물이 없어요.</p>;
   }
-  return <GraphCanvas key={signature} {...props} nodes={nodes} edges={edges} />;
+  return (
+    <GraphCanvas key={signature} {...props} nodes={nodes} edges={edges} co={coDrawn} coAll={co} />
+  );
 }
 
 function GraphCanvas({
@@ -174,11 +214,24 @@ function GraphCanvas({
   refresh,
   nodes: viewNodes,
   edges: viewEdges,
-}: GraphProps & { nodes: MemoryViewNode[]; edges: MemoryView["edges"] }) {
+  co,
+  coAll,
+}: GraphProps & {
+  nodes: MemoryViewNode[];
+  edges: MemoryViewEdge[];
+  /** 그릴 함께 나온 짝(관계 선이 없는 것) */
+  co: CoPair[];
+  /** 패널용 — 관계 선이 있는 짝도 포함 */
+  coAll: CoPair[];
+}) {
   const initialNodes = useMemo<PersonNode[]>(() => {
+    const layoutEdges: LayoutEdge[] = [
+      ...viewEdges,
+      ...co.map((p) => ({ src: p.a, dst: p.b, weight: coWeight(p.count) })),
+    ];
     const pos = layoutGraph(
       viewNodes.map((n) => ({ id: n.id, kind: n.kind, layout: n.layout ?? null })),
-      viewEdges,
+      layoutEdges,
     );
     return viewNodes.map((n) => ({
       id: n.id,
@@ -187,10 +240,19 @@ function GraphCanvas({
       ariaLabel: `${NODE_KIND_LABEL[n.kind] ?? n.kind} ${n.name}`,
       data: { name: n.name, kind: n.kind, locked: n.locked },
     }));
-  }, [viewNodes, viewEdges]);
+  }, [viewNodes, viewEdges, co]);
   const edges = useMemo<RelEdge[]>(() => {
     const pairs = new Set(viewEdges.map((e) => `${e.src}>${e.dst}`));
-    return viewEdges.map((e) => {
+    // 연한 선을 먼저(아래에) 그린다
+    const coEdges: RelEdge[] = co.map((p) => ({
+      id: `co:${p.a}:${p.b}`,
+      type: "co",
+      source: p.a,
+      target: p.b,
+      selectable: false,
+      data: { count: p.count },
+    }));
+    const relEdges: RelEdge[] = viewEdges.map((e) => {
       const aff = formatAffinity(e.affinity);
       return {
         id: e.id,
@@ -205,7 +267,8 @@ function GraphCanvas({
         },
       };
     });
-  }, [viewEdges]);
+    return [...coEdges, ...relEdges];
+  }, [viewEdges, co]);
 
   const [nodes, , onNodesChange] = useNodesState(initialNodes);
   const [selected, setSelected] = useState<string | null>(null);
@@ -237,6 +300,16 @@ function GraphCanvas({
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <Legend kinds={[...new Set(viewNodes.map((n) => n.kind))]} />
+        <span className="flex items-center gap-1">
+          <span className="w-4 border-t-2 border-foreground/60" aria-hidden />
+          관계
+        </span>
+        {co.length > 0 && (
+          <span className="flex items-center gap-1">
+            <span className="w-4 border-t-2 border-dashed border-muted-foreground/60" aria-hidden />
+            같은 기억에 함께 나옴
+          </span>
+        )}
         <span className="ml-auto" aria-live="polite">
           {saving ? "저장하는 중…" : "점을 끌어 옮기면 그 자리가 저장돼요"}
         </span>
@@ -287,6 +360,7 @@ function GraphCanvas({
             key={node.id}
             node={node}
             view={view}
+            coAll={coAll}
             onClose={() => setSelected(null)}
             saveNode={saveNode}
           />
@@ -319,11 +393,13 @@ function Legend({ kinds }: { kinds: string[] }) {
 function NodePanel({
   node,
   view,
+  coAll,
   onClose,
   saveNode,
 }: {
   node: MemoryViewNode;
   view: MemoryView;
+  coAll: CoPair[];
   onClose: () => void;
   saveNode: GraphProps["saveNode"];
 }) {
@@ -335,6 +411,9 @@ function NodePanel({
   const memories = view.memories.filter(
     (m) => m.status === "active" && m.subjects.includes(node.id),
   );
+  const together = coAll
+    .filter((p) => p.a === node.id || p.b === node.id)
+    .map((p) => ({ id: p.a === node.id ? p.b : p.a, count: p.count }));
   const attrs = Object.entries(node.attributes);
   const fixedKind = node.kind === "character" || node.kind === "user";
   const value: NodeFormValue = {
@@ -413,12 +492,18 @@ function NodePanel({
           <ul className="flex flex-col gap-1">
             {relations.map((e) => {
               const aff = formatAffinity(e.affinity);
+              const history = edgeHistory(view.edges, e.id);
+              const since = history.length ? seqRange(e.validFromSeq, null) : "";
               return (
                 <li key={e.id}>
                   {nameOf(e.src)} → {nameOf(e.dst)}: {e.relation}
                   {aff && <span className="text-muted-foreground"> ({aff})</span>}
+                  {since && <span className="text-xs text-muted-foreground"> · {since}</span>}
                   {e.description && (
                     <span className="block text-xs text-muted-foreground">{e.description}</span>
+                  )}
+                  {history.length > 0 && (
+                    <RelationHistory edges={history} current={e} nameOf={nameOf} />
                   )}
                 </li>
               );
@@ -426,6 +511,22 @@ function NodePanel({
           </ul>
         )}
       </section>
+
+      {together.length > 0 && (
+        <section aria-label="함께 나온 것" className="flex flex-col gap-1">
+          <h4 className="text-xs font-medium text-muted-foreground">
+            같은 기억에 함께 나온 것 {together.length}
+          </h4>
+          <ul className="flex flex-wrap gap-x-3 gap-y-1">
+            {together.map((t) => (
+              <li key={t.id}>
+                {nameOf(t.id)}
+                <span className="text-xs text-muted-foreground"> · 기억 {t.count}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section aria-label="기억" className="flex flex-col gap-1">
         <h4 className="text-xs font-medium text-muted-foreground">
@@ -447,5 +548,37 @@ function NodePanel({
         )}
       </section>
     </aside>
+  );
+}
+
+/** 이 관계가 되기까지의 이전 관계(오래된 것부터). 다른 짝의 관계를 대체했으면 그 짝 이름도 쓴다 */
+function RelationHistory({
+  edges,
+  current,
+  nameOf,
+}: {
+  edges: MemoryViewEdge[];
+  current: MemoryViewEdge;
+  nameOf: (id: string) => string;
+}) {
+  return (
+    <ol
+      aria-label="관계 변화"
+      className="mt-0.5 ml-2 flex flex-col border-l pl-2 text-xs text-muted-foreground"
+    >
+      {edges.map((h) => {
+        const aff = formatAffinity(h.affinity);
+        const range = seqRange(h.validFromSeq, h.validToSeq);
+        const samePair = h.src === current.src && h.dst === current.dst;
+        return (
+          <li key={h.id}>
+            이전: {!samePair && `${nameOf(h.src)} → ${nameOf(h.dst)}: `}
+            {h.relation}
+            {aff && ` (${aff})`}
+            {range && ` · ${range}`}
+          </li>
+        );
+      })}
+    </ol>
   );
 }

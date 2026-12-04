@@ -258,6 +258,39 @@ export function createFakeMemory({
     room.summary = room.summary || "손님은 비 오는 날마다 찻집에 들렀다.";
   }
 
+  /**
+   * 그래프 보강 E2E(묶음 D, 2026-12-04): 고정 기억 + 장소 "시계탑"과 셋이 함께 나온 기억(연한 선),
+   * 캐릭터 → 나 관계의 이전 모습 "경계 −10"(1~3번 메시지, 지금 "단골 손님"으로 대체됨)
+   */
+  function graph(room) {
+    fixture(room);
+    const mem = ensureMem(room);
+    const char = mem.nodes.find((n) => n.kind === "character");
+    const cat = mem.nodes.find((n) => n.name === "모카");
+    const tower = node("place", "시계탑", { summary: "광장의 낡은 시계탑", origin: "auto" });
+    mem.nodes.push(tower);
+    mem.memories.push(
+      memory("리아는 시계탑 아래에서 모카를 주웠다", {
+        kind: "event",
+        origin: "auto",
+        sourceSeqs: [2],
+        subjects: [char.id, tower.id, cat.id],
+      }),
+    );
+    const now = mem.edges.find((e) => e.status === "active" && e.relation === "단골 손님");
+    now.validFromSeq = 3;
+    mem.edges.push(
+      edge(now.src, now.dst, "경계", {
+        affinity: -10,
+        origin: "auto",
+        status: "superseded",
+        supersededBy: now.id,
+        validFromSeq: 1,
+        validToSeq: 3,
+      }),
+    );
+  }
+
   /** 자동 추출 흉내(새 기억 알림 E2E): 기억 1개 + 관계 1개를 actor=auto 기록과 함께 */
   function extract(room) {
     const mem = ensureMem(room);
@@ -557,6 +590,7 @@ export function createFakeMemory({
     view,
     forPrompt,
     fixture,
+    graph,
     extract,
     ownRoom,
     notFound,

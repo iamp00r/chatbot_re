@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  coOccurrence,
+  edgeHistory,
+  MAX_CO_SUBJECTS,
+  pairKey,
+  seqRange,
+} from "@/lib/memory/graph-data";
+import {
   COLLIDE_RADIUS,
   layoutGraph,
   type LayoutEdge,
@@ -97,5 +104,76 @@ describe("layoutGraph (M2-9 자동 배치)", () => {
     expect(pos.size).toBe(200);
     // 실제로는 수십 ms. CI 기계 차이를 감안해 넉넉히
     expect(ms).toBeLessThan(1500);
+  });
+});
+
+describe("layoutGraph — 같은 기억에 함께 나온 연한 선", () => {
+  it("약한 선(weight)도 이어진 두 점을 끌어당긴다", () => {
+    const { nodes, edges } = sample(20);
+    nodes.push({ id: "tower", kind: "place" });
+    const without = layoutGraph(nodes, edges);
+    const withCo = layoutGraph(nodes, [...edges, { src: "n15", dst: "tower", weight: 0.25 }]);
+    expect(dist(withCo.get("n15")!, withCo.get("tower")!)).toBeLessThan(
+      dist(without.get("n15")!, without.get("tower")!),
+    );
+  });
+});
+
+describe("coOccurrence (같은 기억에 함께 나온 짝)", () => {
+  const ids = new Set(["c", "u", "tower", "cat", "ring"]);
+  it("유효한 기억만, 짝마다 기억 수를 센다(많은 순)", () => {
+    const pairs = coOccurrence(
+      [
+        { id: "m1", status: "active", subjects: ["c", "tower", "cat"] },
+        { id: "m2", status: "active", subjects: ["tower", "c", "c"] },
+        { id: "m3", status: "invalidated", subjects: ["c", "ring"] },
+        { id: "m4", status: "active", subjects: ["u"] },
+        { id: "m5", status: "active", subjects: ["c", "gone"] },
+      ],
+      ids,
+    );
+    expect(pairs).toEqual([
+      { a: "c", b: "tower", count: 2, memoryIds: ["m1", "m2"] },
+      { a: "c", b: "cat", count: 1, memoryIds: ["m1"] },
+      { a: "cat", b: "tower", count: 1, memoryIds: ["m1"] },
+    ]);
+  });
+  it(`대상이 ${MAX_CO_SUBJECTS}개를 넘는 기억은 뺀다`, () => {
+    const many = Array.from({ length: MAX_CO_SUBJECTS + 1 }, (_, i) => `n${i}`);
+    expect(coOccurrence([{ id: "m", status: "active", subjects: many }], new Set(many))).toEqual(
+      [],
+    );
+  });
+  it("pairKey는 순서와 무관", () => {
+    expect(pairKey("b", "a")).toBe(pairKey("a", "b"));
+  });
+});
+
+describe("edgeHistory (관계 변화 이력)", () => {
+  const e = (id: string, status: string, supersededBy: string | null = null) => ({
+    id,
+    status,
+    supersededBy,
+  });
+  it("대체 사슬을 오래된 것부터, 무효(되감기)는 넣지 않는다", () => {
+    const edges = [
+      e("now", "active"),
+      e("mid", "superseded", "now"),
+      e("old", "superseded", "mid"),
+      e("undone", "invalidated", "now"),
+      e("other", "active"),
+    ];
+    expect(edgeHistory(edges, "now").map((x) => x.id)).toEqual(["old", "mid"]);
+    expect(edgeHistory(edges, "other")).toEqual([]);
+  });
+  it("고리가 있어도 멈춘다", () => {
+    const edges = [e("a", "superseded", "b"), e("b", "superseded", "a")];
+    expect(edgeHistory(edges, "a").map((x) => x.id)).toEqual(["b"]);
+  });
+  it("seqRange", () => {
+    expect(seqRange(1, 3)).toBe("1~3번 메시지");
+    expect(seqRange(3, 3)).toBe("3번 메시지");
+    expect(seqRange(3, null)).toBe("3번 메시지부터");
+    expect(seqRange(null, null)).toBe("");
   });
 });

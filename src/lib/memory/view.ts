@@ -37,6 +37,11 @@ export type MemoryViewEdge = {
   status: ItemStatus;
   sourceSeqs: number[];
   sourceGone: boolean;
+  /** 관계가 바뀌어 이 관계를 대체한 새 관계(그래프 패널의 변화 이력, 묶음 D) */
+  supersededBy?: string | null;
+  /** 이야기 속 유효 구간(메시지 번호). 대체되면 끝이 새 관계의 시작 */
+  validFromSeq?: number | null;
+  validToSeq?: number | null;
   updatedAt: string;
 };
 export type MemoryViewMemory = {

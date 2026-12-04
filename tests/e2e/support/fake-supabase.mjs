@@ -1157,13 +1157,17 @@ const server = createServer(async (req, res) => {
     return send(res, 201, { id });
   }
   if (url.pathname.startsWith("/__e2e/memory_") && req.method === "POST") {
-    // E2E 전용(추출 LLM이 없다): fixture = 고정 기억, extract = 자동 추출 흉내, big = 노드 많은 그래프(M2-9)
+    // E2E 전용(추출 LLM이 없다): fixture = 고정 기억, extract = 자동 추출 흉내, big = 노드 많은 그래프(M2-9), graph = 함께 나온 기억·관계 변화 이력(M2-9 보강)
     const body = await readBody(req);
     const room = rooms.get(body.room_id);
     if (!room) return send(res, 404, { message: "no room" });
     const kind = url.pathname.slice("/__e2e/memory_".length);
     if (kind === "fixture") {
       mem.fixture(room);
+      return send(res, 201, { ok: true });
+    }
+    if (kind === "graph") {
+      mem.graph(room);
       return send(res, 201, { ok: true });
     }
     if (kind === "extract") return send(res, 201, mem.extract(room));
