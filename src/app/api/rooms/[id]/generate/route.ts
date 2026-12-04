@@ -235,7 +235,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
       pace: style.pace,
       dialogue: style.dialogue,
     },
-    memory: { summary: memorySource?.summary, block: memoryBlock },
+    // 말투 고정 한 줄(M2-20 대신 채택, 평가 v2: 페르소나 C 67% → 89%, 명세 §11)
+    memory: { summary: memorySource?.summary, block: memoryBlock, anchor: true },
   });
   const speakerId = speaker.id;
   const replyId = crypto.randomUUID();
