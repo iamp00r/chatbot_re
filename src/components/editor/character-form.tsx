@@ -3,6 +3,7 @@
 import { useActionState, useId, useLayoutEffect, useState, useTransition } from "react";
 
 import { saveCharacter, type CharacterFormState } from "@/app/characters/actions";
+import { draftCharacter } from "@/app/drafts/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -24,6 +25,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import { AvatarField, useAvatarField } from "./avatar-field";
+import { DraftPanel } from "./draft-panel";
 import { ExampleDialogueEditor } from "./example-dialogue-editor";
 
 const initialState: CharacterFormState = { error: null, fieldErrors: {} };
@@ -140,6 +142,15 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
     setClientErrors((c) => without(c, key));
   }
 
+  /** AI 초안(M2.5-2)을 폼에 채운다. 저장은 사용자가 한다 */
+  function applyDraft(draft: Record<CharacterFieldKey, string>) {
+    setValues(draft);
+    const parsed = parseExampleDialogue(draft.exampleDialogues);
+    setLines(parsed.length > 0 ? parsed : STARTER_LINES);
+    setEditedSinceSubmit(new Set(CHARACTER_FIELD_KEYS));
+    setClientErrors({});
+  }
+
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     // form action 대신 직접 보낸다: React는 action 제출 뒤 폼을 초기화하는데, 줄인 아바타 파일은 state에 있고
     // 검증 오류로 돌아왔을 때 입력이 지워지면 안 되기 때문이다.
@@ -166,6 +177,17 @@ export function CharacterForm({ characterId, initial, initialAvatarUrl = null }:
 
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-10">
+      {/* 새 캐릭터에만: 이미 있는 캐릭터의 칸을 한꺼번에 바꾸지 않게 */}
+      {!characterId && (
+        <DraftPanel
+          idPrefix={uid}
+          title="AI로 초안 만들기"
+          hint="만들고 싶은 캐릭터를 대충 적으면 AI가 아래 칸을 모두 채워요(이미 적은 칸도 바뀌어요). 채운 뒤 고쳐서 저장하세요."
+          placeholder="예: 무뚝뚝하지만 은근히 챙겨 주는 20대 후반 카페 사장. 고양이를 좋아한다."
+          run={draftCharacter}
+          onApply={applyDraft}
+        />
+      )}
       <section className="flex flex-col gap-3">
         <h2 className="text-lg font-semibold">아바타</h2>
         <AvatarField id={`${uid}-avatar`} field={avatar} error={avatarError} />

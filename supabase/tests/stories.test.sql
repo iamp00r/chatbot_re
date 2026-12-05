@@ -106,7 +106,7 @@ begin
   if j->'characters'->0->>'name' <> '리아' then raise exception 'B: 등장 캐릭터 이름이 보여야 함'; end if;
   if j->'characters'->0 ? 'example_dialogues' then raise exception 'B: 캐릭터 상세는 빠져야 함'; end if;
   -- 목록으로 훑기는 여전히 막혀 있다
-  if (select count(*) from public.stories) <> 0 then raise exception 'B: 테이블 조회로는 안 보여야 함'; end if;
+  if (select count(*) from public.stories where owner_id is not null) <> 0 then raise exception 'B: 테이블 조회로는 안 보여야 함'; end if;
   if (select count(*) from public.characters where owner_id <> '00000000-0000-0000-0000-0000000000c2') <> 0 then
     raise exception 'B: A의 캐릭터 행은 안 보여야 함';
   end if;

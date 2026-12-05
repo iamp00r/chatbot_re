@@ -96,3 +96,56 @@ export function fakeChatModel(): LanguageModel {
     },
   });
 }
+
+/**
+ * E2E용 가짜 초안 모델(M2.5-2·3). 구조화 출력 이름(`character_draft_v1`·`story_draft_v1`)을 보고 정해진 JSON을 돌려준다.
+ * 사용자 설명 첫 줄을 캐릭터 이름·작품 제목 끝에 붙여, 화면이 이번 요청의 결과로 채워졌는지 확인할 수 있게 한다.
+ */
+export function fakeDraftModel(): LanguageModel {
+  return new MockLanguageModelV4({
+    provider: "fake",
+    modelId: "e2e",
+    doGenerate: async ({ prompt, responseFormat }) => {
+      const said = lastUserText(prompt as PromptMessage[]);
+      const idea = (/<설명>\n([^\n]*)/.exec(said)?.[1] ?? "").trim().slice(0, 10);
+      const name = responseFormat?.type === "json" ? responseFormat.name : undefined;
+      const object =
+        name === "story_draft_v1"
+          ? {
+              title: `빗소리 찻집 ${idea}`.trim(),
+              description: "비 오는 날에만 문을 여는 찻집 이야기.",
+              worldSetting: "현대 서울. 골목 끝 찻집은 비 오는 날에만 문을 연다.",
+              scenario: "퇴근길 소나기를 피해 찻집에 들어왔다.",
+              relationship: "처음 만난 손님과 주인.",
+              intro: [
+                { role: "narrator", text: "문에 달린 종이 맑게 울린다." },
+                { role: "char", text: "어서 오세요. 비를 많이 맞으셨네요." },
+              ],
+              tags: ["일상", "#힐링", "일상"],
+            }
+          : {
+              name: `리아 ${idea}`.trim(),
+              tagline: "비 오는 날에만 문을 여는 찻집 주인",
+              appearance: "단정하게 묶은 갈색 머리, 하얀 앞치마.",
+              personality: "느긋하고 다정하다.",
+              speechStyle: "부드러운 해요체.",
+              background: "할머니의 찻집을 이어받았다.",
+              rules: "자신의 과거는 먼저 말하지 않는다.",
+              exampleDialogue: [
+                { role: "user", text: "오늘 추천 차는 뭐예요?" },
+                { role: "narrator", text: "리아가 찻잎 통을 연다." },
+                { role: "char", text: "오늘은 유자차예요. 비 오는 날엔 이게 제일이거든요." },
+              ],
+            };
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(object) }],
+        finishReason: { unified: "stop" as const, raw: "STOP" },
+        usage: {
+          inputTokens: { total: 200, noCache: 200, cacheRead: 0, cacheWrite: undefined },
+          outputTokens: { total: 120, text: 120, reasoning: undefined },
+        },
+        warnings: [],
+      };
+    },
+  });
+}

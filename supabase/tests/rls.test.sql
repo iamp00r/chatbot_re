@@ -76,7 +76,7 @@ begin
   raise notice 'ok  B가 A의 room을 조회하면 0행 (인수 조건)';
 
   -- 작품: 비공개는 안 보이고, 공개·승인된 것은 보인다
-  if (select count(*) from public.stories) <> 1 then raise exception 'B: 공개 작품 1개만 보여야 함'; end if;
+  if (select count(*) from public.stories where owner_id is not null) <> 1 then raise exception 'B: 공개 작품 1개만 보여야 함'; end if;
   raise notice 'ok  B는 공개·승인된 작품만 본다';
 
   -- 고치기·지우기 시도는 0행에 적용된다

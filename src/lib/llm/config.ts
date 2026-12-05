@@ -17,8 +17,10 @@ export type ModelPurpose = (typeof MODEL_PURPOSES)[number];
  * `test`는 `/api/llm/ping`(M0-5 확인용)에서만 쓴다. `compare`는 모델 블라인드 비교(M1-13).
  * `eval`은 평가 하네스의 채점 호출(M2-12, `eval/`). 평가용 로컬 DB에만 남는다.
  * `reflect`는 성찰(M2-20) — 모델은 요약과 같다(Flash-Lite).
+ * `draft`는 AI 캐릭터·작품 초안(M2.5-2·3) — 모델은 채팅과 같다(`purpose: "chat"`, 새 환경 변수 없음).
  */
-export type LogPurpose = ModelPurpose | "moderate" | "test" | "compare" | "eval" | "reflect";
+export type LogPurpose =
+  ModelPurpose | "moderate" | "test" | "compare" | "eval" | "reflect" | "draft";
 
 /** "공급사:모델명" 형식의 모델 ID */
 export type ModelId = `${ProviderId}:${string}`;
