@@ -2,7 +2,7 @@
 
 | PR | 이슈 | 완료일 | 주요 파일 |
 |---|---|---|---|
-| (이 PR) | #86 | (검수 뒤) | `supabase/migrations/20261205000001_multi_character.sql`, `src/lib/chat/speaker.ts`, `src/app/api/rooms/[id]/generate/route.ts`, `src/components/chat/cast-bar.tsx`, `src/components/editor/story-form.tsx`, `src/hooks/use-room-stream.ts` |
+| #87 | #86 | (검수 뒤) | `supabase/migrations/20261205000001_multi_character.sql`, `src/lib/chat/speaker.ts`, `src/app/api/rooms/[id]/generate/route.ts`, `src/components/chat/cast-bar.tsx`, `src/components/editor/story-form.tsx`, `src/hooks/use-room-stream.ts` |
 
 ## 개요
 
