@@ -10,11 +10,13 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useLeaveGuard } from "@/hooks/use-leave-guard";
 import {
+  charIndexOf,
   parseExampleDialogue,
   serializeExampleDialogue,
   type DialogueLine,
 } from "@/lib/characters/example-dialogue";
 import {
+  MAX_STORY_CHARACTERS,
   STORY_TEXT_FIELDS,
   STORY_TEXT_KEYS,
   TAG_MAX_CHARS,
@@ -27,6 +29,7 @@ import {
   type StoryFieldErrors,
   type StoryFieldKey,
   type StoryFormValues,
+  type StoryOwnTextKey,
   type StoryTextKey,
 } from "@/lib/stories/fields";
 import { findIntroOverlap } from "@/lib/stories/intro-overlap";
@@ -52,15 +55,15 @@ const HINTS: Partial<Record<StoryTextKey, { hint?: string; placeholder?: string 
     placeholder: "예: 퇴근길에 갑자기 쏟아진 비를 피해 처음 보는 찻집에 들어왔다.",
   },
   relationship: {
-    hint: "선택. 이 작품에서 나(사용자)와 이 캐릭터가 어떤 사이인지 적어 주세요. 캐릭터 설정이 아니라 작품마다 다른 관계예요.",
+    hint: "선택. 이 작품에서 나(사용자)와 이 캐릭터가 어떤 사이인지 적어 주세요. 캐릭터 설정이 아니라 작품마다 다른 관계예요. 캐릭터끼리의 관계는 세계관이나 시작 상황에 적어요.",
     placeholder: "예: 처음 만난 손님과 주인. 캐릭터는 나를 어디서 본 것 같다고 느낀다.",
   },
   intro: {
-    hint: "대화를 시작하면 처음 보이는 장면이에요. 줄마다 내레이션·나·캐릭터를 골라 적어요. 내레이션이나 캐릭터 줄이 한 줄 이상 있어야 해요. (글자 수에는 줄마다 붙는 구분 표시도 들어가요)",
+    hint: "대화를 시작하면 처음 보이는 장면이에요. 줄마다 내레이션·나·캐릭터(여럿이면 누구인지)를 골라 적어요. 내레이션이나 캐릭터 줄이 한 줄 이상 있어야 해요. (글자 수에는 줄마다 붙는 구분 표시도 들어가요)",
   },
 };
 
-const SECTIONS: { title: string; keys: StoryTextKey[] }[] = [
+const SECTIONS: { title: string; keys: StoryOwnTextKey[] }[] = [
   { title: "기본", keys: ["title", "description"] },
   { title: "설정", keys: ["worldSetting", "scenario"] },
 ];
@@ -83,12 +86,30 @@ const EMPTY: StoryFormValues = {
   description: "",
   worldSetting: "",
   scenario: "",
-  relationship: "",
   intro: "",
   tags: "",
-  characterId: "",
+  cast: [],
   visibility: "private",
 };
+
+const sameValue = (a: StoryFormValues[keyof StoryFormValues], b: typeof a) =>
+  typeof a === "string" ? a === b : JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * 등장 캐릭터 i를 빼면 인트로에서 그 캐릭터의 줄을 지우고, 뒤 캐릭터의 줄 번호를 한 칸 당긴다.
+ * (`{{char3}}` → `{{char2}}`). 순수 함수.
+ */
+export function removeCastFromLines(lines: DialogueLine[], removed: number): DialogueLine[] {
+  return lines.flatMap((l): DialogueLine[] => {
+    const idx = charIndexOf(l);
+    if (idx === null || idx < removed) return [l];
+    if (idx === removed) return [];
+    const next = idx - 1;
+    return [
+      next === 0 ? { role: "char", text: l.text } : { role: "char", text: l.text, char: next + 1 },
+    ];
+  });
+}
 
 /** 새 작품 인트로의 시작 모양: 내레이션 → 캐릭터 */
 const STARTER_LINES: DialogueLine[] = [
@@ -104,7 +125,7 @@ export function StoryForm({ storyId, initial, characters }: Props) {
   const [initialValues] = useState<StoryFormValues>(() => ({
     ...EMPTY,
     // 캐릭터가 하나뿐이면 미리 골라 둔다
-    characterId: characters.length === 1 ? characters[0].id : "",
+    cast: characters.length === 1 ? [{ characterId: characters[0].id, relationship: "" }] : [],
     ...initial,
   }));
   const [initialLines] = useState(() => {
@@ -118,8 +139,8 @@ export function StoryForm({ storyId, initial, characters }: Props) {
   const [editedSinceSubmit, setEditedSinceSubmit] = useState<Set<string>>(new Set());
   const [clientErrors, setClientErrors] = useState<StoryFieldErrors>({});
 
-  const keys = Object.keys(EMPTY) as StoryFieldKey[];
-  const dirty = keys.some((k) => values[k] !== initialValues[k]);
+  const keys = Object.keys(EMPTY) as (keyof StoryFormValues)[];
+  const dirty = keys.some((k) => !sameValue(values[k], initialValues[k]));
   useLeaveGuard(dirty);
 
   // 화면이 숨겨질 때(Activity) 저장하지 않은 입력을 버린다(캐릭터 폼과 같은 이유)
@@ -137,10 +158,16 @@ export function StoryForm({ storyId, initial, characters }: Props) {
     STORY_TEXT_KEYS.map((k) => [k, storyFieldStatus(k, values[k])]),
   ) as Record<StoryTextKey, ReturnType<typeof storyFieldStatus>>;
   const tags = tagsStatus(values.tags);
-  const anyOver = STORY_TEXT_KEYS.some((k) => statuses[k].over) || tags.over;
+  const relStatuses = values.cast.map((c) => storyFieldStatus("relationship", c.relationship));
+  const anyOver =
+    STORY_TEXT_KEYS.some((k) => statuses[k].over) || tags.over || relStatuses.some((r) => r.over);
 
-  const selected = characters.find((c) => c.id === values.characterId) ?? null;
-  const overlap = selected ? findIntroOverlap(values.intro, selected.exampleDialogues) : null;
+  // 고른 순서대로(인트로의 `{{char2}}` = 두 번째)
+  const selected = values.cast.flatMap((e) => characters.filter((c) => c.id === e.characterId));
+  const first = selected[0] ?? null;
+  const overlap = selected
+    .map((c) => ({ c, hit: findIntroOverlap(values.intro, c.exampleDialogues) }))
+    .find((x) => x.hit !== null);
 
   function errorFor(key: StoryFieldKey): string | undefined {
     if (clientErrors[key]) return clientErrors[key];
@@ -148,8 +175,7 @@ export function StoryForm({ storyId, initial, characters }: Props) {
     return state.fieldErrors[key];
   }
 
-  function update(key: StoryFieldKey, value: string) {
-    setValues((v) => ({ ...v, [key]: value }));
+  function touched(key: StoryFieldKey) {
     setEditedSinceSubmit((s) => new Set(s).add(key));
     setClientErrors((c) => {
       const next = { ...c };
@@ -158,12 +184,67 @@ export function StoryForm({ storyId, initial, characters }: Props) {
     });
   }
 
-  /** AI 초안(M2.5-3)을 폼에 채운다. 등장 캐릭터·공개 범위는 그대로, 저장은 사용자가 한다 */
-  function applyDraft(draft: Record<StoryTextKey | "tags", string>) {
-    setValues((v) => ({ ...v, ...draft }));
+  function update(key: Exclude<keyof StoryFormValues, "cast">, value: string) {
+    setValues((v) => ({ ...v, [key]: value }));
+    touched(key);
+  }
+
+  function setRelationship(i: number, value: string) {
+    setValues((v) => ({
+      ...v,
+      cast: v.cast.map((c, j) => (j === i ? { ...c, relationship: value } : c)),
+    }));
+    touched(`relationship.${i}`);
+  }
+
+  /** 등장 캐릭터 넣기/빼기. 빼면 인트로의 그 캐릭터 줄도 지운다(줄이 있으면 먼저 묻는다) */
+  function toggleCast(id: string) {
+    const at = values.cast.findIndex((c) => c.characterId === id);
+    if (at < 0) {
+      if (values.cast.length >= MAX_STORY_CHARACTERS) return;
+      setValues((v) => ({ ...v, cast: [...v.cast, { characterId: id, relationship: "" }] }));
+    } else {
+      const own = lines.filter((l) => charIndexOf(l) === at && l.text.trim() !== "").length;
+      const name = characters.find((c) => c.id === id)?.name ?? "캐릭터";
+      if (
+        own > 0 &&
+        !window.confirm(`인트로에 있는 ${name}의 줄 ${own}개도 함께 지워져요. 뺄까요?`)
+      )
+        return;
+      const nextLines = removeCastFromLines(lines, at);
+      setLines(nextLines);
+      setValues((v) => ({
+        ...v,
+        cast: v.cast.filter((c) => c.characterId !== id),
+        intro: serializeExampleDialogue(nextLines),
+      }));
+      touched("intro");
+    }
+    touched("cast");
+  }
+
+  /**
+   * AI 초안(M2.5-3)을 폼에 채운다. 등장 캐릭터·공개 범위는 그대로, 저장은 사용자가 한다.
+   * 관계는 캐릭터마다(M3-1) — 초안의 relationships를 순서대로 넣는다.
+   */
+  function applyDraft(
+    draft: Record<StoryOwnTextKey | "tags", string> & { relationships: string[] },
+  ) {
+    const { relationships, ...text } = draft;
+    setValues((v) => ({
+      ...v,
+      ...text,
+      cast: v.cast.map((c, i) => ({ ...c, relationship: relationships[i] ?? c.relationship })),
+    }));
     const parsed = parseExampleDialogue(draft.intro);
     setLines(parsed.length > 0 ? parsed : STARTER_LINES);
-    setEditedSinceSubmit(new Set([...STORY_TEXT_KEYS, "tags"]));
+    setEditedSinceSubmit(
+      new Set<StoryFieldKey>([
+        ...STORY_TEXT_KEYS,
+        "tags",
+        ...values.cast.map((_, i) => `relationship.${i}` as const),
+      ]),
+    );
     setClientErrors({});
   }
 
@@ -173,21 +254,26 @@ export function StoryForm({ storyId, initial, characters }: Props) {
     for (const k of STORY_TEXT_KEYS) {
       if (statuses[k].missing) missing[k] = storyRequiredMessage(k);
     }
-    if (!selected) missing.characterId = storyRequiredMessage("characterId");
+    if (selected.length === 0) missing.cast = storyRequiredMessage("cast");
     if (Object.keys(missing).length > 0 || anyOver) {
       setClientErrors((c) => ({ ...c, ...missing }));
       return;
     }
     const fd = new FormData();
     if (storyId) fd.set("id", storyId);
-    for (const k of keys) fd.set(k, values[k]);
+    for (const k of [...STORY_TEXT_KEYS, "tags", "visibility"] as const) fd.set(k, values[k]);
+    for (const c of values.cast) {
+      fd.append("characterId", c.characterId);
+      fd.append("relationship", c.relationship);
+    }
     setEditedSinceSubmit(new Set());
     setSubmitted(true);
     startTransition(() => formAction(fd));
   }
 
   const hasClientErrors = Object.keys(clientErrors).length > 0;
-  const characterError = errorFor("characterId");
+  const characterError = errorFor("cast");
+  const castFull = values.cast.length >= MAX_STORY_CHARACTERS;
   const tagsError = errorFor("tags");
 
   return (
@@ -200,39 +286,54 @@ export function StoryForm({ storyId, initial, characters }: Props) {
           </span>
         </legend>
         <p className="text-xs text-muted-foreground">
-          지금은 1명만 등장시킬 수 있어요. 내 캐릭터 중에서 골라 주세요.
+          내 캐릭터 중에서 {MAX_STORY_CHARACTERS}명까지 골라요. 고른 순서가 번호예요(인트로에서 누가
+          말하는지 고를 때 써요). 1명이면 1:1 대화예요.
         </p>
         <div className="grid gap-2 sm:grid-cols-2">
-          {characters.map((c) => (
-            <label
-              key={c.id}
-              className={cn(
-                "flex cursor-pointer items-center gap-3 rounded-lg border p-3 hover:bg-accent has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50",
-                values.characterId === c.id && "border-primary bg-accent",
-              )}
-            >
-              <input
-                type="radio"
-                name={`${uid}-character`}
-                value={c.id}
-                checked={values.characterId === c.id}
-                onChange={() => update("characterId", c.id)}
-                className="sr-only"
-              />
-              <span
-                aria-hidden
-                className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full border bg-muted text-sm text-muted-foreground"
-              >
-                {c.avatarUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={c.avatarUrl} alt="" className="size-full object-cover" />
-                ) : (
-                  c.name.slice(0, 1)
+          {characters.map((c) => {
+            const order = values.cast.findIndex((e) => e.characterId === c.id);
+            const checked = order >= 0;
+            return (
+              <label
+                key={c.id}
+                className={cn(
+                  "flex cursor-pointer items-center gap-3 rounded-lg border p-3 hover:bg-accent has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50",
+                  checked && "border-primary bg-accent",
+                  !checked && castFull && "cursor-not-allowed opacity-50",
                 )}
-              </span>
-              <span className="font-medium">{c.name}</span>
-            </label>
-          ))}
+              >
+                <input
+                  type="checkbox"
+                  name={`${uid}-character`}
+                  value={c.id}
+                  checked={checked}
+                  disabled={!checked && castFull}
+                  onChange={() => toggleCast(c.id)}
+                  className="sr-only"
+                />
+                <span
+                  aria-hidden
+                  className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full border bg-muted text-sm text-muted-foreground"
+                >
+                  {c.avatarUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={c.avatarUrl} alt="" className="size-full object-cover" />
+                  ) : (
+                    c.name.slice(0, 1)
+                  )}
+                </span>
+                <span className="flex-1 font-medium">{c.name}</span>
+                {checked && (
+                  <span
+                    aria-label={`${order + 1}번째`}
+                    className="flex size-6 items-center justify-center rounded-full bg-primary text-xs text-primary-foreground tabular-nums"
+                  >
+                    {order + 1}
+                  </span>
+                )}
+              </label>
+            );
+          })}
         </div>
         {characterError && (
           <p role="alert" className="text-sm text-destructive">
@@ -246,28 +347,36 @@ export function StoryForm({ storyId, initial, characters }: Props) {
         <DraftPanel
           idPrefix={uid}
           title="AI로 초안 만들기"
-          hint="고른 캐릭터에 맞춰 AI가 제목·세계관·시작 상황·관계·인트로·태그를 채워요(이미 적은 칸도 바뀌어요). 원하는 이야기를 적으면 반영하고, 비워 두면 캐릭터에 어울리게 지어요."
+          hint="고른 캐릭터들에 맞춰 AI가 제목·세계관·시작 상황·관계·인트로·태그를 채워요(이미 적은 칸도 바뀌어요). 원하는 이야기를 적으면 반영하고, 비워 두면 캐릭터에 어울리게 지어요."
           placeholder="예: 비 오는 날 우연히 다시 만난 소꿉친구. 잔잔한 일상물."
           ideaOptional
-          blockedReason={selected ? null : "등장 캐릭터를 먼저 골라 주세요."}
-          run={(idea) => draftStory(values.characterId, idea)}
+          blockedReason={first ? null : "등장 캐릭터를 먼저 골라 주세요."}
+          run={(idea) =>
+            draftStory(
+              values.cast.map((c) => c.characterId),
+              idea,
+            )
+          }
           onApply={applyDraft}
         />
       )}
 
-      {selected && (
+      {selected.length > 0 && (
         <section className="flex flex-col gap-6">
           <h2 className="text-lg font-semibold">관계</h2>
-          {/* 관계는 등장 캐릭터마다 따로 적는다. 다인캐(M3)에서는 고른 캐릭터 수만큼 칸이 생긴다 */}
-          <TextField
-            idPrefix={uid}
-            name="relationship"
-            label={`나와 ${selected.name}의 관계`}
-            value={values.relationship}
-            status={statuses.relationship}
-            error={errorFor("relationship")}
-            onChange={(v) => update("relationship", v)}
-          />
+          {/* 관계는 등장 캐릭터마다 따로 적는다(고른 캐릭터 수만큼 칸, M3-1) */}
+          {values.cast.map((entry, i) => (
+            <TextField
+              key={entry.characterId}
+              idPrefix={`${uid}-${i}`}
+              name="relationship"
+              label={`나와 ${selected.find((c) => c.id === entry.characterId)?.name ?? "캐릭터"}의 관계`}
+              value={entry.relationship}
+              status={relStatuses[i]}
+              error={errorFor(`relationship.${i}`)}
+              onChange={(v) => setRelationship(i, v)}
+            />
+          ))}
         </section>
       )}
 
@@ -338,7 +447,8 @@ export function StoryForm({ storyId, initial, characters }: Props) {
             <ExampleDialogueEditor
               idPrefix={`${uid}-intro`}
               lines={lines}
-              characterName={selected?.name ?? ""}
+              characterName={first?.name ?? ""}
+              characterNames={selected.map((c) => c.name)}
               invalid={invalid}
               describedBy={describedBy}
               onChange={(next) => {
@@ -348,8 +458,8 @@ export function StoryForm({ storyId, initial, characters }: Props) {
             />
           )}
           warning={
-            overlap
-              ? `인트로가 ${selected?.name ?? "캐릭터"}의 예시 대화 “${shorten(overlap.line)}”와 많이 겹쳐요. 같은 장면이 반복될 수 있으니 인트로나 예시 대화 중 하나를 바꾸는 걸 권해요. (저장은 할 수 있어요)`
+            overlap?.hit
+              ? `인트로가 ${overlap.c.name}의 예시 대화 “${shorten(overlap.hit.line)}”와 많이 겹쳐요. 같은 장면이 반복될 수 있으니 인트로나 예시 대화 중 하나를 바꾸는 걸 권해요. (저장은 할 수 있어요)`
               : undefined
           }
         />

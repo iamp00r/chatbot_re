@@ -25,6 +25,10 @@ import { splitReplyState, type ReplyState } from "@/lib/chat/reply-state";
  * 지우기(M1-8 검수에서 추가): 지금 보이는 답 하나만 지운다. 같은 seq에 남은 답이 대신 보이고, 없으면 그 자리를 뺀다.
  *  마지막 답이 바뀌면 그 후보 목록을 서버에서 받아 채운다.
  * 되감기(M1-9): rewindRoomTo가 그 seq 뒤를 지우면 목록에서 빼고, 새 마지막 답의 후보를 받아 채운다.
+ * 이어 말하기(M3-3): 보내기가 끝나면 방의 auto_continue 횟수만큼 {mode:"continue"}를 하나씩 보낸다(캐릭터만 이어 말함).
+ *  중단을 누르면 지금 답을 끊고 남은 이어 말하기도 하지 않는다. 이어 말할 캐릭터가 없으면(409 no_speaker) 조용히 멈춘다.
+ *  `continueOnce`는 입력 없이 한 번(아바타를 눌러 그 캐릭터만 말하게 할 때도).
+ * 화자(M3-2): 보내기·이어 말하기에 고른 화자(speakerId)를 함께 보낼 수 있다. 답장 칸의 화자는 data-meta로 정해진다.
  * 중단: fetch를 끊는다(AbortController). 서버는 요청이 끊긴 것을 보고 생성을 멈추고 그때까지의 글을 저장한다.
  *  답이 빨리 끝나면 중단이 서버 생성보다 늦게 도착할 수 있어(M1-5 검수), 잠시 뒤 저장된 글을 읽어 화면을 맞춘다.
  */
@@ -60,7 +64,10 @@ type Meta = {
   userSeq?: number | null;
 };
 
+/** 받기 전 답장 칸의 임시 id. 이어 말하기로 연달아 만들므로 매번 다른 값(`pending-reply-N`) */
 const PENDING_REPLY = "pending-reply";
+let pendingCount = 0;
+const nextPendingId = () => `${PENDING_REPLY}-${++pendingCount}`;
 /** 중단 뒤 저장된 답을 다시 읽기까지 기다리는 시간. 서버는 중단을 받으면 바로 저장·기록한다 */
 const SYNC_AFTER_STOP_MS = 1500;
 
@@ -91,6 +98,9 @@ function withLastVariants(list: ChatMessage[], last: LastReplyVariants): ChatMes
   );
 }
 
+/** 보내기·이어 말하기 한 번의 결과 */
+export type TurnOutcome = "rejected" | "done" | "aborted" | "failed";
+
 export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId: string | null) {
   const [messages, setMessages] = useState<ChatMessage[]>(initial);
   const [status, setStatus] = useState<StreamStatus>("idle");
@@ -103,6 +113,8 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
   const replyTextRef = useRef("");
   // 고르기 요청은 순서대로 보낸다(빨리 여러 번 넘겨도 마지막에 고른 것이 저장되게)
   const selectChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  // 중단을 눌렀는지(남은 이어 말하기를 하지 않게)
+  const stoppedRef = useRef(false);
 
   const patchReply = useCallback((patch: (m: ChatMessage) => ChatMessage | null) => {
     setMessages((prev) =>
@@ -123,7 +135,9 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
     async (
       body: unknown,
       controller: AbortController,
-    ): Promise<{ kind: "rejected"; message: string } | { kind: "done" | "aborted" | "failed" }> => {
+    ): Promise<
+      { kind: "rejected"; message: string; code?: string } | { kind: "done" | "aborted" | "failed" }
+    > => {
       let failed = false;
       replyTextRef.current = "";
       try {
@@ -134,9 +148,13 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
           signal: controller.signal,
         });
         if (!res.ok || !res.body) {
+          const body = (await res.json().catch(() => null)) as {
+            error?: { message?: string; code?: string };
+          } | null;
           return {
             kind: "rejected",
-            message: await errorMessage(res, "보내지 못했어요. 잠시 뒤 다시 시도하세요."),
+            message: body?.error?.message ?? "보내지 못했어요. 잠시 뒤 다시 시도하세요.",
+            code: body?.error?.code,
           };
         }
 
@@ -222,7 +240,7 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
    */
   const syncStopped = useCallback(
     (messageId: string) => {
-      if (messageId === PENDING_REPLY) return;
+      if (messageId.startsWith(PENDING_REPLY)) return;
       setTimeout(() => {
         getSavedReply(roomId, messageId)
           .then((saved) => {
@@ -254,28 +272,92 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
     [roomId],
   );
 
-  /** 보내기. 서버가 받지 않았으면(한도 초과 등) false → 입력칸에 글을 되돌린다 */
+  /**
+   * 답장 칸 하나를 채운다(보내기·이어 말하기 공통). 칸은 호출한 쪽이 먼저 그려 두고 replyIdRef에 id를 둔다.
+   * rejected면 칸을 지운다(보내기는 내 메시지도 함께 — 호출한 쪽이).
+   */
+  const fill = useCallback(
+    async (body: unknown, controller: AbortController, quietCodes: string[] = []) => {
+      const result = await run(body, controller);
+      switch (result.kind) {
+        case "rejected":
+          patchReply(() => null);
+          if (!result.code || !quietCodes.includes(result.code)) setError(result.message);
+          break;
+        case "done":
+          settleReply(false);
+          break;
+        case "aborted":
+          // 받은 데까지는 서버가 저장한다. 한 글자도 없으면 서버도 저장하지 않으므로 지운다
+          if (replyTextRef.current.trim()) {
+            settleReply(true);
+            syncStopped(replyIdRef.current);
+          } else patchReply(() => null);
+          break;
+        case "failed":
+          patchReply((m) => ({ ...m, content: "", status: "error" }));
+          break;
+      }
+      return result.kind;
+    },
+    [run, patchReply, settleReply, syncStopped],
+  );
+
+  /** 입력 없이 캐릭터 한 명이 이어 말한다(같은 요청 안에서 abortRef는 호출한 쪽이 잡는다) */
+  const continueWith = useCallback(
+    async (controller: AbortController, chosen: string | null): Promise<TurnOutcome> => {
+      const pendingId = nextPendingId();
+      replyIdRef.current = pendingId;
+      tempUserIdRef.current = null;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: pendingId,
+          seq: (prev.at(-1)?.seq ?? 0) + 1,
+          role: "character",
+          characterId: chosen,
+          content: "",
+          variants: [],
+          status: "waiting",
+        },
+      ]);
+      // 이어 말할 캐릭터가 없으면(no_speaker) 조용히 끝낸다
+      return fill({ mode: "continue", speakerId: chosen }, controller, ["no_speaker"]);
+    },
+    [fill],
+  );
+
+  /**
+   * 보내기. 서버가 받지 않았으면(한도 초과 등) false → 입력칸에 글을 되돌린다.
+   * opts.speakerId: 고른 다음 화자(M3-2). opts.autoContinue: 답 뒤에 이어 말할 횟수(M3-3).
+   */
   const send = useCallback(
-    async (content: string): Promise<boolean> => {
+    async (
+      content: string,
+      opts: { speakerId?: string | null; autoContinue?: number } = {},
+    ): Promise<boolean> => {
       if (abortRef.current) return false;
       const controller = new AbortController();
       abortRef.current = controller;
+      stoppedRef.current = false;
       setError(null);
       setStatus("waiting");
 
       const tempUserId = `local-${Date.now()}`;
+      const pendingId = nextPendingId();
       tempUserIdRef.current = tempUserId;
-      replyIdRef.current = PENDING_REPLY;
+      replyIdRef.current = pendingId;
       setMessages((prev) => {
         const lastSeq = prev.at(-1)?.seq ?? 0;
         return [
           ...prev,
           { id: tempUserId, seq: lastSeq + 1, role: "user", characterId: null, content },
           {
-            id: PENDING_REPLY,
+            id: pendingId,
             seq: lastSeq + 2,
             role: "character",
-            characterId: speakerId,
+            // 화자는 서버가 정한다(data-meta). 고른 화자가 있으면 미리 그 얼굴로
+            characterId: opts.speakerId ?? speakerId,
             content: "",
             variants: [],
             status: "waiting",
@@ -284,34 +366,51 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
       });
 
       try {
-        const result = await run({ mode: "reply", userMessage: { content } }, controller);
-        switch (result.kind) {
-          case "rejected":
-            setMessages((prev) =>
-              prev.filter((m) => m.id !== tempUserId && m.id !== PENDING_REPLY),
-            );
-            setError(result.message);
-            return false;
-          case "done":
-            settleReply(false);
-            return true;
-          case "aborted":
-            // 받은 데까지는 서버가 저장한다. 한 글자도 없으면 서버도 저장하지 않으므로 지운다
-            if (replyTextRef.current.trim()) {
-              settleReply(true);
-              syncStopped(replyIdRef.current);
-            } else patchReply(() => null);
-            return true;
-          case "failed":
-            patchReply((m) => ({ ...m, content: "", status: "error" }));
-            return true;
+        const kind = await fill(
+          { mode: "reply", userMessage: { content }, speakerId: opts.speakerId ?? null },
+          controller,
+        );
+        if (kind === "rejected") {
+          setMessages((prev) => prev.filter((m) => m.id !== tempUserId));
+          return false;
         }
+        // 이어 말하기: 끝까지 받은 경우에만, 한 번씩 차례로. 중단·실패하면 멈춘다
+        let last: TurnOutcome = kind;
+        for (let i = 0; i < (opts.autoContinue ?? 0) && last === "done"; i++) {
+          if (stoppedRef.current) break;
+          const next = new AbortController();
+          abortRef.current = next;
+          setStatus("waiting");
+          last = await continueWith(next, null);
+        }
+        return true;
       } finally {
         abortRef.current = null;
         setStatus("idle");
       }
     },
-    [speakerId, run, patchReply, settleReply, syncStopped],
+    [speakerId, fill, continueWith],
+  );
+
+  /** 입력 없이 한 번 이어 말하기(M3-3). chosen이 있으면 그 캐릭터(아바타로 고른 화자) */
+  const continueOnce = useCallback(
+    async (chosen: string | null = null): Promise<void> => {
+      if (abortRef.current) return;
+      const controller = new AbortController();
+      abortRef.current = controller;
+      stoppedRef.current = false;
+      setError(null);
+      setStatus("waiting");
+      try {
+        const kind = await continueWith(controller, chosen);
+        // 고른 화자가 없는데 이어 말할 캐릭터도 없으면 알려 준다(버튼을 눌렀으니)
+        if (kind === "rejected" && !chosen) setError("이어 말할 다른 캐릭터가 장면에 없어요.");
+      } finally {
+        abortRef.current = null;
+        setStatus("idle");
+      }
+    },
+    [continueWith],
   );
 
   /** 마지막 캐릭터 답 다시 만들기(M1-7). 되는지는 화면이 먼저 거르고, 최종 판단은 서버가 한다 */
@@ -327,13 +426,14 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
     const restore = () =>
       setMessages((prev) => prev.map((m) => (m.id === replyIdRef.current ? original : m)));
 
-    replyIdRef.current = PENDING_REPLY;
+    const pendingId = nextPendingId();
+    replyIdRef.current = pendingId;
     setMessages((prev) =>
       prev.map((m) =>
         m.id === original.id
           ? {
               ...original,
-              id: PENDING_REPLY,
+              id: pendingId,
               content: "",
               state: null,
               variants: variantsOf(original),
@@ -496,8 +596,21 @@ export function useRoomStream(roomId: string, initial: ChatMessage[], speakerId:
   );
 
   const stop = useCallback(() => {
+    stoppedRef.current = true;
     abortRef.current?.abort();
   }, []);
 
-  return { messages, status, error, send, regenerate, selectVariant, edit, remove, rewind, stop };
+  return {
+    messages,
+    status,
+    error,
+    send,
+    continueOnce,
+    regenerate,
+    selectVariant,
+    edit,
+    remove,
+    rewind,
+    stop,
+  };
 }

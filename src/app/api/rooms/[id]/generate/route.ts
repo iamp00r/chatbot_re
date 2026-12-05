@@ -9,6 +9,7 @@ import { roomChatModel } from "@/lib/chat/models";
 import { NO_PREFERENCES, replyStyleFor } from "@/lib/chat/preferences";
 import { buildChatPrompt, CHAT_REASONING, MAX_OUTPUT_TOKENS } from "@/lib/chat/prompt-builder";
 import { splitReplyState } from "@/lib/chat/reply-state";
+import { selectSpeaker } from "@/lib/chat/speaker";
 import {
   beginRegenerate,
   beginTurn,
@@ -53,7 +54,11 @@ import { createClient } from "@/lib/supabase/server";
  * 기억 추출(M2 묶음 A): 답을 저장했으면 응답 뒤(`after`)에 추출 작업을 확인·실행한다(6메시지마다, `src/lib/memory/`).
  * 기억 사용(M2 묶음 B): 줄거리 요약 + 화자가 아는 기억을 점수순으로 예산 안에서 골라 프롬프트에 넣고,
  *   넣은 기억·관계 id를 generation_logs에 남긴다(프롬프트 대화 상자의 "이번 답에 쓰인 기억", M2-11).
- * 이어 말하기(continue, M3), 모더레이션은 뒤 단계.
+ * - continue(M3-3): 사용자 메시지 없이 다음 seq에 캐릭터가 이어 말한다. 방금 말한 캐릭터는 고르지 않는다.
+ *   화면이 방의 `auto_continue`(0~3)만큼 연달아 보낸다. 이어 말할 캐릭터가 없으면 409 no_speaker.
+ * 화자(M3-2): reply·continue는 장면에 있는 캐릭터 중 `selectSpeaker`(고른 화자 > 부른 이름 > 수다 정도 가중 랜덤),
+ *   regenerate는 원래 답한 캐릭터. 답의 present_character_ids = 지금 장면에 있는 캐릭터(M3-4).
+ * 모더레이션은 뒤 단계(M3 묶음 C).
  */
 
 export const maxDuration = 60;
@@ -71,8 +76,11 @@ const bodySchema = z.preprocess(
           .refine((s) => s.length > 0, "메시지를 입력하세요.")
           .refine((s) => [...s].length <= 2000, "메시지는 2,000자까지예요."),
       }),
+      /** 사용자가 고른 다음 화자(아바타 누르기, M3-2) */
+      speakerId: z.uuid().nullish(),
     }),
     z.object({ mode: z.literal("regenerate") }),
+    z.object({ mode: z.literal("continue"), speakerId: z.uuid().nullish() }),
   ]),
 );
 
@@ -136,8 +144,42 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
   if (!limit.ok) return fail(429, limit.code, limit.message);
   if (!turn) return fail(409, "no_character", "이 작품에 등장 캐릭터가 없어요.");
 
-  // 2. 답장 자리 정하기
+  // 2. 화자 고르기(reply·continue). 자리를 예약하기 전에 정한다 — 이어 말할 캐릭터가 없으면 빈 자리를 남기지 않게
+  const inScene = turn.cast.filter((c) => c.inScene);
+  const lastMessage = turn.history.at(-1);
+  const lastSpeakerId =
+    [...turn.history].reverse().find((m) => m.role === "character")?.characterId ?? null;
+  let chosenId: string | null = null;
+  if (body.mode !== "regenerate") {
+    const choice = selectSpeaker({
+      candidates: inScene.map((c) => ({ id: c.id, name: c.name, talkativeness: c.talkativeness })),
+      text: body.mode === "reply" ? body.userMessage.content : (lastMessage?.content ?? ""),
+      // 이어 말하기는 바로 앞 메시지가 캐릭터일 때만 그 캐릭터를 뺀다(내 메시지 뒤라면 누구든)
+      lastSpeakerId:
+        body.mode === "continue"
+          ? lastMessage?.role === "character"
+            ? lastMessage.characterId
+            : null
+          : lastSpeakerId,
+      explicitSpeakerId: body.speakerId ?? null,
+      continuing: body.mode === "continue",
+      random: isFakeLlmEnabled() ? seededRandom(`e2e:${turn.history.length}`) : undefined,
+    });
+    if (!choice) {
+      return fail(
+        409,
+        "no_speaker",
+        inScene.length === 0
+          ? "장면에 캐릭터가 없어요. 참여자를 한 명 이상 넣어 주세요."
+          : "이어 말할 다른 캐릭터가 장면에 없어요.",
+      );
+    }
+    chosenId = choice.id;
+  }
+
+  // 3. 답장 자리 정하기
   //  - reply: 사용자 메시지 저장 + 다음 seq 예약
+  //  - continue: 다음 seq만 예약(begin_turn에 내용 없이)
   //  - regenerate: 마지막 캐릭터 답의 seq와 다음 variant(인트로·10개 한도는 DB 함수가 거른다)
   let target: { seq: number; variant: number; characterId: string | null };
   let history = turn.history;
@@ -146,7 +188,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
   try {
     if (body.mode === "reply") {
       const seqs = await beginTurn(supabase, room.id, body.userMessage.content);
-      target = { seq: seqs.replySeq, variant: 0, characterId: turn.speaker.id };
+      target = { seq: seqs.replySeq, variant: 0, characterId: chosenId };
       userMessage = { id: seqs.userMessageId, seq: seqs.userSeq };
       history = [
         ...turn.history,
@@ -157,6 +199,9 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
           content: body.userMessage.content,
         },
       ];
+    } else if (body.mode === "continue") {
+      const seqs = await beginTurn(supabase, room.id, null);
+      target = { seq: seqs.replySeq, variant: 0, characterId: chosenId };
     } else {
       target = await beginRegenerate(supabase, room.id);
       history = turn.history.filter((m) => m.seq < target.seq);
@@ -168,16 +213,15 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
     return fail(
       500,
       "save_failed",
-      body.mode === "reply"
-        ? "메시지를 저장하지 못했어요. 잠시 뒤 다시 보내 주세요."
-        : "다시 만들지 못했어요. 잠시 뒤 다시 시도하세요.",
+      body.mode === "regenerate"
+        ? "다시 만들지 못했어요. 잠시 뒤 다시 시도하세요."
+        : "메시지를 저장하지 못했어요. 잠시 뒤 다시 보내 주세요.",
     );
   }
 
-  // 3. 화자: 재생성이면 원래 답한 캐릭터(다인캐 화자 선택은 M3)
-  const cast = [turn.speaker, ...(turn.others ?? [])];
-  const speaker = cast.find((c) => c.id === target.characterId) ?? turn.speaker;
-  const others = cast.filter((c) => c.id !== speaker.id);
+  // 화자와 나머지 참여자(자리에 없는 캐릭터도 프롬프트 소개에는 "자리에 없음"으로 남긴다)
+  const speaker = turn.cast.find((c) => c.id === target.characterId) ?? turn.speaker;
+  const others = turn.cast.filter((c) => c.id !== speaker.id);
 
   // 4. 기억 검색 재료(M2-5)는 선호와 함께 읽는다. 못 읽으면 기억 없이 답한다
   const memorySourcePromise: Promise<MemorySource | null> = loadMemorySource(
@@ -240,7 +284,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
   });
   const speakerId = speaker.id;
   const replyId = crypto.randomUUID();
-  const presentCharacterIds = cast.map((c) => c.id);
+  // 지금 장면에 있는 캐릭터(id 순, begin_turn과 같은 모양). 다시 생성한 화자가 지금 빠져 있어도 화자는 넣는다
+  const presentCharacterIds = [...new Set([...inScene.map((c) => c.id), speaker.id])].sort();
 
   // 6. LLM 스트리밍. 끝나거나 중단되면 답장을 저장하고 그 id로 로그를 남긴다
   let replySaved = false;

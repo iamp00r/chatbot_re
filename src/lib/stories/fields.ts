@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-import { parseExampleDialogue, serializeExampleDialogue } from "@/lib/characters/example-dialogue";
+import {
+  charIndexOf,
+  MAX_STORY_CHARACTERS,
+  parseExampleDialogue,
+  serializeExampleDialogue,
+} from "@/lib/characters/example-dialogue";
 import { countChars, josa, normalizeText } from "@/lib/characters/fields";
 
 /**
@@ -12,7 +17,8 @@ import { countChars, josa, normalizeText } from "@/lib/characters/fields";
  *
  * M1-2 검수 결정:
  * - 관계는 "나와 그 캐릭터" 사이라 등장 캐릭터마다 따로 적는다(DB `story_characters.relationship`).
- *   지금은 등장 캐릭터가 1명이라 폼 값도 하나(`relationship`)지만, 다인캐(M3)에서는 캐릭터별 칸이 늘어난다.
+ *   M3-1(다인캐)부터 등장 캐릭터는 1~4명이고 폼 값 `cast`가 캐릭터마다 { characterId, relationship }을 순서대로 담는다.
+ *   인트로의 캐릭터 줄은 몇 번째 캐릭터인지 적는다(`{{char}}`·`{{char2}}`…, `example-dialogue.ts`).
  * - 인트로는 "말하는 쪽" 하나를 고르는 대신 예시 대화처럼 줄마다 [내레이션 / 나 / 캐릭터]를 골라 적는다.
  *   저장 형식도 예시 대화와 같다(`{{narrator}}: …` 줄 머리표, `src/lib/characters/example-dialogue.ts`).
  */
@@ -28,7 +34,16 @@ export const STORY_TEXT_FIELDS = {
 } as const;
 
 export type StoryTextKey = keyof typeof STORY_TEXT_FIELDS;
-export const STORY_TEXT_KEYS = Object.keys(STORY_TEXT_FIELDS) as StoryTextKey[];
+/** 작품 한 칸짜리 글(관계는 캐릭터마다라 `cast`에) */
+export type StoryOwnTextKey = Exclude<StoryTextKey, "relationship">;
+export const STORY_TEXT_KEYS = (Object.keys(STORY_TEXT_FIELDS) as StoryTextKey[]).filter(
+  (k): k is StoryOwnTextKey => k !== "relationship",
+);
+
+export { MAX_STORY_CHARACTERS };
+
+/** 등장 캐릭터 한 명(순서대로). 관계는 "나와 이 캐릭터" */
+export type CastEntry = { characterId: string; relationship: string };
 
 export const TAG_MAX_COUNT = 5;
 export const TAG_MAX_CHARS = 15;
@@ -40,14 +55,15 @@ export const VISIBILITY_LABELS: Record<StoryVisibility, string> = {
   unlisted: "링크 공유",
 };
 
-/** 폼에서 오는 값(모두 문자열). tags는 쉼표로 구분한 한 줄. */
-export type StoryFormValues = Record<StoryTextKey, string> & {
+/** 폼에서 오는 값. tags는 쉼표로 구분한 한 줄, cast는 등장 캐릭터 순서대로. */
+export type StoryFormValues = Record<StoryOwnTextKey, string> & {
   tags: string;
-  characterId: string;
+  cast: CastEntry[];
   visibility: string;
 };
 
-export type StoryFieldKey = keyof StoryFormValues;
+/** 오류 키: 칸 이름, 등장 캐릭터 전체는 `cast`, 캐릭터별 관계는 `relationship.0`… */
+export type StoryFieldKey = keyof StoryFormValues | `relationship.${number}`;
 export type StoryFieldErrors = Partial<Record<StoryFieldKey, string>>;
 
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/; // 탭·줄바꿈 외 제어 문자
@@ -73,8 +89,9 @@ export function parseTags(raw: string): string[] {
   return tags;
 }
 
-export function storyRequiredMessage(key: StoryFieldKey): string {
-  if (key === "characterId") return "등장 캐릭터를 골라 주세요.";
+export function storyRequiredMessage(key: StoryFieldKey | StoryTextKey): string {
+  if (key.startsWith("relationship.")) return "관계를 입력하세요.";
+  if (key === "cast") return "등장 캐릭터를 골라 주세요.";
   if (key === "intro") return "인트로에 내레이션이나 캐릭터 줄을 한 줄 이상 넣어 주세요.";
   if (key in STORY_TEXT_FIELDS) {
     return `${josa(STORY_TEXT_FIELDS[key as StoryTextKey].label, "을", "를")} 입력하세요.`;
@@ -104,37 +121,65 @@ function textField(key: StoryTextKey) {
     .refine((v) => !CONTROL.test(v), `${label}에 쓸 수 없는 문자가 들어 있습니다.`);
 }
 
-export const storyInputSchema = z.object({
-  title: textField("title"),
-  description: textField("description"),
-  worldSetting: textField("worldSetting"),
-  scenario: textField("scenario"),
-  relationship: textField("relationship"),
-  intro: textField("intro"),
-  tags: z
-    .string()
-    .transform(parseTags)
-    .refine((t) => t.length <= TAG_MAX_COUNT, `태그는 ${TAG_MAX_COUNT}개까지 넣을 수 있어요.`)
-    .refine(
-      (t) => t.every((x) => countChars(x) <= TAG_MAX_CHARS),
-      `태그 하나는 ${TAG_MAX_CHARS}자 이하로 입력하세요.`,
-    )
-    .refine((t) => t.every((x) => !CONTROL.test(x)), "태그에 쓸 수 없는 문자가 들어 있습니다."),
-  characterId: z.uuid(storyRequiredMessage("characterId")),
-  visibility: z.enum(VISIBILITIES, "공개 범위를 골라 주세요."),
-});
+/** 인트로 캐릭터 줄이 등장 캐릭터 수 안에 있는지(뺀 캐릭터의 줄이 남지 않게) */
+export function introFitsCast(intro: string, castSize: number): boolean {
+  return parseExampleDialogue(intro).every((l) => (charIndexOf(l) ?? 0) < castSize);
+}
+
+export const castSchema = z
+  .array(
+    z.object({
+      characterId: z.uuid(storyRequiredMessage("cast")),
+      relationship: textField("relationship"),
+    }),
+  )
+  .min(1, storyRequiredMessage("cast"))
+  .max(MAX_STORY_CHARACTERS, `등장 캐릭터는 ${MAX_STORY_CHARACTERS}명까지 고를 수 있어요.`)
+  .refine(
+    (c) => new Set(c.map((x) => x.characterId)).size === c.length,
+    "같은 캐릭터를 두 번 고를 수 없어요.",
+  );
+
+export const storyInputSchema = z
+  .object({
+    title: textField("title"),
+    description: textField("description"),
+    worldSetting: textField("worldSetting"),
+    scenario: textField("scenario"),
+    intro: textField("intro"),
+    tags: z
+      .string()
+      .transform(parseTags)
+      .refine((t) => t.length <= TAG_MAX_COUNT, `태그는 ${TAG_MAX_COUNT}개까지 넣을 수 있어요.`)
+      .refine(
+        (t) => t.every((x) => countChars(x) <= TAG_MAX_CHARS),
+        `태그 하나는 ${TAG_MAX_CHARS}자 이하로 입력하세요.`,
+      )
+      .refine((t) => t.every((x) => !CONTROL.test(x)), "태그에 쓸 수 없는 문자가 들어 있습니다."),
+    cast: castSchema,
+    visibility: z.enum(VISIBILITIES, "공개 범위를 골라 주세요."),
+  })
+  .refine((v) => introFitsCast(v.intro, v.cast.length), {
+    path: ["intro"],
+    message: "인트로에 등장 캐릭터에서 뺀 캐릭터의 줄이 있어요. 말하는 쪽을 다시 골라 주세요.",
+  });
 
 export type StoryInput = z.infer<typeof storyInputSchema>;
 
-const FORM_KEYS: StoryFieldKey[] = [...STORY_TEXT_KEYS, "tags", "characterId", "visibility"];
+const FORM_KEYS = [...STORY_TEXT_KEYS, "tags", "visibility"] as const;
 
+/** FormData → 폼 값. 등장 캐릭터는 `characterId`·`relationship`을 같은 순서로 여러 번 보낸다 */
 export function readStoryForm(formData: FormData): StoryFormValues {
-  return Object.fromEntries(
-    FORM_KEYS.map((k) => {
-      const v = formData.get(k);
-      return [k, typeof v === "string" ? v : ""];
-    }),
-  ) as StoryFormValues;
+  const str = (v: FormDataEntryValue | null | undefined) => (typeof v === "string" ? v : "");
+  const ids = formData.getAll("characterId").map(str);
+  const rels = formData.getAll("relationship").map(str);
+  return {
+    ...(Object.fromEntries(FORM_KEYS.map((k) => [k, str(formData.get(k))])) as Omit<
+      StoryFormValues,
+      "cast"
+    >),
+    cast: ids.map((characterId, i) => ({ characterId, relationship: rels[i] ?? "" })),
+  };
 }
 
 export function validateStory(
@@ -144,7 +189,11 @@ export function validateStory(
   if (parsed.success) return { ok: true, data: parsed.data };
   const errors: StoryFieldErrors = {};
   for (const issue of parsed.error.issues) {
-    const key = issue.path[0] as StoryFieldKey;
+    const [head, index, field] = issue.path;
+    // cast[i].relationship → relationship.i, 그 밖의 cast 문제는 cast
+    const key = (
+      head === "cast" && field === "relationship" ? `relationship.${String(index)}` : head
+    ) as StoryFieldKey;
     errors[key] ??= issue.message;
   }
   return { ok: false, errors };
@@ -189,12 +238,15 @@ export function toStoryRow(input: StoryInput) {
   };
 }
 
-/** 등장 캐릭터 한 명의 행(story_characters). 관계는 "나와 이 캐릭터" 사이라 여기에 둔다. */
-export function toStoryCharacterRow(storyId: string, input: StoryInput) {
-  return {
+/**
+ * 등장 캐릭터 행들(story_characters), 순서대로 position 0, 1, …. 관계는 "나와 이 캐릭터" 사이라 여기에 둔다.
+ * 인트로의 `{{char2}}`는 position 1인 캐릭터다.
+ */
+export function toStoryCharacterRows(storyId: string, input: StoryInput) {
+  return input.cast.map((c, i) => ({
     story_id: storyId,
-    character_id: input.characterId,
-    position: 0,
-    relationship: orNull(input.relationship),
-  };
+    character_id: c.characterId,
+    position: i,
+    relationship: orNull(c.relationship),
+  }));
 }

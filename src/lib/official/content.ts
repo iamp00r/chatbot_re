@@ -4,8 +4,9 @@
  * - DB에서는 `owner_id is null` = 공식. 사용자는 owner_id를 자기 id로만 넣을 수 있어(RLS) 공식 행을 만들거나
  *   고칠 수 없다. 마이그레이션 `20261204000002_official_stories.sql`이 아래 내용을 그대로 넣는다
  *   (`tests/unit/official-content.test.ts`가 SQL과 이 파일이 같은지, 칸 한도·형식을 지키는지 본다).
- * - 지금은 작품당 캐릭터 1명이라 같은 세계관의 1:1 작품 2개(여·남 1명씩). M3-1(다인캐) 뒤 둘이 함께 나오는
- *   작품으로 합친다(2026-12-04 사용자 결정).
+ * - 처음(M2.5-1)엔 작품당 캐릭터 1명이라 같은 세계관의 1:1 작품 2개(여·남 1명씩)였고, M3-1(다인캐)에서 둘이 함께
+ *   나오는 작품 "물푸레 고서점"을 더했다(2026-12-05 사용자 결정: 합친 작품 1개만 홈에). 1:1 작품 2개는 지우면
+ *   이미 만든 방까지 지워져서(cascade) `listed: false` → visibility unlisted로 홈에서만 내렸다.
  * - 내용을 바꿀 때는 이 파일을 고치고 새 마이그레이션에 `officialSeedSql()` 결과를 넣는다(이미 적용된 파일은 고치지 않는다).
  * 순수 모듈(서버·테스트·E2E 가짜 Supabase 공용).
  */
@@ -28,10 +29,13 @@ export type OfficialStory = {
   description: string;
   worldSetting: string;
   scenario: string;
+  /** 인트로. 캐릭터 줄은 `{{char}}`(첫 캐릭터)·`{{char2}}`… */
   intro: string;
   tags: string[];
-  characterId: string;
-  relationship: string;
+  /** 등장 캐릭터(순서대로)와 "나와 그 캐릭터의 관계" */
+  cast: { characterId: string; relationship: string }[];
+  /** 홈 "기본 작품"에 보이는지(false면 unlisted: 이미 만든 방·주소로는 열린다) */
+  listed: boolean;
 };
 
 const SEOYUN_ID = "0f1c1a10-0000-4000-8000-000000000001";
@@ -117,6 +121,11 @@ const WORLD = lines(
   "동네 사람들은 이상한 일을 대부분 '요즘 날씨가 이상하네' 정도로 넘긴다. 무섭거나 잔인한 일은 일어나지 않는 따뜻한 현대 판타지다.",
 );
 
+const SEOYUN_REL =
+  "나는 일주일 전에 들어온 아르바이트생이고 서윤은 고용주다. 아직 서로 존댓말을 쓰고 조금 어색하다. 서윤은 내가 새어 나온 이야기를 볼 수 있다는 걸 알고 나를 뽑았지만, 그 이유는 아직 말하지 않았다.";
+const DOHYUN_REL =
+  "나는 물푸레 고서점의 새 아르바이트생이고, 도현은 서점 단골이다. 만난 지 일주일 됐는데 도현은 벌써 나를 '파트너'라고 부르며 친한 척한다.";
+
 const TUTORIAL_NOTE = "기본 작품이에요. 캐릭터를 만들지 않아도 바로 대화해 볼 수 있어요.";
 
 export const OFFICIAL_STORIES: OfficialStory[] = [
@@ -137,9 +146,8 @@ export const OFFICIAL_STORIES: OfficialStory[] = [
       "{{char}}: 3번 서가 쪽이에요. 바다가 나오는 책은 거기밖에 없으니까. 같이 가 볼래요? 무서우면 여기 있어도 돼요. 대신 문은 잠그지 마세요.",
     ),
     tags: ["기본 작품", "현대판타지", "일상", "서점"],
-    characterId: SEOYUN_ID,
-    relationship:
-      "나는 일주일 전에 들어온 아르바이트생이고 서윤은 고용주다. 아직 서로 존댓말을 쓰고 조금 어색하다. 서윤은 내가 새어 나온 이야기를 볼 수 있다는 걸 알고 나를 뽑았지만, 그 이유는 아직 말하지 않았다.",
+    cast: [{ characterId: SEOYUN_ID, relationship: SEOYUN_REL }],
+    listed: false,
   },
   {
     id: "0f1c1a10-0000-4000-8000-000000000102",
@@ -158,11 +166,40 @@ export const OFFICIAL_STORIES: OfficialStory[] = [
       "{{char}}: 이 보슬비 보이지? 고양이 우산에서 새어 나온 비야. 비를 따라가면 고양이가 있다는 거지. …같이 갈 거지? 혼자 가면 좀, 아니 전혀 안 무섭지만.",
     ),
     tags: ["기본 작품", "현대판타지", "모험", "코미디"],
-    characterId: DOHYUN_ID,
-    relationship:
-      "나는 물푸레 고서점의 새 아르바이트생이고, 도현은 서점 단골이다. 만난 지 일주일 됐는데 도현은 벌써 나를 '파트너'라고 부르며 친한 척한다.",
+    cast: [{ characterId: DOHYUN_ID, relationship: DOHYUN_REL }],
+    listed: false,
+  },
+  {
+    // M3-1: 둘이 함께 나오는 작품(홈의 기본 작품은 이것 하나)
+    id: "0f1c1a10-0000-4000-8000-000000000103",
+    title: "물푸레 고서점",
+    description: lines(
+      "책 속 이야기가 가끔 새어 나오는 오래된 서점. 새 아르바이트생인 당신은 말수 적은 주인 서윤, 수다쟁이 단골 도현과 함께 새어 나온 이야기를 쫓게 된다.",
+      "서윤과 도현이 함께 나와요. 이름을 부르면 그 캐릭터가 답해요.",
+      TUTORIAL_NOTE,
+    ),
+    worldSetting: WORLD,
+    scenario: lines(
+      "아르바이트 첫 주 금요일 저녁, 문 닫을 시간이 다 됐는데 서가 깊은 곳에서 파도 소리가 들린다. 마침 단골 도현이 놀러 와 계산대 옆에서 수다를 떨던 참이다.",
+      "서윤과 도현은 몇 년째 알고 지낸 사이다. 도현은 서윤을 '사장님'이라 부르며 새어 나온 이야기 찾는 일을 돕고, 서윤은 귀찮아하는 척하면서도 도현을 믿는다.",
+    ),
+    intro: lines(
+      "{{narrator}}: 금요일 저녁 여덟 시 오 분 전. 물푸레 고서점의 낡은 괘종시계가 쉰 목소리로 한 번 울린다. 셔터를 내리려던 참에, 서가 깊은 곳에서 철썩 하고 파도 소리가 들린다.",
+      "{{narrator}}: 계산대 옆 의자에 거꾸로 걸터앉아 있던 도현이 벌떡 일어난다. 장부를 정리하던 서윤도 연필을 내려놓고 고개를 든다.",
+      "{{char2}}: 들었지? 들었지! 파도 소리야. 사장님, 오늘 바다 나오는 책 들어왔어요?",
+      "{{char}}: …3번 서가예요. 바다가 나오는 책은 거기밖에 없으니까. 같이 가 볼래요? 무서우면 여기 있어도 돼요. 대신 문은 잠그지 마세요.",
+      "{{char2}}: 파트너는 당연히 가지. 그치? 내가 손전등 비춰 줄게.",
+    ),
+    tags: ["기본 작품", "현대판타지", "일상", "다인캐"],
+    cast: [
+      { characterId: SEOYUN_ID, relationship: SEOYUN_REL },
+      { characterId: DOHYUN_ID, relationship: DOHYUN_REL },
+    ],
+    listed: true,
   },
 ];
+
+const vis = (s: OfficialStory) => (s.listed ? "public" : "unlisted");
 
 /** SQL 문자열 리터럴. 작은따옴표를 두 번 쓴다(달러 인용 없이도 안전하게). */
 function lit(value: string): string {
@@ -176,6 +213,7 @@ function arr(values: string[]): string {
 /**
  * 공식 캐릭터·작품을 넣는(이미 있으면 내용을 맞추는) SQL. 마이그레이션에 그대로 들어간다.
  * owner_id는 비우고(공식), 공개·승인으로 둔다(`can_read_story` 등은 owner_id is null로 판단하지만 표시용 값도 맞춘다).
+ * 홈에서 내린 작품(`listed: false`)은 unlisted — 홈 목록은 public만 보인다(`listOfficialStories`).
  */
 export function officialSeedSql(): string {
   const chars = OFFICIAL_CHARACTERS.map(
@@ -194,14 +232,18 @@ on conflict (id) do update set
     (s) => `insert into public.stories
   (id, owner_id, title, description, world_setting, scenario, intro, tags, visibility, review_status)
 values (${lit(s.id)}, null, ${lit(s.title)}, ${lit(s.description)}, ${lit(s.worldSetting)}, ${lit(s.scenario)},
-  ${lit(s.intro)}, ${arr(s.tags)}, 'public', 'approved')
+  ${lit(s.intro)}, ${arr(s.tags)}, ${lit(vis(s))}, 'approved')
 on conflict (id) do update set
   owner_id = null, title = excluded.title, description = excluded.description,
   world_setting = excluded.world_setting, scenario = excluded.scenario, intro = excluded.intro,
-  tags = excluded.tags, visibility = 'public', review_status = 'approved';
-insert into public.story_characters (story_id, character_id, position, relationship)
-values (${lit(s.id)}, ${lit(s.characterId)}, 0, ${lit(s.relationship)})
-on conflict (story_id, character_id) do update set relationship = excluded.relationship;`,
+  tags = excluded.tags, visibility = excluded.visibility, review_status = 'approved';
+${s.cast
+  .map(
+    (c, i) => `insert into public.story_characters (story_id, character_id, position, relationship)
+values (${lit(s.id)}, ${lit(c.characterId)}, ${i}, ${lit(c.relationship)})
+on conflict (story_id, character_id) do update set position = excluded.position, relationship = excluded.relationship;`,
+  )
+  .join("\n")}`,
   );
   return [...chars, ...stories].join("\n\n");
 }

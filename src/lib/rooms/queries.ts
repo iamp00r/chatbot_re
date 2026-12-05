@@ -11,7 +11,13 @@ import { createClient } from "@/lib/supabase/server";
  * 채팅방 읽기. Supabase 서버 클라이언트(사용자 JWT)라 RLS(rooms_read: 방 주인만, messages: owns_room)가 적용된다.
  */
 
-export type RoomCharacter = { id: string; name: string; avatarUrl: string | null };
+export type RoomCharacter = {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+  /** 지금 장면에 있는지(M3-4) */
+  inScene: boolean;
+};
 
 export type RoomMessage = {
   id: string;
@@ -42,6 +48,9 @@ export type RoomView = {
   introLastSeq: number;
   /** 이 방이 답할 모델(M1-15). 고른 게 없으면 기본 모델 */
   chatModel: CurrentChatModel;
+  /** 내 말 뒤에 캐릭터가 이어 말할 횟수(M3-3, 0~3) */
+  autoContinue: number;
+  /** 등장 캐릭터(작품 순서) */
   characters: RoomCharacter[];
   messages: RoomMessage[];
   /** 좋아요한 답의 id(M1-18). 다른 후보로 넘겨도 표시가 맞게 방 전체를 읽는다 */
@@ -54,16 +63,18 @@ type RoomRow = {
   story_id: string;
   intro_last_seq: number | string;
   chat_model: string | null;
-  stories: { title: string } | null;
+  auto_continue: number | null;
+  stories: { title: string; story_characters: { character_id: string; position: number }[] } | null;
   personas: { name: string; avatar_url: string | null } | null;
   room_participants: {
     character_id: string;
+    in_scene: boolean;
     characters: { id: string; name: string; avatar_url: string | null } | null;
   }[];
 };
 
 const ROOM_SELECT =
-  "id, title, story_id, intro_last_seq, chat_model, stories(title), personas(name, avatar_url), room_participants(character_id, characters(id, name, avatar_url))";
+  "id, title, story_id, intro_last_seq, chat_model, auto_continue, stories(title, story_characters(character_id, position)), personas(name, avatar_url), room_participants(character_id, in_scene, characters(id, name, avatar_url))";
 
 export async function getMyRoom(userId: string, roomId: string): Promise<RoomView | null> {
   const supabase = await createClient();
@@ -123,15 +134,32 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
     personaAvatarUrl: safeAvatar(room.personas?.avatar_url),
     introLastSeq,
     chatModel: currentChatModel(room.chat_model),
-    characters: room.room_participants
-      .map((p) => p.characters)
-      .filter((c): c is NonNullable<typeof c> => c !== null)
-      .map((c) => ({ id: c.id, name: c.name, avatarUrl: safeAvatar(c.avatar_url) })),
+    autoContinue: Number(room.auto_continue ?? 0),
+    characters: sortByStory(room)
+      .filter((p) => p.characters !== null)
+      .map((p) => ({
+        id: p.characters!.id,
+        name: p.characters!.name,
+        avatarUrl: safeAvatar(p.characters!.avatar_url),
+        inScene: p.in_scene !== false,
+      })),
     messages,
     likedMessageIds: (likes ?? [])
       .map((l: { message_id: string | null }) => l.message_id)
       .filter((id): id is string => !!id),
   };
+}
+
+/** 참여자를 작품의 등장 순서(position)로. 작품에서 빠진 캐릭터는 뒤로 */
+function sortByStory(room: RoomRow) {
+  const pos = new Map(
+    (room.stories?.story_characters ?? []).map((sc) => [sc.character_id, sc.position]),
+  );
+  const at = (id: string) => pos.get(id) ?? Number.MAX_SAFE_INTEGER;
+  return [...room.room_participants].sort(
+    (a, b) =>
+      at(a.character_id) - at(b.character_id) || a.character_id.localeCompare(b.character_id),
+  );
 }
 
 export type RoomVariant = NonNullable<RoomMessage["variants"]>[number];

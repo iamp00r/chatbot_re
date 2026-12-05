@@ -21,13 +21,13 @@ export function fitText(raw: string, max: number, opts: { singleLine?: boolean }
 /** 줄 단위 칸(예시 대화·인트로): 저장 형식이 한도를 넘지 않을 때까지 뒤에서부터 줄을 뺀다. 빈 줄은 버린다. */
 export function fitLines(lines: DialogueLine[], max: number): string {
   const kept = lines
-    .map((l) => ({ role: l.role, text: normalizeText(l.text ?? "").trim() }))
+    .map((l) => ({ ...l, text: normalizeText(l.text ?? "").trim() }))
     .filter((l) => l.text !== "");
   while (kept.length > 1 && countChars(serializeExampleDialogue(kept)) > max) kept.pop();
   const out = serializeExampleDialogue(kept);
   // 한 줄만 남았는데도 길면 그 줄을 자른다
   if (countChars(out) > max && kept.length === 1) {
-    const head = `{{${kept[0].role}}}: `;
+    const head = serializeExampleDialogue([{ ...kept[0], text: "x" }]).slice(0, -1);
     return head + fitText(kept[0].text, max - countChars(head));
   }
   return out;

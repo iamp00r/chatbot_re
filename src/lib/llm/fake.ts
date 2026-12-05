@@ -23,7 +23,10 @@ function lastUserText(prompt: PromptMessage[]): string {
       ? last.content
       : last.content.map((p) => (p.type === "text" ? (p.text ?? "") : "")).join("");
   // 넛지(지시)는 빼고 사용자가 쓴 말만
-  return text.replace(/\n*\(지시:[^)]*\)\s*$/, "").trim();
+  // 다인캐(M3): 연달은 user 턴은 빈 줄로 합쳐진다("도현: …\n\n사용자 말"). 마지막 덩어리만
+  const said = text.replace(/\n*\(지시:[^)]*\)\s*$/, "").trim();
+  const blocks = said.split(/\n\n/).filter((b) => !b.trim().startsWith("(지시:"));
+  return blocks.at(-1)?.trim() ?? "";
 }
 
 /** 지시문에 상태창 규칙(프롬프트 v3)이 있는가 */
@@ -98,7 +101,7 @@ export function fakeChatModel(): LanguageModel {
 }
 
 /**
- * E2E용 가짜 초안 모델(M2.5-2·3). 구조화 출력 이름(`character_draft_v1`·`story_draft_v1`)을 보고 정해진 JSON을 돌려준다.
+ * E2E용 가짜 초안 모델(M2.5-2·3). 구조화 출력 이름(`character_draft_v1`·`story_draft_v2`)을 보고 정해진 JSON을 돌려준다.
  * 사용자 설명 첫 줄을 캐릭터 이름·작품 제목 끝에 붙여, 화면이 이번 요청의 결과로 채워졌는지 확인할 수 있게 한다.
  */
 export function fakeDraftModel(): LanguageModel {
@@ -110,16 +113,17 @@ export function fakeDraftModel(): LanguageModel {
       const idea = (/<설명>\n([^\n]*)/.exec(said)?.[1] ?? "").trim().slice(0, 10);
       const name = responseFormat?.type === "json" ? responseFormat.name : undefined;
       const object =
-        name === "story_draft_v1"
+        name === "story_draft_v2"
           ? {
               title: `빗소리 찻집 ${idea}`.trim(),
               description: "비 오는 날에만 문을 여는 찻집 이야기.",
               worldSetting: "현대 서울. 골목 끝 찻집은 비 오는 날에만 문을 연다.",
               scenario: "퇴근길 소나기를 피해 찻집에 들어왔다.",
-              relationship: "처음 만난 손님과 주인.",
+              // 이름을 모르는 가짜라 순서로 맞춰진다(storyDraftToForm)
+              relationships: [{ character: "", text: "처음 만난 손님과 주인." }],
               intro: [
-                { role: "narrator", text: "문에 달린 종이 맑게 울린다." },
-                { role: "char", text: "어서 오세요. 비를 많이 맞으셨네요." },
+                { role: "narrator", character: "", text: "문에 달린 종이 맑게 울린다." },
+                { role: "char", character: "", text: "어서 오세요. 비를 많이 맞으셨네요." },
               ],
               tags: ["일상", "#힐링", "일상"],
             }

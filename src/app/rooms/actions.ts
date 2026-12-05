@@ -306,6 +306,63 @@ export async function setRoomChatModel(
   return { ok: true, label: chatModelLabel(rawModel) };
 }
 
+export type SetSceneResult = { ok: true; present: string[] } | { ok: false; error: string };
+
+/**
+ * 장면 참여자 넣고 빼기(M3-4). DB 함수 set_in_scene이 내 방인지·마지막 한 명은 빼지 않는지 확인한다.
+ * 다음 메시지부터 present_character_ids와 화자 후보에 반영된다(이미 오간 메시지는 그대로).
+ */
+export async function setRoomScene(
+  roomId: string,
+  characterId: string,
+  inScene: boolean,
+): Promise<SetSceneResult> {
+  await requireProfile();
+  if (!idSchema.safeParse(roomId).success || !idSchema.safeParse(characterId).success) {
+    return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  }
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("set_in_scene", {
+    p_room_id: roomId,
+    p_character_id: characterId,
+    p_in_scene: inScene === true,
+  });
+  if (error) {
+    if (error.code === "23514")
+      return { ok: false, error: "장면에는 캐릭터가 한 명 이상 있어야 해요." };
+    if (error.code === "P0002") return { ok: false, error: "채팅방을 찾을 수 없어요." };
+    console.error("[rooms] 장면 참여자 바꾸기 실패", error);
+    return { ok: false, error: "바꾸지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+  return { ok: true, present: (data ?? []) as string[] };
+}
+
+export type SetAutoContinueResult = { ok: true; value: number } | { ok: false; error: string };
+
+/** 이어 말하기 횟수(M3-3, 0~3). DB check(rooms_auto_continue_range)가 한 번 더 막는다 */
+export async function setRoomAutoContinue(
+  roomId: string,
+  raw: unknown,
+): Promise<SetAutoContinueResult> {
+  const { user } = await requireProfile();
+  if (!idSchema.safeParse(roomId).success) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  const value = z.number().int().min(0).max(3).safeParse(raw);
+  if (!value.success) return { ok: false, error: "0~3 사이로 골라 주세요." };
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("rooms")
+    .update({ auto_continue: value.data })
+    .eq("id", roomId)
+    .eq("owner_id", user.id)
+    .select("id");
+  if (error) {
+    console.error("[rooms] 이어 말하기 바꾸기 실패", error);
+    return { ok: false, error: "바꾸지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+  if (!data?.length) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  return { ok: true, value: value.data };
+}
+
 export type DeleteRoomResult = { ok: true } | { ok: false; error: string };
 
 /**

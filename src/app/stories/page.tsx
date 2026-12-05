@@ -59,7 +59,9 @@ async function StoryList() {
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="font-medium">{s.title}</span>
               <span className="truncate text-sm text-muted-foreground">
-                {s.character ? `${s.character.name} 등장` : "등장 캐릭터 없음"}
+                {s.characters.length > 0
+                  ? `${s.characters.map((c) => c.name).join(", ")} 등장`
+                  : "등장 캐릭터 없음"}
                 {s.description ? ` · ${s.description}` : ""}
               </span>
             </span>

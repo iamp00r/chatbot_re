@@ -5,7 +5,7 @@ import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { serializeExampleDialogue } from "../../../src/lib/characters/example-dialogue";
 import { toCharacterRow, validateCharacter } from "../../../src/lib/characters/fields";
 import { toPersonaRow, validatePersona } from "../../../src/lib/personas/fields";
-import { toStoryCharacterRow, toStoryRow, validateStory } from "../../../src/lib/stories/fields";
+import { toStoryCharacterRows, toStoryRow, validateStory } from "../../../src/lib/stories/fields";
 import { PNG_1PX } from "./images";
 import { FAKE_SUPABASE_URL, signInAs } from "./session";
 
@@ -27,7 +27,12 @@ type Seed = {
     name: string;
     exampleDialogues: { role: "user" | "char" | "narrator"; text: string }[];
   };
-  story?: { title: string; intro: { role: "user" | "char" | "narrator"; text: string }[] };
+  /** 첫 캐릭터 뒤에 함께 등장할 캐릭터(다인캐, M3-1). 인트로 줄은 `char: 2`처럼 순서를 적는다 */
+  extraCharacters?: { name: string; talkativeness?: number }[];
+  story?: {
+    title: string;
+    intro: { role: "user" | "char" | "narrator"; text: string; char?: number }[];
+  };
 };
 
 /** chat.spec 기본 데이터(예전 화면 준비와 같은 값) */
@@ -56,6 +61,7 @@ export async function seedRoom(
     nickname = "손님",
     personaWithPhoto = false,
     character = DEFAULT_CHARACTER,
+    extraCharacters = [],
     story = DEFAULT_STORY,
   }: Seed = {},
 ) {
@@ -118,20 +124,38 @@ export async function seedRoom(
     owner_id: userId,
   });
 
+  const extraIds: string[] = [];
+  for (const extra of extraCharacters) {
+    const c = validateCharacter({
+      name: extra.name,
+      tagline: "",
+      appearance: "",
+      personality: "",
+      speechStyle: "",
+      background: "",
+      rules: "",
+      exampleDialogues: `{{char}}: 나는 ${extra.name}.`,
+    });
+    if (!c.ok) throw new Error(JSON.stringify(c.errors));
+    extraIds.push((await insert("characters", { ...toCharacterRow(c.data), owner_id: userId })).id);
+  }
+
   const st = validateStory({
     title: story.title,
     description: "",
     worldSetting: "",
     scenario: "",
-    relationship: "",
     intro: serializeExampleDialogue(story.intro),
     tags: "",
-    characterId,
+    cast: [characterId, ...extraIds].map((id) => ({ characterId: id, relationship: "" })),
     visibility: "private",
   });
   if (!st.ok) throw new Error(JSON.stringify(st.errors));
   const { id: storyId } = await insert("stories", { ...toStoryRow(st.data), owner_id: userId });
-  await call("/rest/v1/story_characters", toStoryCharacterRow(storyId, st.data));
+  const castRows = toStoryCharacterRows(storyId, st.data).map((row, i) =>
+    i === 0 ? row : { ...row, talkativeness: extraCharacters[i - 1].talkativeness ?? 0.5 },
+  );
+  for (const row of castRows) await call("/rest/v1/story_characters", row);
 
   // 작품 상세의 "대화 시작"(src/app/rooms/actions.ts): 페르소나를 비우면 기본 페르소나
   const roomId = (await call("/rest/v1/rpc/start_room", {
@@ -141,5 +165,5 @@ export async function seedRoom(
 
   await page.goto(`/rooms/${roomId}`);
   await expect(page).toHaveURL(new RegExp(`/rooms/${roomId}$`));
-  return { userId, characterId, storyId, roomId };
+  return { userId, characterId, extraIds, storyId, roomId };
 }
