@@ -10,7 +10,7 @@
 //   기본을 지우면 가장 최근에 고친 것을 기본으로), 여러 칸 order(`is_default.desc,created_at.asc`)
 // - POST   /rest/v1/rpc/start_room : 내 작품만. 방·참여자·인트로 메시지(줄마다 하나), 페르소나 비면 기본(함수 흉내)
 // - GET    /rest/v1/rooms : 본인 방만. select의 stories(…)·personas(…)·room_participants(…characters(…)) 임베드 흉내
-// - PATCH/DELETE /rest/v1/rooms : 본인 방만(M1-11). 제목 1~50자 또는 null. 모델(M1-15)은 허용 목록 2개 또는 null. 지우면 메시지도 지우고 로그는 남긴다(프롬프트만 비움)
+// - PATCH/DELETE /rest/v1/rooms : 본인 방만(M1-11). 제목 1~50자 또는 null. 모델(M1-15)은 허용 목록 2개 또는 null. 페르소나(#88)는 내 것 또는 null. 지우면 메시지도 지우고 로그는 남긴다(프롬프트만 비움)
 // - POST   /rest/v1/rpc/list_my_rooms : 내 채팅방 목록, 최근 대화 순(함수 흉내, M1-11). 메시지가 생기면 last_message_at이 오른다
 // - GET    /rest/v1/messages : 본인 방의 메시지만, order=seq(.desc), limit, `is.null`·`in.(…)` 필터
 // - POST   /rest/v1/messages : 답장 저장(본인 방만, seq·variant 중복 거부)
@@ -502,8 +502,17 @@ async function handleRooms(req, res, url, claims) {
     if (badTitle || badModel) {
       return send(res, 400, { code: "23514", message: "violates check constraint" });
     }
+    // 페르소나 바꾸기(채팅방 안, #88): 주인의 페르소나만(rooms_persona 트리거 흉내)
+    if (
+      "persona_id" in body &&
+      body.persona_id !== null &&
+      personas.get(body.persona_id)?.owner_id !== claims.sub
+    ) {
+      return send(res, 403, { code: "42501", message: "채팅방 주인의 페르소나가 아닙니다" });
+    }
     const rows = mine();
     for (const r of rows) {
+      if ("persona_id" in body) r.persona_id = body.persona_id;
       if ("title" in body) r.title = body.title;
       if ("chat_model" in body) r.chat_model = body.chat_model;
     }

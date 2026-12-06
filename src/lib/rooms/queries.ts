@@ -34,6 +34,8 @@ export type RoomView = {
   customTitle: string | null;
   storyId: string;
   storyTitle: string;
+  /** 이 방의 페르소나 id. 없으면 null(닉네임으로 대화) — 채팅방 안 페르소나 바꾸기의 지금 값 */
+  personaId: string | null;
   /** 페르소나가 없으면 null(화면에서는 닉네임) */
   personaName: string | null;
   /** 페르소나 사진. 없거나 우리 버킷 주소가 아니면 null */
@@ -54,6 +56,7 @@ type RoomRow = {
   story_id: string;
   intro_last_seq: number | string;
   chat_model: string | null;
+  persona_id: string | null;
   stories: { title: string } | null;
   personas: { name: string; avatar_url: string | null } | null;
   room_participants: {
@@ -63,7 +66,7 @@ type RoomRow = {
 };
 
 const ROOM_SELECT =
-  "id, title, story_id, intro_last_seq, chat_model, stories(title), personas(name, avatar_url), room_participants(character_id, characters(id, name, avatar_url))";
+  "id, title, story_id, intro_last_seq, chat_model, persona_id, stories(title), personas(name, avatar_url), room_participants(character_id, characters(id, name, avatar_url))";
 
 export async function getMyRoom(userId: string, roomId: string): Promise<RoomView | null> {
   const supabase = await createClient();
@@ -119,6 +122,7 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
     customTitle: room.title,
     storyId: room.story_id,
     storyTitle: room.stories?.title ?? "",
+    personaId: room.persona_id,
     personaName: room.personas?.name ?? null,
     personaAvatarUrl: safeAvatar(room.personas?.avatar_url),
     introLastSeq,

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BookmarkIcon,
   EllipsisVerticalIcon,
   GitBranchIcon,
   PencilIcon,
@@ -71,6 +72,8 @@ export function MessageItem({
   liked = false,
   onLike,
   showState = true,
+  bookmarked = false,
+  onBookmark,
 }: {
   message: ChatMessage;
   name: string;
@@ -98,6 +101,10 @@ export function MessageItem({
   onLike?: () => Promise<string | null>;
   /** 상태창(M2-19)을 말풍선 위에 보일지(채팅 ⋮에서 숨김) */
   showState?: boolean;
+  /** 책갈피를 달았는가 */
+  bookmarked?: boolean;
+  /** 책갈피 달기·빼기(이 브라우저에 저장) */
+  onBookmark?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -250,6 +257,20 @@ export function MessageItem({
             <GitBranchIcon />
             <ToolLabel>{forking ? "복사하는 중…" : "갈라 시작"}</ToolLabel>
           </Button>
+          {onBookmark && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={cn(TOOL_BUTTON, bookmarked && "text-primary")}
+              title={bookmarked ? "책갈피 빼기" : "책갈피 — 나중에 이 메시지로 바로 옮겨 가요"}
+              aria-pressed={bookmarked}
+              onClick={onBookmark}
+            >
+              <BookmarkIcon className={cn(bookmarked && "fill-current")} />
+              <ToolLabel>책갈피</ToolLabel>
+            </Button>
+          )}
         </>
       )}
     </div>
@@ -265,6 +286,16 @@ export function MessageItem({
       onInspect={inspectable ? () => setInspecting(true) : undefined}
       liked={liked}
       onLike={likeable ? () => void like() : undefined}
+      bookmarked={bookmarked}
+      onBookmark={onBookmark}
+    />
+  );
+  // 책갈피 표시(이름 옆·내레이션 앞). 마지막 메시지는 도구 줄 버튼이 함께 보인다
+  const mark = bookmarked && (
+    <BookmarkIcon
+      role="img"
+      aria-label="책갈피"
+      className="inline size-3.5 shrink-0 fill-current align-[-2px] text-primary"
     />
   );
   const inspector = inspectable && inspecting && (
@@ -290,9 +321,10 @@ export function MessageItem({
 
   if (isNarration) {
     return (
-      <li className="flex flex-col gap-1 text-muted-foreground italic">
+      <li data-seq={message.seq} className="flex flex-col gap-1 text-muted-foreground italic">
         {editor || (
           <div className="flex items-start gap-1">
+            {mark}
             <div data-message-body="" className="min-w-0 flex-1">
               <Narration text={message.content} />
             </div>
@@ -308,12 +340,16 @@ export function MessageItem({
 
   return (
     <li
+      data-seq={message.seq}
       className={cn("flex items-start gap-2", isMe && "flex-row-reverse")}
       aria-busy={status === "waiting" || status === "streaming" || undefined}
     >
       <ChatAvatar url={avatarUrl} name={name} />
       <div className={cn("flex min-w-0 flex-1 flex-col gap-1", isMe ? "items-end" : "items-start")}>
-        <span className="text-xs text-muted-foreground">{name}</span>
+        <span className="flex items-center gap-1 text-xs text-muted-foreground">
+          {name}
+          {mark}
+        </span>
         {showState && message.role === "character" && !editing && (
           <ReplyStateBar state={replyState} />
         )}
@@ -368,6 +404,8 @@ function MessageMenu({
   onInspect,
   liked = false,
   onLike,
+  bookmarked = false,
+  onBookmark,
 }: {
   label: string;
   onEdit: () => void;
@@ -380,6 +418,8 @@ function MessageMenu({
   /** 캐릭터 답이면 "좋아요"(M1-18) */
   liked?: boolean;
   onLike?: () => void;
+  bookmarked?: boolean;
+  onBookmark?: () => void;
 }) {
   return (
     <div className="flex shrink-0 flex-col items-center gap-1">
@@ -422,6 +462,12 @@ function MessageMenu({
             <DropdownMenuItem onSelect={onInspect}>
               <ScrollTextIcon />
               프롬프트 보기
+            </DropdownMenuItem>
+          )}
+          {onBookmark && (
+            <DropdownMenuItem onSelect={onBookmark}>
+              <BookmarkIcon />
+              {bookmarked ? "책갈피 빼기" : "책갈피"}
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>

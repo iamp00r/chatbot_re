@@ -1,6 +1,14 @@
 "use client";
 
-import { useActionState, useId, useLayoutEffect, useState, useTransition } from "react";
+import {
+  useActionState,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 
 import { savePersona, type PersonaFormState } from "@/app/personas/actions";
 import { Button } from "@/components/ui/button";
@@ -42,6 +50,11 @@ type Props = {
   alreadyDefault?: boolean;
   /** 첫 페르소나는 자동으로 기본이 된다 */
   isFirst?: boolean;
+  /**
+   * 넘기면(채팅방 안 대화 상자) 저장 뒤 목록으로 옮겨 가지 않고 이것을 부른다(저장한 페르소나 id).
+   * 대화 상자 안이라 아래 저장 줄을 붙여 두지 않는다.
+   */
+  onSaved?: (id: string) => void;
 };
 
 export function PersonaForm({
@@ -50,8 +63,17 @@ export function PersonaForm({
   alreadyDefault = false,
   isFirst = false,
   initialAvatarUrl = null,
+  onSaved,
 }: Props) {
   const [state, formAction, saving] = useActionState(savePersona, initialState);
+  // 저장 결과가 새로 오면 한 번만 알린다(대화 상자를 닫고 방을 새로 읽는다)
+  const onSavedRef = useRef(onSaved);
+  useEffect(() => {
+    onSavedRef.current = onSaved;
+  }, [onSaved]);
+  useEffect(() => {
+    if (state.savedId) onSavedRef.current?.(state.savedId);
+  }, [state]);
   // 숨겨 둔 다른 화면의 폼과 id가 겹치지 않게 접두어를 붙인다(character-form과 같은 이유)
   const uid = useId();
   const [, startTransition] = useTransition();
@@ -121,6 +143,7 @@ export function PersonaForm({
     if (personaId) fd.set("id", personaId);
     for (const k of PERSONA_FIELD_KEYS) fd.set(k, values[k]);
     if (makeDefault) fd.set("isDefault", "1");
+    if (onSaved) fd.set("stay", "1");
     avatar.appendTo(fd);
     setEditedSinceSubmit(new Set());
     setSubmitted(true);
@@ -230,7 +253,12 @@ export function PersonaForm({
         </label>
       )}
 
-      <div className="sticky bottom-0 flex flex-col gap-2 border-t bg-background py-4">
+      <div
+        className={cn(
+          "flex flex-col gap-2 border-t bg-background py-4",
+          !onSaved && "sticky bottom-0",
+        )}
+      >
         {(submitted && state.error && editedSinceSubmit.size === 0) ||
         hasClientErrors ||
         anyOver ? (

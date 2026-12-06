@@ -306,6 +306,42 @@ export async function setRoomChatModel(
   return { ok: true, label: chatModelLabel(rawModel) };
 }
 
+export type SetRoomPersonaResult = { ok: true } | { ok: false; error: string };
+
+/**
+ * 채팅방 안에서 페르소나 바꾸기(채팅 머리 "나: …"). null이면 페르소나 없이(닉네임으로) 대화한다.
+ * 다음 답부터 프롬프트 5번(사용자 페르소나)이 바뀐다 — 이미 오간 메시지는 그대로.
+ * 남의 페르소나는 DB 트리거 rooms_persona가 막는다(42501). 쓰기는 사용자 JWT라 rooms_update 정책도 적용된다.
+ */
+export async function setRoomPersona(
+  roomId: string,
+  rawPersonaId: unknown,
+): Promise<SetRoomPersonaResult> {
+  const { user } = await requireProfile();
+  if (!idSchema.safeParse(roomId).success) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  let personaId: string | null = null;
+  if (rawPersonaId !== null) {
+    const parsed = idSchema.safeParse(rawPersonaId);
+    if (!parsed.success) return { ok: false, error: "고를 수 없는 페르소나예요." };
+    personaId = parsed.data;
+  }
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("rooms")
+    .update({ persona_id: personaId })
+    .eq("id", roomId)
+    .eq("owner_id", user.id)
+    .select("id");
+  if (error) {
+    console.error("[rooms] 페르소나 바꾸기 실패", error);
+    if (error.code === "42501") return { ok: false, error: "고를 수 없는 페르소나예요." };
+    return { ok: false, error: "페르소나를 바꾸지 못했어요. 잠시 뒤 다시 시도하세요." };
+  }
+  if (!data?.length) return { ok: false, error: "채팅방을 찾을 수 없어요." };
+  return { ok: true };
+}
+
 export type DeleteRoomResult = { ok: true } | { ok: false; error: string };
 
 /**
