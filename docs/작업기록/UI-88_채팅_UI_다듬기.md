@@ -2,7 +2,7 @@
 
 | PR | 이슈 | 완료일 | 주요 파일 |
 |---|---|---|---|
-| (PR 번호) | #88 | (검수 뒤) | `src/lib/ui/theme.ts`, `src/hooks/use-theme.ts`, `src/components/theme-toggle.tsx`, `src/components/chat/chat-scroll-nav.tsx`, `src/hooks/use-room-bookmarks.ts`, `src/components/chat/room-persona.tsx`, `src/app/rooms/[id]/page.tsx` |
+| #89 | #88 | (검수 뒤) | `src/lib/ui/theme.ts`, `src/hooks/use-theme.ts`, `src/components/theme-toggle.tsx`, `src/components/chat/chat-scroll-nav.tsx`, `src/hooks/use-room-bookmarks.ts`, `src/components/chat/room-persona.tsx`, `src/app/rooms/[id]/page.tsx` |
 
 ## 개요
 
