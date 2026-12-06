@@ -8,7 +8,11 @@ import { toggleRoomLike } from "@/app/rooms/actions";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useReplyStateVisible } from "@/hooks/use-reply-state-visible";
+import { useRoomBookmarks } from "@/hooks/use-room-bookmarks";
 import { isSettled, useRoomStream, variantsOf, type ChatMessage } from "@/hooks/use-room-stream";
+import { bookmarkExcerpt } from "@/lib/ui/bookmarks";
+
+import { ChatScrollNav, type BookmarkEntry } from "./chat-scroll-nav";
 
 import { MemoryNewsToast, useMemoryNews } from "./memory-news";
 import { MessageItem, TOOL_BUTTON, ToolLabel } from "./message-item";
@@ -17,6 +21,7 @@ import { MessageItem, TOOL_BUTTON, ToolLabel } from "./message-item";
  * 채팅 화면의 대화 목록 + 입력칸 (M1-5). 메시지는 서술 형식으로 그리고 옆에 아바타를 붙인다(M1-6).
  * 마지막 캐릭터 답(인트로 제외) 아래에는 후보 넘기기(‹ 2/3 ›)와 "다시 생성"(M1-7).
  * 그 아래 도구 줄에 좋아요(M1-18)·수정·삭제(M1-8)·프롬프트 보기(M1-10)도 함께 있고, 위의 메시지들은 말풍선 옆 ⋮ 메뉴(수정·여기로 되감기·삭제). 메시지 그리기는 `message-item.tsx`.
+ * 입력칸 위 오른쪽에 맨 위로·맨 아래로·책갈피 버튼(`chat-scroll-nav.tsx`). 책갈피는 메시지 ⋮ 메뉴·도구 줄에서 단다.
  * 서버 컴포넌트(`/rooms/[id]/page.tsx`)가 저장된 메시지를 읽어 넘기고, 이후는 이 컴포넌트가 이어 그린다.
  */
 
@@ -74,6 +79,8 @@ export function RoomChat({
     flip(result.liked);
     return null;
   }
+  // 책갈피(이 브라우저에 방마다 저장)
+  const { bookmarks, toggle: toggleBookmark, clear: clearBookmarks } = useRoomBookmarks(roomId);
   const endRef = useRef<HTMLDivElement>(null);
   const busy = status !== "idle";
 
@@ -111,6 +118,14 @@ export function RoomChat({
     return { name: c?.name ?? "캐릭터", avatarUrl: c?.avatarUrl ?? null };
   };
 
+  // 대화에 지금 있는 책갈피만 목록에(되감기로 사라진 seq는 빼고)
+  const bookmarkEntries: BookmarkEntry[] = bookmarks.flatMap((seq) => {
+    const m = messages.find((x) => x.seq === seq);
+    if (!m) return [];
+    const name = m.role === "narrator" || m.role === "system" ? "내레이션" : speakerOf(m).name;
+    return [{ seq, name, excerpt: bookmarkExcerpt(m.content) }];
+  });
+
   return (
     <>
       <ol className="flex flex-1 flex-col gap-4" aria-label="대화">
@@ -133,6 +148,8 @@ export function RoomChat({
               liked={liked.has(m.id)}
               onLike={() => toggleLike(m.id)}
               showState={showState}
+              bookmarked={bookmarks.includes(m.seq)}
+              onBookmark={() => toggleBookmark(m.seq)}
               variantTools={
                 isLastReply && (
                   <VariantControls
@@ -149,12 +166,17 @@ export function RoomChat({
       </ol>
 
       <form
-        className="sticky bottom-0 flex flex-col gap-2 border-t bg-background py-4"
+        className="sticky bottom-0 z-10 flex flex-col gap-2 border-t bg-background py-4"
         onSubmit={(e) => {
           e.preventDefault();
           void submit();
         }}
       >
+        <ChatScrollNav
+          bookmarks={bookmarkEntries}
+          onToggleBookmark={toggleBookmark}
+          onClearBookmarks={clearBookmarks}
+        />
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}

@@ -5,6 +5,7 @@ import { signOut } from "@/app/auth/actions";
 import { Button } from "@/components/ui/button";
 import { RefreshOnReturn } from "@/components/rooms/refresh-on-return";
 import { RoomList } from "@/components/rooms/room-list";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { requireProfile } from "@/lib/auth/dal";
 import { listMyRooms } from "@/lib/rooms/queries";
 import { listMyStories, listOfficialStories, type StorySummary } from "@/lib/stories/queries";
@@ -69,6 +70,7 @@ async function Greeting() {
           로그아웃
         </Button>
       </form>
+      <ThemeToggle />
     </div>
   );
 }

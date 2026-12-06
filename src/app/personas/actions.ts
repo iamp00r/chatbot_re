@@ -16,7 +16,12 @@ import {
 import { requireSupabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
-export type PersonaFormState = { error: string | null; fieldErrors: PersonaFieldErrors };
+export type PersonaFormState = {
+  error: string | null;
+  fieldErrors: PersonaFieldErrors;
+  /** 폼에 `stay`를 보냈을 때(채팅방 안 대화 상자) 저장한 페르소나 id — 목록으로 옮겨 가지 않는다 */
+  savedId?: string;
+};
 
 const idSchema = z.uuid();
 const LIST_PATH = "/personas";
@@ -26,6 +31,7 @@ const LIST_PATH = "/personas";
  * 서버 액션은 누구나 직접 부를 수 있는 공개 엔드포인트라 로그인·입력을 여기서 다시 확인하고,
  * 쓰기는 사용자 JWT 클라이언트로 해서 RLS(owner_id = auth.uid())가 최종 방어선이 된다.
  * 기본 페르소나의 "하나만" 규칙은 DB 트리거가 지킨다(`personas_before_write`).
+ * `stay`가 있으면(채팅방 안 대화 상자) 목록으로 옮겨 가지 않고 저장한 id를 돌려준다.
  * 사진(M1-6)은 캐릭터 아바타와 같은 방식: 새 사진을 먼저 올리고, 행 저장이 실패하면 지우고, 성공하면 옛 사진을 지운다.
  */
 export async function savePersona(
@@ -116,6 +122,9 @@ export async function savePersona(
   }
 
   revalidatePath(LIST_PATH, "layout");
+  if (formData.get("stay") === "1") {
+    return { error: null, fieldErrors: {}, savedId: (data ?? [])[0]?.id as string | undefined };
+  }
   redirect(LIST_PATH);
 }
 
