@@ -108,24 +108,47 @@ const STORY_DRAFT: StoryDraft = {
   description: "찻집 이야기.",
   worldSetting: "현대 서울.",
   scenario: "소나기를 피해 들어왔다.",
-  relationship: "손님과 주인.",
+  relationships: [{ character: "리아", text: "손님과 주인." }],
   intro: [
-    { role: "narrator", text: "종이 울린다." },
-    { role: "char", text: "어서 오세요." },
+    { role: "narrator", character: "", text: "종이 울린다." },
+    { role: "char", character: "리아", text: "어서 오세요." },
   ],
   tags: ["#일상", "일상", "힐링", "아주아주아주아주아주긴태그이름이다", "a", "b", "c"],
 };
 
 describe("작품 초안 → 폼 (M2.5-3)", () => {
   it("검증을 통과하고, 태그는 # 떼기·중복·너무 긴 것 빼기·5개까지", () => {
-    const form = storyDraftToForm(STORY_DRAFT);
+    const { relationships, ...form } = storyDraftToForm(STORY_DRAFT, ["리아"]);
     expect(form.tags).toBe("일상, 힐링, a, b, c");
+    expect(relationships).toEqual(["손님과 주인."]);
     const r = validateStory({
       ...form,
-      characterId: "11111111-1111-4111-8111-111111111111",
+      cast: [
+        { characterId: "11111111-1111-4111-8111-111111111111", relationship: relationships[0] },
+      ],
       visibility: "private",
     });
     expect(r.ok).toBe(true);
+  });
+  it("여러 캐릭터(M3-1): 관계·인트로 줄을 이름으로 맞춘다", () => {
+    const draft: StoryDraft = {
+      ...STORY_DRAFT,
+      relationships: [
+        { character: "도윤", text: "옆집 이웃." },
+        { character: "리아", text: "손님과 주인." },
+      ],
+      intro: [
+        { role: "narrator", character: "", text: "종이 울린다." },
+        { role: "char", character: "도윤", text: "또 왔네." },
+        { role: "char", character: "리아", text: "어서 오세요." },
+        { role: "char", character: "모르는 사람", text: "누구?" },
+      ],
+    };
+    const form = storyDraftToForm(draft, ["리아", "도윤"]);
+    expect(form.relationships).toEqual(["손님과 주인.", "옆집 이웃."]);
+    expect(form.intro).toBe(
+      "{{narrator}}: 종이 울린다.\n{{char2}}: 또 왔네.\n{{char}}: 어서 오세요.\n{{char}}: 누구?",
+    );
   });
   it("지시문에는 캐릭터 정보와 설명이 들어간다(빈 칸은 빼고)", () => {
     const p = storyDraftPrompt(

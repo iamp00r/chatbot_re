@@ -162,7 +162,9 @@ function StoryCards({ stories }: { stories: StorySummary[] }) {
             <span className="flex min-w-0 flex-col">
               <span className="truncate font-medium">{s.title}</span>
               <span className="truncate text-sm text-muted-foreground">
-                {s.character?.name ?? "등장인물 없음"}
+                {s.characters.length > 0
+                  ? s.characters.map((c) => c.name).join(", ")
+                  : "등장인물 없음"}
                 {s.description ? ` · ${s.description}` : ""}
               </span>
             </span>

@@ -53,7 +53,7 @@ test("작품 만들기 → 링크 공유로 남이 보기 → 비공개로 바�
   await page.goto("/stories/new");
   await expect(page.getByRole("heading", { name: "새 작품" })).toBeVisible();
   // 캐릭터가 하나뿐이면 미리 골라져 있다
-  await expect(page.getByRole("radio", { name: "리아", exact: true })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /리아/ })).toBeChecked();
 
   // 필수 칸(제목·인트로)
   await page.getByRole("button", { name: "만들기" }).click();

@@ -19,6 +19,9 @@
 // - POST   /rest/v1/rpc/edit_message · delete_message : 메시지 수정·삭제(함수 흉내, M1-8)
 // - POST   /rest/v1/rpc/rewind_room : 되감기(함수 흉내, M1-9)
 // - POST   /rest/v1/rpc/toggle_like : 답 좋아요 누르기·취소(함수 흉내, M1-18)
+// - GET    /rest/v1/room_participants : 본인 방의 참여자(장면 참여 in_scene·수다 정도, M3)
+// - POST   /rest/v1/rpc/set_in_scene : 장면 참여자 넣고 빼기, 마지막 한 명은 못 뺌(함수 흉내, M3-4)
+// - 다인캐(M3-1): 인트로 {{char2}}~{{char4}}는 그 순서의 캐릭터, rooms.auto_continue 0~3
 // - 기억(M2 묶음 A~C1)은 fake-memory.mjs: room_memory_view · room_memory_for_prompt · memory_items ·
 //   save_memory_item · set_memory_item_state · fork_room · GET memory_ops·memory_jobs ·
 //   canon_nodes·canon_edges·canon_memories · /__e2e/memory_fixture·memory_extract(E2E 전용)
@@ -106,7 +109,7 @@ let comparisonTurns = [];
 /** @type {Record<string, unknown>[]} */
 let comparisonReplies = [];
 
-// 기본(공식) 작품·캐릭터: 마이그레이션 20261204000002_official_stories.sql과 같은 내용
+// 기본(공식) 작품·캐릭터: 마이그레이션 20261205000001_multi_character.sql과 같은 내용(홈에는 listed만 public)
 for (const c of OFFICIAL_CHARACTERS) {
   characters.set(c.id, {
     id: c.id,
@@ -136,17 +139,20 @@ for (const st of OFFICIAL_STORIES) {
     scenario: st.scenario,
     intro: st.intro,
     tags: st.tags,
-    visibility: "public",
+    visibility: st.listed ? "public" : "unlisted",
     review_status: "approved",
     created_at: "2026-12-04T00:00:00.000Z",
     updated_at: "2026-12-04T00:00:00.000Z",
   });
-  storyCharacters.push({
-    story_id: st.id,
-    character_id: st.characterId,
-    position: 0,
-    relationship: st.relationship,
-  });
+  st.cast.forEach((c, i) =>
+    storyCharacters.push({
+      story_id: st.id,
+      character_id: c.characterId,
+      position: i,
+      talkativeness: 0.5,
+      relationship: c.relationship,
+    }),
+  );
 }
 
 const PNG_1PX = Buffer.from(
@@ -161,6 +167,13 @@ function matchesFilters(row, params) {
     if (value.startsWith("eq.") && String(row[key]) !== value.slice(3)) return false;
     if (value.startsWith("neq.") && String(row[key]) === value.slice(4)) return false;
     if (value === "is.null" && row[key] != null) return false;
+    if (value.startsWith("not.in.(")) {
+      const list = value
+        .slice(8, -1)
+        .split(",")
+        .map((v) => v.replace(/^"|"$/g, ""));
+      if (list.includes(String(row[key]))) return false;
+    }
     if (value.startsWith("in.(")) {
       const list = value
         .slice(4, -1)
@@ -424,8 +437,14 @@ function parseIntro(raw) {
   for (const row of String(raw ?? "")
     .replace(/\r\n?/g, "\n")
     .split("\n")) {
-    const m = /^\{\{(user|char|narrator)\}\}:[ \t]?/.exec(row);
-    if (m) lines.push({ role: m[1], text: row.slice(m[0].length) });
+    const m = /^\{\{(user|char([2-4])?|narrator)\}\}:[ \t]?/.exec(row);
+    // char: 등장 순서(0부터, M3-1)
+    if (m)
+      lines.push({
+        role: m[2] ? "char" : m[1],
+        char: m[2] ? Number(m[2]) - 1 : 0,
+        text: row.slice(m[0].length),
+      });
     else if (lines.length > 0) lines[lines.length - 1].text += `\n${row}`;
     else if (row.trim() !== "") lines.push({ role: "char", text: row });
   }
@@ -445,10 +464,10 @@ async function handleStartRoom(req, res, claims) {
     personaId =
       [...personas.values()].find((p) => p.owner_id === claims.sub && p.is_default)?.id ?? null;
   }
-  const chars = storyCharacters
+  const links = storyCharacters
     .filter((l) => l.story_id === story.id)
-    .sort((a, b) => a.position - b.position)
-    .map((l) => l.character_id);
+    .sort((a, b) => a.position - b.position);
+  const chars = links.map((l) => l.character_id);
   const id = randomUUID();
   const intro = parseIntro(story.intro);
   rooms.set(id, {
@@ -462,7 +481,12 @@ async function handleStartRoom(req, res, claims) {
     last_message_at: new Date().toISOString(),
     next_seq: intro.length + 1,
     intro_last_seq: intro.length,
+    auto_continue: 0,
     participants: chars,
+    // 장면 참여·수다 정도(room_participants 흉내, M3)
+    scene: new Map(
+      links.map((l) => [l.character_id, { in_scene: true, talkativeness: l.talkativeness ?? 0.5 }]),
+    ),
   });
   intro.forEach((l, i) => {
     pushMessage({
@@ -473,8 +497,9 @@ async function handleStartRoom(req, res, claims) {
       is_selected: true,
       deleted_at: null,
       role: l.role === "char" ? "character" : l.role,
-      character_id: l.role === "char" ? (chars[0] ?? null) : null,
+      character_id: l.role === "char" ? (chars[l.char] ?? chars[0] ?? null) : null,
       content: l.text,
+      present_character_ids: [...chars].sort(),
     });
   });
   return send(res, 200, id);
@@ -499,13 +524,17 @@ async function handleRooms(req, res, url, claims) {
       (typeof body.title !== "string" || [...body.title].length < 1 || [...body.title].length > 50);
     const badModel =
       "chat_model" in body && body.chat_model !== null && !CHAT_MODEL_IDS.includes(body.chat_model);
-    if (badTitle || badModel) {
+    const badContinue =
+      "auto_continue" in body &&
+      !(Number.isInteger(body.auto_continue) && body.auto_continue >= 0 && body.auto_continue <= 3);
+    if (badTitle || badModel || badContinue) {
       return send(res, 400, { code: "23514", message: "violates check constraint" });
     }
     const rows = mine();
     for (const r of rows) {
       if ("title" in body) r.title = body.title;
       if ("chat_model" in body) r.chat_model = body.chat_model;
+      if ("auto_continue" in body) r.auto_continue = body.auto_continue;
     }
     return returnRows ? sendRows(req, res, rows.map(pick)) : send(res, 204);
   }
@@ -531,11 +560,18 @@ async function handleRooms(req, res, url, claims) {
   const rows = [...rooms.values()]
     .filter((r) => r.owner_id === claims.sub && matchesFilters(r, url.searchParams))
     .map((r) => {
-      const { participants, ...row } = r;
+      const { participants, scene, ...row } = r;
       const out = { ...row };
       if (select.includes("stories(")) {
         const st = stories.get(r.story_id);
-        out.stories = st ? { title: st.title } : null;
+        out.stories = st
+          ? {
+              title: st.title,
+              story_characters: storyCharacters
+                .filter((l) => l.story_id === st.id)
+                .map((l) => ({ character_id: l.character_id, position: l.position })),
+            }
+          : null;
       }
       if (select.includes("personas(")) {
         const p = r.persona_id ? personas.get(r.persona_id) : null;
@@ -546,6 +582,7 @@ async function handleRooms(req, res, url, claims) {
           const c = characters.get(cid);
           return {
             character_id: cid,
+            in_scene: scene?.get(cid)?.in_scene ?? true,
             characters: c ? { id: c.id, name: c.name, avatar_url: c.avatar_url ?? null } : null,
           };
         });
@@ -592,6 +629,42 @@ async function handleMessages(req, res, url, claims) {
   const limit = Number(url.searchParams.get("limit"));
   if (limit > 0) rows = rows.slice(0, limit);
   return sendRows(req, res, rows);
+}
+
+/** room_participants 읽기(M3): 본인 방만 */
+function handleRoomParticipants(req, res, url, claims) {
+  if (req.method !== "GET") return send(res, 405, { message: "not supported" });
+  const rows = [...rooms.values()]
+    .filter((r) => r.owner_id === claims.sub)
+    .flatMap((r) =>
+      r.participants.map((cid) => ({
+        room_id: r.id,
+        character_id: cid,
+        in_scene: r.scene?.get(cid)?.in_scene ?? true,
+        talkativeness: r.scene?.get(cid)?.talkativeness ?? 0.5,
+      })),
+    )
+    .filter((row) => matchesFilters(row, url.searchParams));
+  return sendRows(req, res, rows);
+}
+
+/** set_in_scene 함수 흉내(M3-4): 내 방, 방의 캐릭터, 마지막 한 명은 못 뺌 */
+async function handleSetInScene(req, res, claims) {
+  const body = await readBody(req);
+  const room = rooms.get(body?.p_room_id);
+  if (!room || room.owner_id !== claims.sub) {
+    return send(res, 400, { code: "P0002", message: "채팅방을 찾을 수 없습니다" });
+  }
+  const entry = room.scene?.get(body.p_character_id);
+  if (!entry) return send(res, 400, { code: "P0002", message: "이 방의 캐릭터가 아닙니다" });
+  const before = entry.in_scene;
+  entry.in_scene = body.p_in_scene === true;
+  const present = [...room.scene.entries()].filter(([, v]) => v.in_scene).map(([k]) => k);
+  if (present.length === 0) {
+    entry.in_scene = before;
+    return send(res, 400, { code: "23514", message: "장면에는 캐릭터가 한 명 이상 있어야 합니다" });
+  }
+  return send(res, 200, present.sort());
 }
 
 /** list_my_rooms 함수 흉내(M1-11): 내 방, 최근 대화 순, 마지막 메시지 앞부분 */
@@ -1340,6 +1413,8 @@ const server = createServer(async (req, res) => {
     [
       "/rest/v1/rooms",
       "/rest/v1/messages",
+      "/rest/v1/room_participants",
+      "/rest/v1/rpc/set_in_scene",
       "/rest/v1/rpc/start_room",
       "/rest/v1/rpc/begin_turn",
       "/rest/v1/rpc/begin_regenerate",
@@ -1366,7 +1441,11 @@ const server = createServer(async (req, res) => {
     if (!claims) return send(res, 401, { code: "PGRST301", message: "JWT invalid" });
     if (url.pathname === "/rest/v1/rooms") await handleRooms(req, res, url, claims);
     else if (url.pathname === "/rest/v1/messages") await handleMessages(req, res, url, claims);
-    else if (url.pathname === "/rest/v1/rpc/begin_turn" && req.method === "POST") {
+    else if (url.pathname === "/rest/v1/room_participants") {
+      handleRoomParticipants(req, res, url, claims);
+    } else if (url.pathname === "/rest/v1/rpc/set_in_scene" && req.method === "POST") {
+      await handleSetInScene(req, res, claims);
+    } else if (url.pathname === "/rest/v1/rpc/begin_turn" && req.method === "POST") {
       await handleBeginTurn(req, res, claims);
     } else if (url.pathname === "/rest/v1/rpc/edit_message" && req.method === "POST") {
       await handleEditMessage(req, res, claims);

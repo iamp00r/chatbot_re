@@ -6,7 +6,7 @@ import {
   hasSceneLine,
   storyFieldStatus,
   tagsStatus,
-  toStoryCharacterRow,
+  toStoryCharacterRows,
   toStoryRow,
   validateStory,
   type StoryFormValues,
@@ -20,10 +20,9 @@ function values(overrides: Partial<StoryFormValues> = {}): StoryFormValues {
     description: "",
     worldSetting: "",
     scenario: "",
-    relationship: "",
     intro: "{{narrator}}: 문이 열린다.",
     tags: "",
-    characterId: CHAR_ID,
+    cast: [{ characterId: CHAR_ID, relationship: "" }],
     visibility: "private",
     ...overrides,
   };
@@ -48,7 +47,11 @@ describe("작품 입력 검증", () => {
 
   it("세계관·시작 상황은 작품에, 관계는 등장 캐릭터 행에 저장한다", () => {
     const r = validateStory(
-      values({ worldSetting: " 현대 서울 ", scenario: "비를 피해 들어왔다", relationship: "단골" }),
+      values({
+        worldSetting: " 현대 서울 ",
+        scenario: "비를 피해 들어왔다",
+        cast: [{ characterId: CHAR_ID, relationship: "단골" }],
+      }),
     );
     expect(r.ok).toBe(true);
     if (!r.ok) return;
@@ -57,21 +60,18 @@ describe("작품 입력 검증", () => {
       scenario: "비를 피해 들어왔다",
     });
     expect(toStoryRow(r.data)).not.toHaveProperty("relationship");
-    expect(toStoryCharacterRow("s1", r.data)).toEqual({
-      story_id: "s1",
-      character_id: CHAR_ID,
-      position: 0,
-      relationship: "단골",
-    });
+    expect(toStoryCharacterRows("s1", r.data)).toEqual([
+      { story_id: "s1", character_id: CHAR_ID, position: 0, relationship: "단골" },
+    ]);
   });
 
   it("제목·인트로·등장 캐릭터가 없으면 칸별 오류", () => {
-    const r = validateStory(values({ title: "  ", intro: "\n", characterId: "" }));
+    const r = validateStory(values({ title: "  ", intro: "\n", cast: [] }));
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.errors.title).toBe("제목을 입력하세요.");
     expect(r.errors.intro).toBe("인트로에 내레이션이나 캐릭터 줄을 한 줄 이상 넣어 주세요.");
-    expect(r.errors.characterId).toBe("등장 캐릭터를 골라 주세요.");
+    expect(r.errors.cast).toBe("등장 캐릭터를 골라 주세요.");
   });
 
   it("인트로는 줄 단위로 저장하고, 내레이션이나 캐릭터 줄이 있어야 한다", () => {
@@ -93,8 +93,67 @@ describe("작품 입력 검증", () => {
   });
 
   it("관계는 1,000자까지", () => {
-    const r = validateStory(values({ relationship: "가".repeat(1001) }));
-    expect(!r.ok && r.errors.relationship).toBe("나와 캐릭터의 관계는 1,000자 이하로 입력하세요.");
+    const r = validateStory(
+      values({ cast: [{ characterId: CHAR_ID, relationship: "가".repeat(1001) }] }),
+    );
+    expect(!r.ok && r.errors["relationship.0"]).toBe(
+      "나와 캐릭터의 관계는 1,000자 이하로 입력하세요.",
+    );
+  });
+
+  describe("등장 캐릭터 여럿 (M3-1)", () => {
+    const B = "22222222-2222-4222-8222-222222222222";
+    const C = "33333333-3333-4333-8333-333333333333";
+    const D = "44444444-4444-4444-8444-444444444444";
+    const E = "55555555-5555-4555-8555-555555555555";
+    const cast = (...ids: string[]) =>
+      ids.map((characterId) => ({ characterId, relationship: "" }));
+
+    it("순서대로 position 0, 1, …이고 관계는 캐릭터마다", () => {
+      const r = validateStory(
+        values({
+          cast: [
+            { characterId: CHAR_ID, relationship: "단골" },
+            { characterId: B, relationship: " 소꿉친구 " },
+          ],
+          intro: "{{char}}: 어서 와\n{{char2}}: 왔어?",
+        }),
+      );
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(toStoryCharacterRows("s1", r.data)).toEqual([
+        { story_id: "s1", character_id: CHAR_ID, position: 0, relationship: "단골" },
+        { story_id: "s1", character_id: B, position: 1, relationship: "소꿉친구" },
+      ]);
+    });
+
+    it("4명까지, 같은 캐릭터 두 번은 안 됨", () => {
+      expect(validateStory(values({ cast: cast(CHAR_ID, B, C, D) })).ok).toBe(true);
+      const five = validateStory(values({ cast: cast(CHAR_ID, B, C, D, E) }));
+      expect(!five.ok && five.errors.cast).toBe("등장 캐릭터는 4명까지 고를 수 있어요.");
+      const dup = validateStory(values({ cast: cast(CHAR_ID, CHAR_ID) }));
+      expect(!dup.ok && dup.errors.cast).toBe("같은 캐릭터를 두 번 고를 수 없어요.");
+    });
+
+    it("인트로에 없는 순서의 캐릭터 줄이 있으면 거절", () => {
+      const r = validateStory(values({ intro: "{{char2}}: 안녕" }));
+      expect(!r.ok && r.errors.intro).toContain("뺀 캐릭터의 줄");
+      expect(validateStory(values({ cast: cast(CHAR_ID, B), intro: "{{char2}}: 안녕" })).ok).toBe(
+        true,
+      );
+    });
+
+    it("FormData의 characterId·relationship을 같은 순서로 묶는다", () => {
+      const fd = new FormData();
+      fd.append("characterId", CHAR_ID);
+      fd.append("relationship", "단골");
+      fd.append("characterId", B);
+      fd.append("relationship", "");
+      expect(readStoryForm(fd).cast).toEqual([
+        { characterId: CHAR_ID, relationship: "단골" },
+        { characterId: B, relationship: "" },
+      ]);
+    });
   });
 
   it("글자 수 한도(제목 50, 인트로 2,000 — 줄 머리표 포함)를 넘으면 거절", () => {

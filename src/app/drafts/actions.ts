@@ -20,9 +20,10 @@ import {
   storyDraftPrompt,
   storyDraftSchema,
   storyDraftToForm,
+  type StoryDraftForm,
 } from "@/lib/drafts/story";
 import { generateStructured, type CallContext } from "@/lib/llm/gateway";
-import type { StoryTextKey } from "@/lib/stories/fields";
+import { MAX_STORY_CHARACTERS } from "@/lib/stories/fields";
 import { createClient } from "@/lib/supabase/server";
 
 /**
@@ -86,32 +87,35 @@ export async function draftCharacter(
 }
 
 /**
- * 고른 내 캐릭터 + 설명(비워도 됨) → 작품 칸(M2.5-3). 캐릭터는 내 것만(사용자 JWT, owner 조건).
- * 등장 캐릭터·공개 범위는 폼 값을 그대로 둔다.
+ * 고른 내 캐릭터들(순서대로, 1~4명) + 설명(비워도 됨) → 작품 칸(M2.5-3, M3-1). 캐릭터는 내 것만(사용자 JWT, owner 조건).
+ * 등장 캐릭터·공개 범위는 폼 값을 그대로 둔다. 관계는 캐릭터마다 순서대로 돌려준다.
  */
 export async function draftStory(
-  characterId: string,
+  characterIds: string[],
   rawIdea: string,
-): Promise<DraftResult<Record<StoryTextKey | "tags", string>>> {
+): Promise<DraftResult<StoryDraftForm>> {
   const { user } = await requireProfile();
-  if (!z.uuid().safeParse(characterId).success) {
+  const ids = z.array(z.uuid()).min(1).max(MAX_STORY_CHARACTERS).safeParse(characterIds);
+  if (!ids.success) {
     return { ok: false, error: "등장 캐릭터를 먼저 골라 주세요." };
   }
   const idea = ideaSchema.safeParse(rawIdea);
   if (!idea.success) return { ok: false, error: idea.error.issues[0].message };
 
   const supabase = await createClient();
-  const { data: character, error } = await supabase
+  const { data: rows, error } = await supabase
     .from("characters")
-    .select("name, tagline, appearance, personality, speech_style, background, example_dialogues")
-    .eq("id", characterId)
-    .eq("owner_id", user.id)
-    .maybeSingle();
+    .select(
+      "id, name, tagline, appearance, personality, speech_style, background, example_dialogues",
+    )
+    .in("id", ids.data)
+    .eq("owner_id", user.id);
   if (error) {
     console.error("[drafts] 캐릭터 읽기 실패", error);
     return { ok: false, error: FAILED };
   }
-  if (!character) return { ok: false, error: "등장 캐릭터를 찾을 수 없어요." };
+  const cast = ids.data.flatMap((id) => (rows ?? []).filter((r) => r.id === id));
+  if (cast.length !== ids.data.length) return { ok: false, error: "등장 캐릭터를 찾을 수 없어요." };
 
   const limited = await limitError();
   if (limited) return { ok: false, error: limited };
@@ -120,7 +124,7 @@ export async function draftStory(
     const { object } = await generateStructured(ctxFor(user.id), {
       instructions: STORY_DRAFT_INSTRUCTIONS,
       prompt: storyDraftPrompt(
-        {
+        cast.map((character) => ({
           name: character.name,
           tagline: character.tagline,
           appearance: character.appearance,
@@ -128,14 +132,20 @@ export async function draftStory(
           speechStyle: character.speech_style,
           background: character.background,
           exampleDialogues: character.example_dialogues,
-        },
+        })),
         idea.data,
       ),
       schema: storyDraftSchema,
       schemaName: STORY_DRAFT_SCHEMA_NAME,
       ...DRAFT_INPUT,
     });
-    return { ok: true, values: storyDraftToForm(object) };
+    return {
+      ok: true,
+      values: storyDraftToForm(
+        object,
+        cast.map((c) => c.name),
+      ),
+    };
   } catch (err) {
     console.error("[drafts] 작품 초안 실패", err);
     return { ok: false, error: FAILED };

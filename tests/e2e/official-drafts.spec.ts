@@ -28,27 +28,30 @@ test("새 사용자도 홈의 기본 작품으로 바로 대화한다 — 설정
 }) => {
   await signUp(page, context, baseURL!, "처음온사람");
 
+  // 홈에는 두 캐릭터가 함께 나오는 작품 하나만(M3 묶음 A). 1:1 작품 둘은 숨김(기존 방은 그대로)
   const official = shown(page).getByRole("region", { name: "기본 작품" });
-  await expect(official.getByRole("link")).toHaveCount(2);
-  await expect(official.getByRole("link").first()).toContainText("물푸레 고서점 — 서윤");
-  await expect(official.getByRole("link").nth(1)).toContainText("강도현");
+  await expect(official.getByRole("link")).toHaveCount(1);
+  await expect(official.getByRole("link").first()).toContainText("물푸레 고서점");
+  await expect(official.getByRole("link").first()).toContainText("한서윤");
+  await expect(official.getByRole("link").first()).toContainText("강도현");
 
-  await official.getByRole("link", { name: /서윤/ }).click();
-  await expect(page).toHaveURL(/\/stories\/0f1c1a10-0000-4000-8000-000000000101$/);
+  await official.getByRole("link", { name: /물푸레/ }).click();
+  await expect(page).toHaveURL(/\/stories\/0f1c1a10-0000-4000-8000-000000000103$/);
   const story = shown(page);
   await expect(story.getByText("기본 작품 · 누구나 대화할 수 있어요.")).toBeVisible();
   await expect(story.getByRole("link", { name: "수정" })).toHaveCount(0);
   await expect(story.getByRole("link", { name: "원작 기억" })).toHaveCount(0);
 
   // 수정 화면도 열리지 않는다(내 작품이 아님)
-  await page.goto("/stories/0f1c1a10-0000-4000-8000-000000000101/edit");
+  await page.goto("/stories/0f1c1a10-0000-4000-8000-000000000103/edit");
   await expect(shown(page).getByRole("textbox", { name: "제목" })).toHaveCount(0);
 
-  await page.goto("/stories/0f1c1a10-0000-4000-8000-000000000101");
+  await page.goto("/stories/0f1c1a10-0000-4000-8000-000000000103");
   await shown(page).getByRole("button", { name: "대화 시작" }).click();
   await expect(page).toHaveURL(/\/rooms\/[0-9a-f-]{36}$/);
   const room = shown(page);
-  await expect(room.getByText("…들었어요?")).toBeVisible();
+  // 인트로의 {{char2}} 줄은 도현, {{char}} 줄은 서윤의 말
+  await expect(room.getByText("들었지? 들었지!", { exact: false })).toBeVisible();
 
   const input = room.getByRole("textbox", { name: "메시지" });
   await input.fill("무슨 소리예요?");
@@ -56,7 +59,7 @@ test("새 사용자도 홈의 기본 작품으로 바로 대화한다 — 설정
   await expect(room.getByText('"무슨 소리예요?"라고 하셨죠?', { exact: false })).toBeVisible();
 
   // 이 사람의 대화는 내 채팅방에, 기본 작품 상세의 "이어서 대화하기"에도 보인다
-  await page.goto("/stories/0f1c1a10-0000-4000-8000-000000000101");
+  await page.goto("/stories/0f1c1a10-0000-4000-8000-000000000103");
   await expect(
     shown(page).getByRole("region", { name: "이어서 대화하기" }).getByRole("link"),
   ).toHaveCount(1);
@@ -96,7 +99,7 @@ test("AI로 캐릭터 초안 → 고쳐서 저장, 그 캐릭터로 작품 초�
   // ── 작품: 캐릭터를 고른 뒤 설명 없이도 만들 수 있다 ──
   await page.goto("/stories/new");
   const storyForm = shown(page);
-  await expect(storyForm.getByRole("radio", { name: "리아", exact: true })).toBeChecked();
+  await expect(storyForm.getByRole("checkbox", { name: /리아/ })).toBeChecked();
   const storyDraft = storyForm.getByRole("region", { name: "AI로 초안 만들기" });
   await storyDraft.getByRole("textbox").fill("소꿉친구");
   await storyDraft.getByRole("button", { name: "AI로 채우기" }).click();

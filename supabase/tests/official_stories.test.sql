@@ -15,8 +15,13 @@ select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000
 do $$
 declare v jsonb;
 begin
-  if (select count(*) from public.stories where owner_id is null) <> 2 then
-    raise exception '공식 작품 2개가 보여야 함';
+  -- M3-A: 1:1 작품 2개(unlisted, 홈에서 내림) + 둘이 함께 나오는 작품 1개(public)
+  if (select count(*) from public.stories where owner_id is null) <> 3 then
+    raise exception '공식 작품 3개가 보여야 함';
+  end if;
+  if (select array_agg(id order by id) from public.stories where owner_id is null and visibility = 'public')
+     <> array['0f1c1a10-0000-4000-8000-000000000103'::uuid] then
+    raise exception '홈에 보일(public) 공식 작품은 합친 작품 하나여야 함';
   end if;
   if (select count(*) from public.characters where owner_id is null) <> 2 then
     raise exception '공식 캐릭터 2명이 보여야 함';

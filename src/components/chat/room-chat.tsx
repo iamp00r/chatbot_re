@@ -18,6 +18,8 @@ import { MessageItem, TOOL_BUTTON, ToolLabel } from "./message-item";
  * 마지막 캐릭터 답(인트로 제외) 아래에는 후보 넘기기(‹ 2/3 ›)와 "다시 생성"(M1-7).
  * 그 아래 도구 줄에 좋아요(M1-18)·수정·삭제(M1-8)·프롬프트 보기(M1-10)도 함께 있고, 위의 메시지들은 말풍선 옆 ⋮ 메뉴(수정·여기로 되감기·삭제). 메시지 그리기는 `message-item.tsx`.
  * 서버 컴포넌트(`/rooms/[id]/page.tsx`)가 저장된 메시지를 읽어 넘기고, 이후는 이 컴포넌트가 이어 그린다.
+ * 다인캐(M3 묶음 A): 누가 답할지는 서버가 정하고(부른 이름·수다 정도), 답 뒤에 다른 캐릭터가 자연스럽게 끼어든다.
+ * 화자·장면을 고르는 화면은 몰입을 깬다고 뺐다(2026-12-06 검수). 입력칸이 비어 있을 때 버튼은 "이어 말하기".
  */
 
 export const MAX_MESSAGE_CHARS = 2000;
@@ -48,9 +50,22 @@ export function RoomChat({
   likedMessageIds = [],
   memorySince = 0,
 }: Props) {
-  const speakerId = characters[0]?.id ?? null;
-  const { messages, status, error, send, regenerate, selectVariant, edit, remove, rewind, stop } =
-    useRoomStream(roomId, initialMessages, speakerId);
+  const multi = characters.length > 1;
+  // 1:1이면 답장 칸을 처음부터 그 캐릭터 얼굴로. 다인캐는 서버가 고른 화자(data-meta)로 채운다
+  const speakerId = multi ? null : (characters[0]?.id ?? null);
+  const {
+    messages,
+    status,
+    error,
+    send,
+    continueOnce,
+    regenerate,
+    selectVariant,
+    edit,
+    remove,
+    rewind,
+    stop,
+  } = useRoomStream(roomId, initialMessages, speakerId, multi);
   const [draft, setDraft] = useState("");
   // 상태창(M2-19) 보이기 — 채팅 머리 ⋮ 메뉴에서 바꾼다
   const [showState] = useReplyStateVisible();
@@ -88,6 +103,8 @@ export function RoomChat({
   const length = [...draft].length;
   const tooLong = length > MAX_MESSAGE_CHARS;
   const canSend = !busy && draft.trim() !== "" && !tooLong;
+  // 입력이 비었으면 보내기 대신 이어 말하기(다인캐)
+  const continueMode = multi && draft.trim() === "";
 
   // 새 메시지·새 글자가 오면 맨 아래로
   const lastContent = messages.at(-1)?.content;
@@ -98,16 +115,24 @@ export function RoomChat({
   }, [messages.length, lastContent]);
 
   async function submit() {
+    if (busy) return;
+    if (continueMode) {
+      await continueOnce();
+      return;
+    }
     if (!canSend) return;
     const content = draft.trim();
     setDraft("");
-    const accepted = await send(content);
-    if (!accepted) setDraft(content); // 서버가 받지 않았으면 글을 되돌린다
+    // 서버가 받지 않았으면 글을 되돌린다
+    if (!(await send(content))) setDraft(content);
   }
 
   const speakerOf = (m: ChatMessage) => {
     if (m.role === "user") return { name: myName, avatarUrl: myAvatarUrl };
     const c = characters.find((x) => x.id === m.characterId);
+    // 다인캐에서 화자가 정해지기 전(답 기다리는 중)
+    if (!c && m.role === "character" && m.characterId === null)
+      return { name: "…", avatarUrl: null };
     return { name: c?.name ?? "캐릭터", avatarUrl: c?.avatarUrl ?? null };
   };
 
@@ -171,7 +196,8 @@ export function RoomChat({
               // 한글 조합 중 Enter는 글자 확정이므로 보내지 않는다
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                void submit();
+                // 빈 입력칸의 Enter로 이어 말하기가 되지 않게(버튼으로만)
+                if (draft.trim() !== "") void submit();
               }
             }}
             aria-invalid={tooLong || undefined}
@@ -181,6 +207,15 @@ export function RoomChat({
           {busy ? (
             <Button type="button" variant="outline" onClick={stop}>
               중단
+            </Button>
+          ) : continueMode ? (
+            <Button
+              type="submit"
+              variant="outline"
+              title="입력 없이 캐릭터가 이어서 말해요"
+              disabled={busy}
+            >
+              이어 말하기
             </Button>
           ) : (
             <Button type="submit" disabled={!canSend}>
@@ -275,5 +310,5 @@ function VariantControls({
 
 /** DB에 저장된 메시지인지(보내는 중의 임시 id가 아님) */
 function isSaved(m: ChatMessage): boolean {
-  return !m.id.startsWith("local-") && m.id !== "pending-reply";
+  return !m.id.startsWith("local-") && !m.id.startsWith("pending-reply");
 }

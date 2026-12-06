@@ -103,6 +103,38 @@ describe("buildChatPrompt", () => {
     expect(messages[0].content).toMatch(/^도하: 나도 한 잔\./);
   });
 
+  it("다인캐(M3): 다른 참여자의 외형·말투 한 줄, 자리에 없는 캐릭터, 넛지의 장면 정보", () => {
+    const SERA = "33333333-3333-3333-3333-333333333333";
+    const { instructions, messages } = buildChatPrompt(
+      base({
+        others: [
+          {
+            id: DOHA,
+            name: "도하",
+            tagline: "옆 가게 주인",
+            appearance: "곱슬머리, 큰 키\n늘 앞치마",
+            speechStyle: "{{char}}는 반말을 쓴다",
+            personality: "들어가면 안 되는 상세 성격",
+            inScene: true,
+          },
+          { id: SERA, name: "세라", inScene: false },
+        ],
+      }),
+    );
+    expect(instructions).toContain(
+      "<다른_참여자>\n- 도하: 옆 가게 주인\n  외형: 곱슬머리, 큰 키\n  말투: 도하는 반말을 쓴다\n- 세라 (지금 자리에 없다)\n</다른_참여자>",
+    );
+    expect(instructions).not.toContain("들어가면 안 되는 상세 성격");
+    const nudge = String(messages.at(-1)?.content);
+    expect(nudge).toContain("지금 장면에는 리아 말고 도하도 있다.");
+    expect(nudge).toContain("도하의 대사·행동은 쓰지 않는다.");
+    expect(nudge).toContain("세라는 지금 자리에 없다.");
+  });
+
+  it("1:1이면 장면 정보를 넣지 않는다(M3 전과 같은 프롬프트)", () => {
+    expect(String(buildChatPrompt(base()).messages.at(-1)?.content)).not.toContain("장면에는");
+  });
+
   it("대화가 비어 있으면 넛지만 user 턴으로", () => {
     const { messages } = buildChatPrompt(base({ history: [] }));
     expect(messages).toHaveLength(1);

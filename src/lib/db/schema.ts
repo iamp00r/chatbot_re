@@ -210,6 +210,8 @@ export const rooms = pgTable("rooms", {
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
   // 답할 모델(M1-15). null이면 기본(LLM_CHAT_MODEL). 허용 값은 DB check 제약과 src/lib/chat/models.ts
   chatModel: text("chat_model"),
+  // 내 말 뒤에 캐릭터가 이어 말할 횟수(M3-3, 0~3). 범위는 DB check
+  autoContinue: smallint("auto_continue").notNull().default(0),
   // 최근 대화 시각(M1-11, 목록 정렬). 메시지가 생길 때 트리거가 올린다
   lastMessageAt: timestamp("last_message_at", { withTimezone: true }).notNull().defaultNow(),
   createdAt: createdAt(),

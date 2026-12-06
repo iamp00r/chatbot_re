@@ -21,7 +21,10 @@ export type StorySummary = {
   description: string | null;
   tags: string[];
   visibility: StoryVisibility;
+  /** 첫 등장 캐릭터(목록 아바타) */
   character: CharacterRef | null;
+  /** 등장 캐릭터 모두(순서대로, M3-1) */
+  characters: CharacterRef[];
   updatedAt: string | null;
 };
 
@@ -33,6 +36,7 @@ type SummaryRow = {
   visibility: string;
   updated_at: string | null;
   story_characters: {
+    position: number;
     characters: { id: string; name: string; avatar_url: string | null } | null;
   }[];
 };
@@ -42,7 +46,7 @@ function toVisibility(v: string): StoryVisibility {
 }
 
 const SUMMARY_COLUMNS =
-  "id, title, description, tags, visibility, updated_at, story_characters(characters(id, name, avatar_url))";
+  "id, title, description, tags, visibility, updated_at, story_characters(position, characters(id, name, avatar_url))";
 
 export async function listMyStories(userId: string): Promise<StorySummary[]> {
   const supabase = await createClient();
@@ -59,6 +63,8 @@ export async function listMyStories(userId: string): Promise<StorySummary[]> {
 /**
  * 기본(공식) 작품(M2.5-1): owner_id가 비어 있는 작품. 모든 사용자에게 보이고 대화를 시작할 수 있다.
  * id 순서(시드에서 정한 순서, `src/lib/official/content.ts`) — 같은 마이그레이션에서 들어가 만든 시각이 같다.
+ * 홈에는 visibility가 public인 것만(M3-A: 1:1 작품 2개는 둘이 함께 나오는 작품으로 합치면서 unlisted로 내렸다.
+ * 이미 만든 방·작품 주소는 그대로 열린다).
  */
 export async function listOfficialStories(): Promise<StorySummary[]> {
   const supabase = await createClient();
@@ -66,6 +72,7 @@ export async function listOfficialStories(): Promise<StorySummary[]> {
     .from("stories")
     .select(SUMMARY_COLUMNS)
     .is("owner_id", null)
+    .eq("visibility", "public")
     .order("id", { ascending: true })
     .overrideTypes<SummaryRow[], { merge: false }>();
   if (error) throw new Error(`기본 작품을 읽지 못했습니다: ${error.message}`);
@@ -73,14 +80,21 @@ export async function listOfficialStories(): Promise<StorySummary[]> {
 }
 
 function toSummary(r: SummaryRow): StorySummary {
-  const c = r.story_characters?.[0]?.characters ?? null;
+  const characters = [...(r.story_characters ?? [])]
+    .sort((a, b) => a.position - b.position)
+    .flatMap((sc) =>
+      sc.characters
+        ? [{ id: sc.characters.id, name: sc.characters.name, avatarUrl: sc.characters.avatar_url }]
+        : [],
+    );
   return {
     id: r.id,
     title: r.title,
     description: r.description,
     tags: r.tags ?? [],
     visibility: toVisibility(r.visibility),
-    character: c ? { id: c.id, name: c.name, avatarUrl: c.avatar_url } : null,
+    character: characters[0] ?? null,
+    characters,
     updatedAt: r.updated_at,
   };
 }
@@ -114,8 +128,10 @@ export async function getMyStory(userId: string, id: string): Promise<StoryDetai
     .overrideTypes<DetailRow, { merge: false }>();
   if (error) throw new Error(`작품을 읽지 못했습니다: ${error.message}`);
   if (!data) return null;
-  // MVP는 등장 캐릭터 1명. 순서(position)가 가장 앞인 캐릭터와 그 관계를 폼에 넣는다
-  const first = [...(data.story_characters ?? [])].sort((a, b) => a.position - b.position)[0];
+  // 등장 캐릭터는 순서(position)대로 — 인트로의 `{{char2}}`가 두 번째 캐릭터다
+  const cast = [...(data.story_characters ?? [])]
+    .sort((a, b) => a.position - b.position || a.character_id.localeCompare(b.character_id))
+    .map((c) => ({ characterId: c.character_id, relationship: c.relationship ?? "" }));
   return {
     id: data.id,
     updatedAt: data.updated_at,
@@ -123,10 +139,9 @@ export async function getMyStory(userId: string, id: string): Promise<StoryDetai
     description: data.description ?? "",
     worldSetting: data.world_setting ?? "",
     scenario: data.scenario ?? "",
-    relationship: first?.relationship ?? "",
     intro: data.intro,
     tags: (data.tags ?? []).join(", "),
-    characterId: first?.character_id ?? "",
+    cast,
     visibility: toVisibility(data.visibility),
   };
 }

@@ -32,6 +32,8 @@ export type PromptCharacter = {
   exampleDialogues?: string | null;
   /** 작품에서 정한 "나와 이 캐릭터의 관계"(story_characters.relationship) */
   relationship?: string | null;
+  /** 다인캐(M3-4): 지금 장면에 있는지. false면 다른 참여자 소개에 "자리에 없음" */
+  inScene?: boolean;
 };
 
 export type PromptMessage = {
@@ -272,9 +274,27 @@ function characterBlock(c: PromptCharacter, names: { user: string; char: string 
   return `<캐릭터>\n${fillNames(body, names)}\n</캐릭터>`;
 }
 
-function othersBlock(others: PromptCharacter[]): string | null {
+/** 여러 줄 칸의 첫 줄(다른 참여자 소개용, 명세 §7.2 "외형 한 줄, 말투 한 줄") */
+function firstLine(value: string | null | undefined): string | null {
+  return clean(value)?.split("\n")[0].trim() || null;
+}
+
+/**
+ * 4번 다른 참여자(다인캐). 화자 말고는 짧은 소개만 넣어 말투가 섞이지 않게 한다(명세 §7.2):
+ * 이름·한 줄 소개, 외형 한 줄, 말투 한 줄. 자리에 없는 캐릭터는 그렇다고 적는다(M3-4).
+ */
+function othersBlock(others: PromptCharacter[], names: { user: string; char: string }) {
   if (others.length === 0) return null;
-  const lines = others.map((o) => `- ${o.name}${clean(o.tagline) ? `: ${clean(o.tagline)}` : ""}`);
+  const lines = others.map((o) => {
+    const head = `- ${o.name}${clean(o.tagline) ? `: ${clean(o.tagline)}` : ""}${o.inScene === false ? " (지금 자리에 없다)" : ""}`;
+    const detail = [
+      ["외형", firstLine(o.appearance)],
+      ["말투", firstLine(o.speechStyle)],
+    ]
+      .filter(([, v]) => v)
+      .map(([label, v]) => `  ${label}: ${fillNames(v!, { user: names.user, char: o.name })}`);
+    return [head, ...detail].join("\n");
+  });
   return `<다른_참여자>\n${lines.join("\n")}\n</다른_참여자>`;
 }
 
@@ -336,6 +356,24 @@ function nudge(
     `${head} ${tone}, ${dialogue}. ` +
     `공백 포함 ${targetChars}자 안팎으로 쓰되, ${user}가 길이를 따로 부탁했으면 그것을 따른다.${extra})`
   );
+}
+
+/**
+ * 다인캐 넛지(명세 §7.2, §8 9번 장면 정보): 장면에 함께 있는 인물과 "다른 인물의 대사·행동은 쓰지 않는다".
+ * 다른 참여자가 없으면 빈 문자열 — 1:1 프롬프트는 M3 전과 같다.
+ */
+export function sceneNudge(others: PromptCharacter[], char: string): string {
+  if (others.length === 0) return "";
+  const present = others.filter((o) => o.inScene !== false).map((o) => o.name);
+  const absent = others.filter((o) => o.inScene === false).map((o) => o.name);
+  const parts: string[] = [];
+  if (present.length > 0) {
+    parts.push(
+      `지금 장면에는 ${char} 말고 ${present.join(", ")}도 있다. ${char}의 대사와 행동만 쓰고 ${present.join(", ")}의 대사·행동은 쓰지 않는다.`,
+    );
+  }
+  if (absent.length > 0) parts.push(`${absent.join(", ")}는 지금 자리에 없다.`);
+  return parts.map((p) => ` ${p}`).join("");
 }
 
 type Turn = { role: "user" | "assistant"; text: string };
@@ -402,7 +440,7 @@ export function buildChatPrompt(input: PromptInput): BuiltPrompt {
     platformRules(names.user, names.char, version, style, narration),
     storyBlock(input, names),
     characterBlock(input.speaker, names),
-    othersBlock(others),
+    othersBlock(others, names),
     userBlock(input.user),
     exampleBlock(input.speaker.exampleDialogues, names),
     memorySection(input.memory, names.char),
@@ -430,7 +468,14 @@ export function buildChatPrompt(input: PromptInput): BuiltPrompt {
   // 대화는 user 턴으로 시작해야 하는 공급사가 있다(Gemini)
   if (turns[0]?.role === "assistant") turns.unshift({ role: "user", text: "(대화 시작)" });
   // 넛지는 맨 끝 user 턴에 붙인다(시스템 메시지는 대화 중간에 못 넣는 공급사가 있다)
-  const tail = nudge(names, version, style, narration, targetChars, axisNudges(prefs));
+  const tail = nudge(
+    names,
+    version,
+    style,
+    narration,
+    targetChars,
+    sceneNudge(others, names.char) + axisNudges(prefs),
+  );
   const last = turns.at(-1);
   if (last && last.role === "user") last.text += `\n\n${tail}`;
   else turns.push({ role: "user", text: tail });

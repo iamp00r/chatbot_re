@@ -31,6 +31,8 @@ export type TurnRoom = {
   personaId: string | null;
   /** 이 방이 고른 모델(M1-15). null이면 기본 모델. 허용 목록 검사는 `roomChatModel`이 한다 */
   chatModel: string | null;
+  /** 내 말 뒤에 이어 말할 횟수(M3-3, 0~3). 화면이 이 횟수만큼 continue를 보낸다 */
+  autoContinue: number;
 };
 
 export async function getOwnedRoom(
@@ -40,7 +42,7 @@ export async function getOwnedRoom(
 ): Promise<TurnRoom | null> {
   const { data, error } = await supabase
     .from("rooms")
-    .select("id, story_id, persona_id, chat_model")
+    .select("id, story_id, persona_id, chat_model, auto_continue")
     .eq("id", roomId)
     .eq("owner_id", userId)
     .maybeSingle();
@@ -51,6 +53,7 @@ export async function getOwnedRoom(
     storyId: data.story_id,
     personaId: data.persona_id,
     chatModel: data.chat_model ?? null,
+    autoContinue: Number(data.auto_continue ?? 0),
   };
 }
 
@@ -81,20 +84,26 @@ type CharacterRow = {
   example_dialogues: string | null;
 };
 
+/** 등장 캐릭터 한 명 + 이 방에서의 장면 참여·수다 정도(room_participants, M3) */
+export type CastMember = PromptCharacter & { inScene: boolean; talkativeness: number };
+
 export type TurnContext = Omit<PromptInput, "history" | "historyBudget"> & {
   history: PromptMessage[];
+  /** 등장 캐릭터 모두(작품 순서). speaker는 첫 캐릭터 — 실제 화자는 생성 API가 고른다(`speaker.ts`) */
+  cast: CastMember[];
 };
 
 /**
- * 프롬프트 재료를 읽는다: 작품, 등장 캐릭터(첫 캐릭터가 화자, 다인캐 화자 선택은 M3), 페르소나, 최근 메시지.
+ * 프롬프트 재료를 읽는다: 작품, 등장 캐릭터(+ 방의 장면 참여자), 페르소나, 최근 메시지.
  * 등장 캐릭터는 작품의 story_characters(position 순)에서 읽는다. 관계 칸이 거기 있기 때문이다.
+ * 장면 참여·수다 정도는 방의 room_participants(M3-4). 행이 없는 캐릭터(작품을 나중에 고친 경우)는 장면 밖으로 본다.
  */
 export async function loadTurnContext(
   supabase: SupabaseClient,
   room: TurnRoom,
   nickname: string,
 ): Promise<TurnContext | null> {
-  const [storyRes, linksRes, personaRes, messagesRes] = await Promise.all([
+  const [storyRes, linksRes, personaRes, messagesRes, partsRes] = await Promise.all([
     supabase
       .from("stories")
       .select("id, title, world_setting, scenario")
@@ -116,8 +125,12 @@ export async function loadTurnContext(
       .is("deleted_at", null)
       .order("seq", { ascending: false })
       .limit(HISTORY_FETCH_LIMIT),
+    supabase
+      .from("room_participants")
+      .select("character_id, in_scene, talkativeness")
+      .eq("room_id", room.id),
   ]);
-  for (const res of [storyRes, linksRes, personaRes, messagesRes]) {
+  for (const res of [storyRes, linksRes, personaRes, messagesRes, partsRes]) {
     if (res.error) throw new Error(`대화 재료를 읽지 못했습니다: ${res.error.message}`);
   }
   if (!storyRes.data) return null;
@@ -141,9 +154,15 @@ export async function loadTurnContext(
   if (charError) throw new Error(`캐릭터를 읽지 못했습니다: ${charError.message}`);
   const byId = new Map(((chars ?? []) as CharacterRow[]).map((c) => [c.id, c]));
 
-  const cast: PromptCharacter[] = links.flatMap((l): PromptCharacter[] => {
+  const parts = new Map(
+    (
+      (partsRes.data ?? []) as { character_id: string; in_scene: boolean; talkativeness: number }[]
+    ).map((p) => [p.character_id, p]),
+  );
+  const cast: CastMember[] = links.flatMap((l): CastMember[] => {
     const c = byId.get(l.character_id);
     if (!c) return [];
+    const part = parts.get(c.id);
     return [
       {
         id: c.id,
@@ -156,6 +175,8 @@ export async function loadTurnContext(
         rules: c.rules,
         exampleDialogues: c.example_dialogues,
         relationship: l.relationship,
+        inScene: part?.in_scene ?? false,
+        talkativeness: Number(part?.talkativeness ?? 0.5),
       },
     ];
   });
@@ -199,6 +220,7 @@ export async function loadTurnContext(
       ? { name: persona.name, description: persona.description }
       : { name: nickname, description: null },
     history,
+    cast,
   };
 }
 
