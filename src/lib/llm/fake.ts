@@ -25,7 +25,10 @@ function lastUserText(prompt: PromptMessage[]): string {
   // 넛지(지시)는 빼고 사용자가 쓴 말만
   // 다인캐(M3): 연달은 user 턴은 빈 줄로 합쳐진다("도현: …\n\n사용자 말"). 마지막 덩어리만
   const said = text.replace(/\n*\(지시:[^)]*\)\s*$/, "").trim();
-  const blocks = said.split(/\n\n/).filter((b) => !b.trim().startsWith("(지시:"));
+  // 넛지·다른 캐릭터 말("도현: …")·서술은 빼고 사용자가 쓴 덩어리만(없으면 마지막 덩어리)
+  const all = said.split(/\n\n/).filter((b) => !b.trim().startsWith("(지시:"));
+  const mine = all.filter((b) => !/^(\(서술\)|[^\s:]{1,20}: )/.test(b.trim()));
+  const blocks = mine.length > 0 ? mine : all;
   return blocks.at(-1)?.trim() ?? "";
 }
 

@@ -15,8 +15,6 @@ export type RoomCharacter = {
   id: string;
   name: string;
   avatarUrl: string | null;
-  /** 지금 장면에 있는지(M3-4) */
-  inScene: boolean;
 };
 
 export type RoomMessage = {
@@ -48,8 +46,6 @@ export type RoomView = {
   introLastSeq: number;
   /** 이 방이 답할 모델(M1-15). 고른 게 없으면 기본 모델 */
   chatModel: CurrentChatModel;
-  /** 내 말 뒤에 캐릭터가 이어 말할 횟수(M3-3, 0~3) */
-  autoContinue: number;
   /** 등장 캐릭터(작품 순서) */
   characters: RoomCharacter[];
   messages: RoomMessage[];
@@ -63,18 +59,16 @@ type RoomRow = {
   story_id: string;
   intro_last_seq: number | string;
   chat_model: string | null;
-  auto_continue: number | null;
   stories: { title: string; story_characters: { character_id: string; position: number }[] } | null;
   personas: { name: string; avatar_url: string | null } | null;
   room_participants: {
     character_id: string;
-    in_scene: boolean;
     characters: { id: string; name: string; avatar_url: string | null } | null;
   }[];
 };
 
 const ROOM_SELECT =
-  "id, title, story_id, intro_last_seq, chat_model, auto_continue, stories(title, story_characters(character_id, position)), personas(name, avatar_url), room_participants(character_id, in_scene, characters(id, name, avatar_url))";
+  "id, title, story_id, intro_last_seq, chat_model, stories(title, story_characters(character_id, position)), personas(name, avatar_url), room_participants(character_id, characters(id, name, avatar_url))";
 
 export async function getMyRoom(userId: string, roomId: string): Promise<RoomView | null> {
   const supabase = await createClient();
@@ -134,14 +128,12 @@ export async function getMyRoom(userId: string, roomId: string): Promise<RoomVie
     personaAvatarUrl: safeAvatar(room.personas?.avatar_url),
     introLastSeq,
     chatModel: currentChatModel(room.chat_model),
-    autoContinue: Number(room.auto_continue ?? 0),
     characters: sortByStory(room)
       .filter((p) => p.characters !== null)
       .map((p) => ({
         id: p.characters!.id,
         name: p.characters!.name,
         avatarUrl: safeAvatar(p.characters!.avatar_url),
-        inScene: p.in_scene !== false,
       })),
     messages,
     likedMessageIds: (likes ?? [])

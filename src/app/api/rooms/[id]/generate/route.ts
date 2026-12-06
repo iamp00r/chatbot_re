@@ -9,7 +9,7 @@ import { roomChatModel } from "@/lib/chat/models";
 import { NO_PREFERENCES, replyStyleFor } from "@/lib/chat/preferences";
 import { buildChatPrompt, CHAT_REASONING, MAX_OUTPUT_TOKENS } from "@/lib/chat/prompt-builder";
 import { splitReplyState } from "@/lib/chat/reply-state";
-import { selectSpeaker } from "@/lib/chat/speaker";
+import { decideChimeIn, selectSpeaker } from "@/lib/chat/speaker";
 import {
   beginRegenerate,
   beginTurn,
@@ -55,9 +55,12 @@ import { createClient } from "@/lib/supabase/server";
  * 기억 사용(M2 묶음 B): 줄거리 요약 + 화자가 아는 기억을 점수순으로 예산 안에서 골라 프롬프트에 넣고,
  *   넣은 기억·관계 id를 generation_logs에 남긴다(프롬프트 대화 상자의 "이번 답에 쓰인 기억", M2-11).
  * - continue(M3-3): 사용자 메시지 없이 다음 seq에 캐릭터가 이어 말한다. 방금 말한 캐릭터는 고르지 않는다.
- *   화면이 방의 `auto_continue`(0~3)만큼 연달아 보낸다. 이어 말할 캐릭터가 없으면 409 no_speaker.
- * 화자(M3-2): reply·continue는 장면에 있는 캐릭터 중 `selectSpeaker`(고른 화자 > 부른 이름 > 수다 정도 가중 랜덤),
+ *   입력칸이 빈 채 "이어 말하기"를 누르면 보낸다. 이어 말할 캐릭터가 없으면 409 no_speaker.
+ *   `auto: true`(끼어들기): 답이 끝날 때마다 화면이 보내고, 서버가 `decideChimeIn`으로 끼어들 캐릭터를 정한다.
+ *   아무도 끼어들지 않으면 409 no_speaker(화면은 조용히 멈춤). 내 메시지 하나에 최대 MAX_CHIME_INS번.
+ * 화자(M3-2): reply·continue는 장면에 있는 캐릭터 중 `selectSpeaker`(부른 이름 > 수다 정도 가중 랜덤),
  *   regenerate는 원래 답한 캐릭터. 답의 present_character_ids = 지금 장면에 있는 캐릭터(M3-4).
+ *   화자를 직접 고르는 화면은 몰입을 깬다고 뺐다(2026-12-06 검수).
  * 모더레이션은 뒤 단계(M3 묶음 C).
  */
 
@@ -76,11 +79,10 @@ const bodySchema = z.preprocess(
           .refine((s) => s.length > 0, "메시지를 입력하세요.")
           .refine((s) => [...s].length <= 2000, "메시지는 2,000자까지예요."),
       }),
-      /** 사용자가 고른 다음 화자(아바타 누르기, M3-2) */
-      speakerId: z.uuid().nullish(),
     }),
     z.object({ mode: z.literal("regenerate") }),
-    z.object({ mode: z.literal("continue"), speakerId: z.uuid().nullish() }),
+    /** auto: 답 뒤 끼어들기(서버가 끼어들지 정함). 없으면 "이어 말하기" 버튼 */
+    z.object({ mode: z.literal("continue"), auto: z.boolean().optional() }),
   ]),
 );
 
@@ -150,9 +152,33 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
   const lastSpeakerId =
     [...turn.history].reverse().find((m) => m.role === "character")?.characterId ?? null;
   let chosenId: string | null = null;
-  if (body.mode !== "regenerate") {
+  const candidates = inScene.map((c) => ({
+    id: c.id,
+    name: c.name,
+    talkativeness: c.talkativeness,
+  }));
+  const random = isFakeLlmEnabled() ? seededRandom(`e2e:${turn.history.length}`) : undefined;
+  if (body.mode === "continue" && body.auto) {
+    // 끼어들기: 바로 앞이 캐릭터 답일 때만. 이번 차례 = 내 마지막 메시지 뒤의 캐릭터 답들
+    const lastUserIndex = turn.history.findLastIndex((m) => m.role === "user");
+    const choice =
+      lastMessage?.role === "character" && lastMessage.characterId
+        ? decideChimeIn({
+            candidates,
+            lastReply: { speakerId: lastMessage.characterId, text: lastMessage.content },
+            spokeThisTurn: turn.history
+              .slice(lastUserIndex + 1)
+              .filter((m) => m.role === "character" && m.characterId)
+              .map((m) => m.characterId as string),
+            userText: lastUserIndex >= 0 ? turn.history[lastUserIndex].content : "",
+            random,
+          })
+        : null;
+    if (!choice) return fail(409, "no_speaker", "끼어들 캐릭터가 없어요.");
+    chosenId = choice.id;
+  } else if (body.mode !== "regenerate") {
     const choice = selectSpeaker({
-      candidates: inScene.map((c) => ({ id: c.id, name: c.name, talkativeness: c.talkativeness })),
+      candidates,
       text: body.mode === "reply" ? body.userMessage.content : (lastMessage?.content ?? ""),
       // 이어 말하기는 바로 앞 메시지가 캐릭터일 때만 그 캐릭터를 뺀다(내 메시지 뒤라면 누구든)
       lastSpeakerId:
@@ -161,19 +187,10 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/rooms/[
             ? lastMessage.characterId
             : null
           : lastSpeakerId,
-      explicitSpeakerId: body.speakerId ?? null,
       continuing: body.mode === "continue",
-      random: isFakeLlmEnabled() ? seededRandom(`e2e:${turn.history.length}`) : undefined,
+      random,
     });
-    if (!choice) {
-      return fail(
-        409,
-        "no_speaker",
-        inScene.length === 0
-          ? "장면에 캐릭터가 없어요. 참여자를 한 명 이상 넣어 주세요."
-          : "이어 말할 다른 캐릭터가 장면에 없어요.",
-      );
-    }
+    if (!choice) return fail(409, "no_speaker", "이어 말할 다른 캐릭터가 없어요.");
     chosenId = choice.id;
   }
 

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { callNames, mentionIndex, selectSpeaker, type SpeakerCandidate } from "@/lib/chat/speaker";
+import {
+  callNames,
+  decideChimeIn,
+  MAX_CHIME_INS,
+  mentionIndex,
+  selectSpeaker,
+  type SpeakerCandidate,
+} from "@/lib/chat/speaker";
 
 const SEOYUN: SpeakerCandidate = { id: "s", name: "한서윤", talkativeness: 0.5 };
 const DOHYUN: SpeakerCandidate = { id: "d", name: "강도현", talkativeness: 0.5 };
@@ -38,23 +45,11 @@ describe("화자 선택 (M3-2, 명세 §7.1)", () => {
     expect(pick("서윤 씨, 다시 말해 줘요")).toBe("s");
   });
 
-  it("고른 화자(아바타)가 이름보다 먼저", () => {
+  it("장면에 없는 캐릭터는 이름을 불러도 고르지 않는다", () => {
     const r = selectSpeaker({
-      candidates: ALL,
-      text: "도현아",
-      lastSpeakerId: null,
-      explicitSpeakerId: "r",
-    });
-    expect(r).toEqual({ id: "r", reason: "explicit" });
-  });
-
-  it("장면에 없는 캐릭터는 고르지 않는다(고른 화자·이름 모두)", () => {
-    const inScene = [SEOYUN, RIA];
-    const r = selectSpeaker({
-      candidates: inScene,
+      candidates: [SEOYUN, RIA],
       text: "도현아 어디 있어?",
       lastSpeakerId: null,
-      explicitSpeakerId: "d",
       random: () => 0.99,
     });
     expect(r?.id).not.toBe("d");
@@ -126,5 +121,68 @@ describe("화자 선택 (M3-2, 명세 §7.1)", () => {
         selectSpeaker({ candidates: [RIA], text: "", lastSpeakerId: null, continuing: true })?.id,
       ).toBe("r");
     });
+  });
+});
+
+describe("끼어들기 (M3 묶음 A 검수)", () => {
+  const two = [SEOYUN, DOHYUN];
+  const base = {
+    candidates: two,
+    lastReply: { speakerId: "s", text: "3번 서가예요. 같이 가 볼래요?" },
+    spokeThisTurn: ["s"],
+    userText: "무슨 소리예요?",
+  };
+
+  it("방금 답에 이름이 나온 캐릭터가 끼어든다", () => {
+    const r = decideChimeIn({
+      ...base,
+      lastReply: { speakerId: "s", text: "*서윤이 도현을 돌아본다.* 손전등 있죠?" },
+      random: () => 0.99,
+    });
+    expect(r).toEqual({ id: "d", reason: "mentioned" });
+  });
+
+  it("내가 부른 캐릭터 중 아직 말하지 않은 캐릭터가 끼어든다", () => {
+    const r = decideChimeIn({
+      ...base,
+      userText: "서윤 씨, 도현 씨 둘 다 어때요?",
+      random: () => 0.99,
+    });
+    expect(r).toEqual({ id: "d", reason: "mentioned" });
+    // 이미 말했으면 다시 부르지 않는다
+    expect(
+      decideChimeIn({
+        ...base,
+        lastReply: { speakerId: "d", text: "좋아!" },
+        spokeThisTurn: ["s", "d"],
+        userText: "서윤 씨, 도현 씨 둘 다 어때요?",
+        random: () => 0.99,
+      }),
+    ).toBeNull();
+  });
+
+  it("이름이 없으면 수다 정도 × 0.6 확률(수다 0.5면 30%), 두 번째는 절반", () => {
+    expect(decideChimeIn({ ...base, random: () => 0.29 })?.id).toBe("d");
+    expect(decideChimeIn({ ...base, random: () => 0.31 })).toBeNull();
+    const second = {
+      ...base,
+      lastReply: { speakerId: "d", text: "가자!" },
+      spokeThisTurn: ["s", "d"],
+    };
+    expect(decideChimeIn({ ...second, random: () => 0.14 })?.id).toBe("s");
+    expect(decideChimeIn({ ...second, random: () => 0.16 })).toBeNull();
+  });
+
+  it("방금 말한 캐릭터는 끼어들지 않고, 최대 횟수를 넘지 않는다", () => {
+    expect(decideChimeIn({ ...base, candidates: [SEOYUN], random: () => 0 })).toBeNull();
+    const spoke = ["s", ...Array.from({ length: MAX_CHIME_INS }, (_, i) => (i % 2 ? "s" : "d"))];
+    expect(
+      decideChimeIn({
+        ...base,
+        lastReply: { speakerId: spoke.at(-1)!, text: "서윤 씨, 도현아" },
+        spokeThisTurn: spoke,
+        random: () => 0,
+      }),
+    ).toBeNull();
   });
 });

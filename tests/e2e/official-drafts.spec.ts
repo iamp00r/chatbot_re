@@ -52,7 +52,6 @@ test("새 사용자도 홈의 기본 작품으로 바로 대화한다 — 설정
   const room = shown(page);
   // 인트로의 {{char2}} 줄은 도현, {{char}} 줄은 서윤의 말
   await expect(room.getByText("들었지? 들었지!", { exact: false })).toBeVisible();
-  await expect(room.getByTestId("cast-bar")).toBeVisible();
 
   const input = room.getByRole("textbox", { name: "메시지" });
   await input.fill("무슨 소리예요?");

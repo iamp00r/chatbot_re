@@ -2,9 +2,8 @@
  * 다인캐 화자 선택 (M3-2, 명세서 §7.1, SillyTavern 그룹챗 "자연 순서" 참고). 규칙 기반 순수 함수라 테스트한다.
  *
  *   후보 = 장면에 있는 캐릭터(in_scene)
- *   1. 사용자가 고른 화자(아바타 누르기)가 후보면 그 캐릭터
- *   2. 입력에 이름이 나온 후보 중 글에서 먼저 나온 캐릭터
- *   3. 아니면 수다 정도(talkativeness) 가중 랜덤
+ *   1. 입력에 이름이 나온 후보 중 글에서 먼저 나온 캐릭터
+ *   2. 아니면 수다 정도(talkativeness) 가중 랜덤
  *   후보가 한 명뿐이면 그 캐릭터(1:1 작품은 늘 같은 화자)
  *
  * 보내기(reply)와 이어 말하기(continue)의 차이:
@@ -30,8 +29,6 @@ export type SelectSpeakerInput = {
   text: string;
   /** 방금(마지막으로) 말한 캐릭터 */
   lastSpeakerId: string | null;
-  /** 사용자가 고른 다음 화자 */
-  explicitSpeakerId?: string | null;
   /** 이어 말하기(같은 캐릭터 연속 금지) */
   continuing?: boolean;
   /** 0 이상 1 미만 난수(테스트에서 고정) */
@@ -40,7 +37,7 @@ export type SelectSpeakerInput = {
 
 export type SpeakerChoice = {
   id: string;
-  reason: "explicit" | "only" | "mentioned" | "random";
+  reason: "only" | "mentioned" | "random";
 };
 
 /**
@@ -101,14 +98,9 @@ function weightedPick(
 }
 
 export function selectSpeaker(input: SelectSpeakerInput): SpeakerChoice | null {
-  const { candidates, text, lastSpeakerId, explicitSpeakerId, continuing = false } = input;
+  const { candidates, text, lastSpeakerId, continuing = false } = input;
   const random = input.random ?? Math.random;
   if (candidates.length === 0) return null;
-
-  if (explicitSpeakerId) {
-    const chosen = candidates.find((c) => c.id === explicitSpeakerId);
-    if (chosen) return { id: chosen.id, reason: "explicit" };
-  }
 
   // 이어 말하기는 방금 말한 캐릭터를 늘 뺀다. 보내기는 모두 후보
   const pool = continuing ? candidates.filter((c) => c.id !== lastSpeakerId) : candidates;
@@ -125,4 +117,61 @@ export function selectSpeaker(input: SelectSpeakerInput): SpeakerChoice | null {
     id: weightedPick(pool, random, continuing ? null : lastSpeakerId).id,
     reason: "random",
   };
+}
+
+/**
+ * 끼어들기 (M3 묶음 A 검수, 2026-12-06 사용자 결정). 화자를 고르는 화면(다음 화자·장면 메뉴)은 몰입을 깬다고 빼고,
+ * 답이 끝나면 서버가 "다른 캐릭터가 자연스럽게 끼어들지"를 정한다. 캐릭터마다 따로 생성하므로 화자 관점(아는 것만)은 그대로.
+ *
+ *   후보 = 장면의 캐릭터 중 방금 말한 캐릭터를 뺀 나머지
+ *   0. 내 메시지 뒤 캐릭터 답이 이미 1 + MAX_CHIME_INS개면 끝
+ *   1. 방금 답에 이름이 나온 캐릭터(말을 걸었거나 언급됨) → 그 캐릭터
+ *   2. 내 메시지에서 부른 캐릭터 중 이번 차례에 아직 말하지 않은 캐릭터 → 그 캐릭터("서윤, 도현 둘 다 어때?")
+ *   3. 아니면 수다 정도 × CHIME_CHANCE 확률로(두 번째 끼어들기는 절반) 수다 정도 가중 랜덤
+ */
+
+/** 내 메시지 하나 뒤에 다른 캐릭터가 끼어드는 최대 횟수 */
+export const MAX_CHIME_INS = 2;
+/** 이름이 안 나왔을 때 끼어들 확률 = 수다 정도 × 이 값(수다 0.5면 30%) */
+export const CHIME_CHANCE = 0.6;
+
+export type ChimeInInput = {
+  /** 장면에 있는 캐릭터(작품 순서대로) */
+  candidates: SpeakerCandidate[];
+  /** 방금 끝난 답 */
+  lastReply: { speakerId: string; text: string };
+  /** 이번 차례(내 마지막 메시지 뒤)에 이미 말한 캐릭터들, 말한 순서대로(방금 답 포함) */
+  spokeThisTurn: string[];
+  /** 내 마지막 메시지(없으면 "") */
+  userText: string;
+  random?: () => number;
+};
+
+export function decideChimeIn(input: ChimeInInput): SpeakerChoice | null {
+  const { candidates, lastReply, spokeThisTurn, userText } = input;
+  const random = input.random ?? Math.random;
+  const chimes = spokeThisTurn.length - 1; // 첫 답은 끼어들기가 아니다
+  if (chimes >= MAX_CHIME_INS) return null;
+  const pool = candidates.filter((c) => c.id !== lastReply.speakerId);
+  if (pool.length === 0) return null;
+
+  const firstMentioned = (text: string, among: SpeakerCandidate[]) =>
+    among
+      .map((c) => ({ c, at: mentionIndex(text, c.name) }))
+      .filter((x) => x.at >= 0)
+      .sort((a, b) => a.at - b.at)[0]?.c;
+
+  const inReply = firstMentioned(lastReply.text, pool);
+  if (inReply) return { id: inReply.id, reason: "mentioned" };
+  const called = firstMentioned(
+    userText,
+    pool.filter((c) => !spokeThisTurn.includes(c.id)),
+  );
+  if (called) return { id: called.id, reason: "mentioned" };
+
+  // 수다 정도가 가장 높은 후보 기준 확률. 끼어들 때마다 절반으로
+  const top = Math.max(...pool.map((c) => Math.max(0, Math.min(1, c.talkativeness))));
+  const chance = (top * CHIME_CHANCE) / 2 ** chimes;
+  if (random() >= chance) return null;
+  return { id: weightedPick(pool, random, null).id, reason: "random" };
 }

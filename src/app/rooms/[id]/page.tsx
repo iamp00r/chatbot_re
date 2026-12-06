@@ -76,7 +76,6 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
         introLastSeq={room.introLastSeq}
         likedMessageIds={room.likedMessageIds}
         memorySince={memorySince}
-        autoContinue={room.autoContinue}
       />
     </>
   );

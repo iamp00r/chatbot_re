@@ -3,14 +3,13 @@
 import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { setRoomAutoContinue, setRoomScene, toggleRoomLike } from "@/app/rooms/actions";
+import { toggleRoomLike } from "@/app/rooms/actions";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useReplyStateVisible } from "@/hooks/use-reply-state-visible";
 import { isSettled, useRoomStream, variantsOf, type ChatMessage } from "@/hooks/use-room-stream";
 
-import { CastBar, type CastBarCharacter } from "./cast-bar";
 import { MemoryNewsToast, useMemoryNews } from "./memory-news";
 import { MessageItem, TOOL_BUTTON, ToolLabel } from "./message-item";
 
@@ -19,8 +18,8 @@ import { MessageItem, TOOL_BUTTON, ToolLabel } from "./message-item";
  * 마지막 캐릭터 답(인트로 제외) 아래에는 후보 넘기기(‹ 2/3 ›)와 "다시 생성"(M1-7).
  * 그 아래 도구 줄에 좋아요(M1-18)·수정·삭제(M1-8)·프롬프트 보기(M1-10)도 함께 있고, 위의 메시지들은 말풍선 옆 ⋮ 메뉴(수정·여기로 되감기·삭제). 메시지 그리기는 `message-item.tsx`.
  * 서버 컴포넌트(`/rooms/[id]/page.tsx`)가 저장된 메시지를 읽어 넘기고, 이후는 이 컴포넌트가 이어 그린다.
- * 다인캐(M3 묶음 A): 캐릭터가 2명 이상이면 입력칸 위 참여자 줄(`cast-bar.tsx`)에서 다음 화자·장면·이어 말하기를 고른다.
- * 입력칸이 비어 있을 때 버튼은 "이어 말하기"(캐릭터끼리 한 번 더 말함).
+ * 다인캐(M3 묶음 A): 누가 답할지는 서버가 정하고(부른 이름·수다 정도), 답 뒤에 다른 캐릭터가 자연스럽게 끼어든다.
+ * 화자·장면을 고르는 화면은 몰입을 깬다고 뺐다(2026-12-06 검수). 입력칸이 비어 있을 때 버튼은 "이어 말하기".
  */
 
 export const MAX_MESSAGE_CHARS = 2000;
@@ -30,7 +29,7 @@ export const MAX_VARIANTS = 10;
 type Props = {
   roomId: string;
   initialMessages: ChatMessage[];
-  characters: CastBarCharacter[];
+  characters: { id: string; name: string; avatarUrl: string | null }[];
   myName: string;
   myAvatarUrl: string | null;
   /** 인트로 마지막 seq. 이 seq 이하의 답은 다시 만들지 않는다 */
@@ -39,8 +38,6 @@ type Props = {
   likedMessageIds?: string[];
   /** 이 방 기억 기록의 마지막 번호 — 새 기억 알림(M2-10)의 기준 */
   memorySince?: number;
-  /** 내 말 뒤에 이어 말할 횟수(M3-3) */
-  autoContinue?: number;
 };
 
 export function RoomChat({
@@ -52,7 +49,6 @@ export function RoomChat({
   introLastSeq,
   likedMessageIds = [],
   memorySince = 0,
-  autoContinue: initialAutoContinue = 0,
 }: Props) {
   const multi = characters.length > 1;
   // 1:1이면 답장 칸을 처음부터 그 캐릭터 얼굴로. 다인캐는 서버가 고른 화자(data-meta)로 채운다
@@ -69,34 +65,8 @@ export function RoomChat({
     remove,
     rewind,
     stop,
-  } = useRoomStream(roomId, initialMessages, speakerId);
+  } = useRoomStream(roomId, initialMessages, speakerId, multi);
   const [draft, setDraft] = useState("");
-  // 다인캐: 장면 참여(M3-4), 다음 화자(M3-2), 이어 말하기 횟수(M3-3). 바꾸면 화면 먼저, 실패하면 되돌린다
-  const [cast, setCast] = useState(characters);
-  const [nextSpeakerId, setNextSpeakerId] = useState<string | null>(null);
-  const [autoContinue, setAutoContinue] = useState(initialAutoContinue);
-  const [castError, setCastError] = useState<string | null>(null);
-  async function toggleScene(id: string, inScene: boolean) {
-    const before = cast;
-    setCastError(null);
-    setCast((prev) => prev.map((c) => (c.id === id ? { ...c, inScene } : c)));
-    if (!inScene && nextSpeakerId === id) setNextSpeakerId(null);
-    const r = await setRoomScene(roomId, id, inScene);
-    if (!r.ok) {
-      setCast(before);
-      setCastError(r.error);
-    }
-  }
-  async function changeAutoContinue(n: number) {
-    const before = autoContinue;
-    setCastError(null);
-    setAutoContinue(n);
-    const r = await setRoomAutoContinue(roomId, n);
-    if (!r.ok) {
-      setAutoContinue(before);
-      setCastError(r.error);
-    }
-  }
   // 상태창(M2-19) 보이기 — 채팅 머리 ⋮ 메뉴에서 바꾼다
   const [showState] = useReplyStateVisible();
   // 좋아요(M1-18): 누르면 바로 표시를 바꾸고, 서버가 거절하면 되돌린다
@@ -146,30 +116,20 @@ export function RoomChat({
 
   async function submit() {
     if (busy) return;
-    const picked = nextSpeakerId;
     if (continueMode) {
-      setNextSpeakerId(null);
-      await continueOnce(picked);
+      await continueOnce();
       return;
     }
     if (!canSend) return;
     const content = draft.trim();
     setDraft("");
-    setNextSpeakerId(null);
-    const accepted = await send(content, {
-      speakerId: picked,
-      autoContinue: multi ? autoContinue : 0,
-    });
-    if (!accepted) {
-      // 서버가 받지 않았으면 글·고른 화자를 되돌린다
-      setDraft(content);
-      setNextSpeakerId(picked);
-    }
+    // 서버가 받지 않았으면 글을 되돌린다
+    if (!(await send(content))) setDraft(content);
   }
 
   const speakerOf = (m: ChatMessage) => {
     if (m.role === "user") return { name: myName, avatarUrl: myAvatarUrl };
-    const c = cast.find((x) => x.id === m.characterId);
+    const c = characters.find((x) => x.id === m.characterId);
     // 다인캐에서 화자가 정해지기 전(답 기다리는 중)
     if (!c && m.role === "character" && m.characterId === null)
       return { name: "…", avatarUrl: null };
@@ -220,30 +180,15 @@ export function RoomChat({
           void submit();
         }}
       >
-        {(error || castError) && (
+        {error && (
           <p role="alert" className="text-sm text-destructive">
-            {error ?? castError}
+            {error}
           </p>
-        )}
-        {multi && (
-          <CastBar
-            characters={cast}
-            nextSpeakerId={nextSpeakerId}
-            onPick={setNextSpeakerId}
-            onToggleScene={(id, v) => void toggleScene(id, v)}
-            autoContinue={autoContinue}
-            onAutoContinue={(n) => void changeAutoContinue(n)}
-            disabled={busy}
-          />
         )}
         <div className="flex items-end gap-2">
           <Textarea
             aria-label="메시지"
-            placeholder={
-              nextSpeakerId
-                ? `${cast.find((c) => c.id === nextSpeakerId)?.name ?? "캐릭터"}에게 말하기 (비우면 그 캐릭터가 이어 말해요)`
-                : `${myName}(으)로 말하기`
-            }
+            placeholder={`${myName}(으)로 말하기`}
             title="Enter 보내기 · Shift+Enter 줄바꿈"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
